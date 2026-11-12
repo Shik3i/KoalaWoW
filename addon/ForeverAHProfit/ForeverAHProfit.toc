@@ -1,0 +1,12 @@
+## Interface: 11503
+## Title: Forever AH Profit
+## Notes: ToS-compliant Auction House profit, deposit risk, stack-split & arbitrage analyzer for WoW: Forever.
+## Author: ForeverAHProfit Team
+## Version: 1.0.0
+## SavedVariables: ForeverAHProfitDB
+
+Core.lua
+VendorData.lua
+Calculator.lua
+Scanner.lua
+TooltipAndUI.lua
