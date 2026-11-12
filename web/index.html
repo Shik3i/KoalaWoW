@@ -248,6 +248,70 @@
         </div>
       </main>
     </section>
+
+    <!-- SavedVariables.lua Arbitrage Cockpit -->
+    <section class="panel cockpit-section" aria-label="SavedVariables Arbitrage Cockpit">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">SavedVariables.lua Drag-and-Drop Arbitrage Cockpit</h2>
+          <p class="panel-subtitle">
+            Parsed 100% in local browser memory via HTML5 FileReader — zero uploads, zero telemetry
+          </p>
+        </div>
+        <div id="dbMetaBadge" class="pill">No SavedVariables loaded</div>
+      </div>
+
+      <div id="luaDropzone" class="dropzone" tabindex="0">
+        <div>
+          <strong>Drop <code>ForeverAHProfit.lua</code> here</strong> from
+          <code>WTF/Account/&lt;ACCOUNT&gt;/SavedVariables/ForeverAHProfit.lua</code>
+        </div>
+        <div class="dropzone-actions">
+          <label class="btn" for="luaFileInput">Choose ForeverAHProfit.lua</label>
+          <input id="luaFileInput" type="file" accept=".lua,.txt" hidden />
+          <button type="button" class="btn btn-primary" id="loadDemoDataBtn">
+            Load Realistic WoW: Forever Demo Data
+          </button>
+        </div>
+        <div id="parseStatus" class="preset-desc" style="margin-top: 8px;"></div>
+      </div>
+
+      <div class="cockpit-toolbar">
+        <div class="tabs" id="cockpitTabs" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="arbitrage">
+            NPC-to-AH Arbitrage (<span id="countArbitrage">0</span>)
+          </button>
+          <button type="button" class="tab-btn" data-tab="shuffle">
+            Vendor Shuffle — Zero-Risk (<span id="countShuffle">0</span>)
+          </button>
+          <button type="button" class="tab-btn" data-tab="explorer">
+            Full Market Explorer (<span id="countExplorer">0</span>)
+          </button>
+        </div>
+        <div class="search-box">
+          <input id="marketSearchInput" type="text" placeholder="Filter by item name or ID..." />
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="sortable" data-sort="name">Item</th>
+              <th class="num sortable" data-sort="effectiveVendorBuy">Cost / Vendor Buy</th>
+              <th class="num sortable" data-sort="vendorSell">Vendor Sell</th>
+              <th class="num sortable" data-sort="minBuyout">AH Min Buyout</th>
+              <th class="num sortable" data-sort="unitNetProfit0">Net Profit / Unit</th>
+              <th class="num sortable" data-sort="roiPct0">ROI % (0x)</th>
+              <th class="num sortable" data-sort="unitBreakEven1">1x-Risk Break-Even</th>
+              <th>Verdict</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="cockpitTableBody"></tbody>
+        </table>
+      </div>
+    </section>
   </div>
 
   <script type="module" src="./js/app.js"></script>

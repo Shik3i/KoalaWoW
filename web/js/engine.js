@@ -233,3 +233,80 @@ export function calculateBatchSimulation(params) {
     riskMatrix,
   };
 }
+
+/**
+ * Evaluates all items from a parsed ForeverAHProfitDB against current rep discount,
+ * AH cut, and deposit risk settings for the Arbitrage & Market Cockpit.
+ * @param {Array<object>} items
+ * @param {object} [options]
+ * @returns {Array<object>}
+ */
+export function analyzeMarketDatabase(items, options = {}) {
+  const repDiscountPct = Number(options.repDiscountPct ?? 10);
+  const ahCutPct = Number(options.ahCutPct) === 15 ? 15 : 5;
+  const minAuctionDeposit = Math.max(0, Math.round(Number(options.minAuctionDeposit ?? 100)));
+  const durationMultiplier = [1, 2, 4].includes(Number(options.durationMultiplier))
+    ? Number(options.durationMultiplier)
+    : 1;
+
+  return items.map((item) => {
+    const hasVendorBuy = item.vendorBuy > 0;
+    const hasAHPrice = item.minBuyout > 0;
+    const stackSize = Math.max(1, item.maxStackSize || 1);
+
+    const baseAcquisitionCost = hasVendorBuy ? item.vendorBuy : item.vendorSell;
+    const sim = calculateBatchSimulation({
+      baseCost: baseAcquisitionCost,
+      repDiscountPct: hasVendorBuy ? repDiscountPct : 0,
+      totalQuantity: stackSize,
+      maxStackSize: stackSize,
+      targetPostingSize: stackSize,
+      unitBuyoutPrice: item.minBuyout,
+      ahCutPct,
+      depositUnitCost: item.depositUnitCost,
+      minAuctionDeposit,
+      durationMultiplier,
+      riskPeriods: 1,
+      targetRoiPct: 25,
+    });
+
+    const vendorShuffleUnitProfit =
+      hasAHPrice && item.vendorSell > item.minBuyout ? item.vendorSell - item.minBuyout : 0;
+
+    const unitNetProfit0 = Math.round(sim.profit.unitNetProfit0);
+    const unitNetProfit1 = Math.round(sim.profit.unitNetProfitR);
+
+    let verdict = 'AH PROFIT';
+    if (vendorShuffleUnitProfit > 0) {
+      verdict = 'VENDOR IT!';
+    } else if (!hasAHPrice) {
+      verdict = 'NO AH DATA';
+    } else if (hasVendorBuy && sim.profit.netProfit0 > 0) {
+      verdict = sim.profit.netProfitR < 0 ? 'HIGH DEPOSIT RISK' : 'NPC ARBITRAGE';
+    } else if (sim.profit.netProfit0 <= 0) {
+      verdict = 'LOSS / OVERPRICED';
+    } else if (sim.profit.netProfitR < 0) {
+      verdict = 'HIGH DEPOSIT RISK';
+    }
+
+    return {
+      ...item,
+      effectiveVendorBuy: hasVendorBuy
+        ? calculateEffectiveUnitCost(item.vendorBuy, repDiscountPct)
+        : 0,
+      vendorShuffleUnitProfit,
+      isVendorShuffle: vendorShuffleUnitProfit > 0,
+      isNpcArbitrage: hasVendorBuy && hasAHPrice && sim.profit.netProfit0 > 0,
+      unitNetProfit0,
+      unitNetProfit1,
+      stackNetProfit0: sim.profit.netProfit0,
+      stackNetProfit1: sim.profit.netProfitR,
+      stackDeposit: sim.capital.upfrontDeposit,
+      roiPct0: sim.profit.roiPct0,
+      roiPct1: sim.profit.roiPctR,
+      unitBreakEven1: sim.pricing.unitBreakEvenR,
+      recoveryRatio: sim.pricing.recoveryRatio,
+      verdict,
+    };
+  });
+}

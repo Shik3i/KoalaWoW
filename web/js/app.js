@@ -1,5 +1,6 @@
 import { formatCopperHTML, formatCopperText } from './currency.js';
-import { calculateBatchSimulation } from './engine.js';
+import { analyzeMarketDatabase, calculateBatchSimulation } from './engine.js';
+import { DEMO_SAVED_VARIABLES_LUA, parseSavedVariablesLua } from './luaParser.js';
 import { SIMULATOR_PRESETS } from './presets.js';
 
 const els = {
@@ -61,6 +62,26 @@ const els = {
   snapFullStacksBtn: document.getElementById('snapFullStacksBtn'),
 
   riskMatrixBody: document.getElementById('riskMatrixBody'),
+
+  dbMetaBadge: document.getElementById('dbMetaBadge'),
+  luaDropzone: document.getElementById('luaDropzone'),
+  luaFileInput: document.getElementById('luaFileInput'),
+  loadDemoDataBtn: document.getElementById('loadDemoDataBtn'),
+  parseStatus: document.getElementById('parseStatus'),
+  cockpitTabs: document.getElementById('cockpitTabs'),
+  countArbitrage: document.getElementById('countArbitrage'),
+  countShuffle: document.getElementById('countShuffle'),
+  countExplorer: document.getElementById('countExplorer'),
+  marketSearchInput: document.getElementById('marketSearchInput'),
+  cockpitTableBody: document.getElementById('cockpitTableBody'),
+};
+
+const cockpitState = {
+  parsedDB: null,
+  activeTab: 'arbitrage',
+  searchQuery: '',
+  sortKey: 'roiPct0',
+  sortDir: 'desc',
 };
 
 const state = {
@@ -225,6 +246,126 @@ function render() {
       `;
     })
     .join('');
+
+  renderCockpit();
+}
+
+function getVerdictBadgeClass(verdict) {
+  switch (verdict) {
+    case 'NPC ARBITRAGE':
+      return 'badge-arbitrage';
+    case 'VENDOR IT!':
+      return 'badge-vendor';
+    case 'AH PROFIT':
+      return 'badge-profit';
+    case 'HIGH DEPOSIT RISK':
+      return 'badge-risk';
+    default:
+      return 'badge-loss';
+  }
+}
+
+function renderCockpit() {
+  if (!cockpitState.parsedDB) {
+    els.countArbitrage.textContent = '0';
+    els.countShuffle.textContent = '0';
+    els.countExplorer.textContent = '0';
+    els.cockpitTableBody.innerHTML =
+      '<tr><td colspan="9" class="empty-state">Drop your <code>ForeverAHProfit.lua</code> SavedVariables file above or click <strong>Load Realistic WoW: Forever Demo Data</strong>.</td></tr>';
+    return;
+  }
+
+  const analyzed = analyzeMarketDatabase(cockpitState.parsedDB.items, {
+    repDiscountPct: state.repDiscountPct,
+    ahCutPct: state.ahCutPct,
+    minAuctionDeposit: state.minAuctionDeposit,
+    durationMultiplier: state.durationMultiplier,
+  });
+
+  const arbitrageItems = analyzed.filter((x) => x.isNpcArbitrage);
+  const shuffleItems = analyzed.filter((x) => x.isVendorShuffle);
+
+  els.countArbitrage.textContent = String(arbitrageItems.length);
+  els.countShuffle.textContent = String(shuffleItems.length);
+  els.countExplorer.textContent = String(analyzed.length);
+
+  let rows = analyzed;
+  if (cockpitState.activeTab === 'arbitrage') rows = arbitrageItems;
+  else if (cockpitState.activeTab === 'shuffle') rows = shuffleItems;
+
+  const q = cockpitState.searchQuery.trim().toLowerCase();
+  if (q) {
+    rows = rows.filter(
+      (r) => r.name.toLowerCase().includes(q) || String(r.itemID).includes(q),
+    );
+  }
+
+  const { sortKey, sortDir } = cockpitState;
+  const dir = sortDir === 'asc' ? 1 : -1;
+  rows = [...rows].sort((a, b) => {
+    const va = a[sortKey];
+    const vb = b[sortKey];
+    if (typeof va === 'string') return va.localeCompare(vb) * dir;
+    return ((Number(va) || 0) - (Number(vb) || 0)) * dir;
+  });
+
+  if (rows.length === 0) {
+    els.cockpitTableBody.innerHTML =
+      '<tr><td colspan="9" class="empty-state">No matching items in this view.</td></tr>';
+    return;
+  }
+
+  els.cockpitTableBody.innerHTML = rows
+    .map((item) => {
+      const displayProfit = item.isVendorShuffle ? item.vendorShuffleUnitProfit : item.unitNetProfit0;
+      const profitCls = displayProfit >= 0 ? 'text-profit' : 'text-loss';
+      const costDisplay =
+        item.vendorBuy > 0
+          ? formatCopperHTML(item.effectiveVendorBuy)
+          : `<span class="field-hint">${formatCopperHTML(item.vendorSell)} (Floor)</span>`;
+      const roiDisplay = item.isVendorShuffle
+        ? '<span class="text-profit">Instant</span>'
+        : `<span class="${item.roiPct0 >= 0 ? 'text-profit' : 'text-loss'}">${item.roiPct0 >= 0 ? '+' : ''}${item.roiPct0.toFixed(1)}%</span>`;
+
+      return `
+        <tr>
+          <td>
+            <strong>${item.name}</strong>
+            <div class="field-hint">#${item.itemID} · Stack ${item.maxStackSize}${item.isLimited ? ' · Limited' : ''}</div>
+          </td>
+          <td class="num">${costDisplay}</td>
+          <td class="num">${formatCopperHTML(item.vendorSell)}</td>
+          <td class="num">${item.minBuyout > 0 ? formatCopperHTML(item.minBuyout) : '—'}</td>
+          <td class="num ${profitCls}">${formatCopperHTML(displayProfit, { showPlus: true })}</td>
+          <td class="num">${roiDisplay}</td>
+          <td class="num">${formatCopperHTML(item.unitBreakEven1)}</td>
+          <td><span class="badge ${getVerdictBadgeClass(item.verdict)}">${item.verdict}</span></td>
+          <td>
+            <button type="button" class="btn btn-sm simulate-item-btn" data-item-id="${item.itemID}">
+              Simulate
+            </button>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function loadLuaText(luaText, sourceLabel) {
+  try {
+    const parsed = parseSavedVariablesLua(luaText);
+    cockpitState.parsedDB = parsed;
+    const realm = parsed.meta.realm || 'Local Export';
+    const scanned = parsed.meta.totalAuctionsScanned
+      ? ` · ${Number(parsed.meta.totalAuctionsScanned).toLocaleString()} auctions`
+      : '';
+    els.dbMetaBadge.textContent = `${realm} (${parsed.items.length} items${scanned})`;
+    els.dbMetaBadge.className = 'pill pill-emerald';
+    els.parseStatus.textContent = `Loaded ${parsed.items.length} items from ${sourceLabel} in local memory.`;
+    renderCockpit();
+  } catch (err) {
+    els.parseStatus.textContent = `Parse error: ${err.message}`;
+  }
 }
 
 function initEvents() {
@@ -303,6 +444,80 @@ function initEvents() {
 
   els.test61Btn.addEventListener('click', () => applyPreset('rune_teleportation_61'));
   els.reset62Btn.addEventListener('click', () => applyPreset('rune_teleportation'));
+
+  // SavedVariables.lua FileReader & Drag-and-Drop
+  const readFile = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => loadLuaText(String(ev.target?.result || ''), file.name);
+    reader.readAsText(file);
+  };
+
+  els.luaFileInput.addEventListener('change', (e) => readFile(e.target.files?.[0]));
+  els.loadDemoDataBtn.addEventListener('click', () =>
+    loadLuaText(DEMO_SAVED_VARIABLES_LUA, 'WoW: Forever Demo Data'),
+  );
+
+  els.luaDropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    els.luaDropzone.classList.add('drag-over');
+  });
+  els.luaDropzone.addEventListener('dragleave', () => {
+    els.luaDropzone.classList.remove('drag-over');
+  });
+  els.luaDropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    els.luaDropzone.classList.remove('drag-over');
+    readFile(e.dataTransfer?.files?.[0]);
+  });
+
+  // Cockpit tabs, search, sorting, and row "Simulate" action
+  els.cockpitTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab-btn');
+    if (!btn) return;
+    cockpitState.activeTab = btn.dataset.tab;
+    for (const tabBtn of els.cockpitTabs.querySelectorAll('.tab-btn')) {
+      tabBtn.classList.toggle('active', tabBtn === btn);
+    }
+    renderCockpit();
+  });
+
+  els.marketSearchInput.addEventListener('input', () => {
+    cockpitState.searchQuery = els.marketSearchInput.value;
+    renderCockpit();
+  });
+
+  document.querySelectorAll('th.sortable').forEach((th) => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (cockpitState.sortKey === key) {
+        cockpitState.sortDir = cockpitState.sortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        cockpitState.sortKey = key;
+        cockpitState.sortDir = key === 'name' ? 'asc' : 'desc';
+      }
+      renderCockpit();
+    });
+  });
+
+  els.cockpitTableBody.addEventListener('click', (e) => {
+    const btn = e.target.closest('.simulate-item-btn');
+    if (!btn || !cockpitState.parsedDB) return;
+    const itemID = Number(btn.dataset.itemId);
+    const item = cockpitState.parsedDB.items.find((x) => x.itemID === itemID);
+    if (!item) return;
+
+    state.itemName = item.name;
+    state.baseCost = item.vendorBuy > 0 ? item.vendorBuy : item.vendorSell;
+    state.unitBuyoutPrice = item.minBuyout;
+    state.maxStackSize = item.maxStackSize;
+    state.targetPostingSize = item.maxStackSize;
+    state.totalQuantity = item.maxStackSize;
+    state.depositUnitCost = item.depositUnitCost;
+    syncInputsFromState();
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 }
 
 initEvents();
