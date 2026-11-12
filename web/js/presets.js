@@ -1,0 +1,111 @@
+/**
+ * Built-in WoW: Forever simulation presets for instant testing and comparison.
+ */
+
+export const SIMULATOR_PRESETS = [
+  {
+    id: 'rune_teleportation',
+    label: 'Rune of Teleportation (1s Base, 10% Rep, Stack 10, 62 Qty)',
+    description:
+      'Classic Forever benchmark: 62 runes split into 6x10 + 1x2 stacks with 0.5s/unit deposit (31s total upfront risk).',
+    params: {
+      itemName: 'Rune of Teleportation',
+      baseCost: 100,
+      repDiscountPct: 10,
+      totalQuantity: 62,
+      maxStackSize: 10,
+      targetPostingSize: 10,
+      unitBuyoutPrice: 110,
+      ahCutPct: 5,
+      depositUnitCost: 50,
+      minAuctionDeposit: 100,
+      durationMultiplier: 1,
+      riskPeriods: 1,
+      targetRoiPct: 25,
+    },
+  },
+  {
+    id: 'rune_teleportation_61',
+    label: 'Rune of Teleportation — 61x Remainder Trap (6x10 + 1x1)',
+    description:
+      'Shows the 1s minimum slot deposit floor penalty when posting a single leftover rune (1c/100c floor = 2x unit deposit risk).',
+    params: {
+      itemName: 'Rune of Teleportation (61x Trap)',
+      baseCost: 100,
+      repDiscountPct: 10,
+      totalQuantity: 61,
+      maxStackSize: 10,
+      targetPostingSize: 10,
+      unitBuyoutPrice: 110,
+      ahCutPct: 5,
+      depositUnitCost: 50,
+      minAuctionDeposit: 100,
+      durationMultiplier: 1,
+      riskPeriods: 1,
+      targetRoiPct: 25,
+    },
+  },
+  {
+    id: 'rune_portals',
+    label: 'Rune of Portals (20s Base, 10% Rep, Stack 10, 40 Qty)',
+    description:
+      'Higher-ticket mage reagent with 18s effective unit cost and 1s per-unit deposit risk.',
+    params: {
+      itemName: 'Rune of Portals',
+      baseCost: 2000,
+      repDiscountPct: 10,
+      totalQuantity: 40,
+      maxStackSize: 10,
+      targetPostingSize: 10,
+      unitBuyoutPrice: 2350,
+      ahCutPct: 5,
+      depositUnitCost: 100,
+      minAuctionDeposit: 100,
+      durationMultiplier: 1,
+      riskPeriods: 1,
+      targetRoiPct: 25,
+    },
+  },
+  {
+    id: 'limited_recipe',
+    label: 'Limited Vendor Recipe (50s Base, 15% Rep, Stack 1, 2 Qty)',
+    description:
+      'Limited-supply vendor pattern flip (e.g., Free Action Potion / Shadow Oil) with high margin and low deposit.',
+    params: {
+      itemName: 'Recipe: Free Action Potion',
+      baseCost: 5000,
+      repDiscountPct: 15,
+      totalQuantity: 2,
+      maxStackSize: 1,
+      targetPostingSize: 1,
+      unitBuyoutPrice: 14500,
+      ahCutPct: 5,
+      depositUnitCost: 150,
+      minAuctionDeposit: 100,
+      durationMultiplier: 2,
+      riskPeriods: 1,
+      targetRoiPct: 50,
+    },
+  },
+  {
+    id: 'custom_farmed',
+    label: 'Custom Farmed Stack (Dreamfoil x20, Vendor Floor Opportunity Cost)',
+    description:
+      'Farmed herb stack where base cost equals Vendor Sell opportunity cost (5s/unit) and AH buyout is 42s/unit.',
+    params: {
+      itemName: 'Dreamfoil',
+      baseCost: 500,
+      repDiscountPct: 0,
+      totalQuantity: 20,
+      maxStackSize: 20,
+      targetPostingSize: 20,
+      unitBuyoutPrice: 4200,
+      ahCutPct: 5,
+      depositUnitCost: 75,
+      minAuctionDeposit: 100,
+      durationMultiplier: 1,
+      riskPeriods: 1,
+      targetRoiPct: 30,
+    },
+  },
+];

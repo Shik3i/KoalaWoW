@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoW: Forever — AH Profit, Risk &amp; Arbitrage Suite</title>
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-header">
+      <div>
+        <h1 class="brand-title">
+          <span class="accent">WoW: Forever</span> AH Profit &amp; Deposit Risk Suite
+        </h1>
+        <p class="brand-subtitle">
+          Integer-copper precision, stack-split deposit risk modeling, and break-even pricing.
+        </p>
+      </div>
+      <div class="trust-pills">
+        <span class="pill pill-emerald">100% Local &amp; Zero-Telemetry</span>
+        <span class="pill pill-gold">Integer-Copper Engine</span>
+        <span class="pill">Blizzard ToS Compliant</span>
+      </div>
+    </header>
+
+    <section class="simulator-grid" aria-label="Interactive Batch and Risk Simulator">
+      <!-- Left Column: Inputs -->
+      <aside class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Batch &amp; Risk Parameters</h2>
+            <p class="panel-subtitle">All copper values calculate in &lt; 1ms locally</p>
+          </div>
+        </div>
+
+        <div class="preset-bar">
+          <label for="presetSelect" class="field-hint">Scenario Preset</label>
+          <select id="presetSelect"></select>
+          <p id="presetDesc" class="preset-desc"></p>
+        </div>
+
+        <div class="control-grid">
+          <div class="field field-full">
+            <label for="itemNameInput">Item Name</label>
+            <input id="itemNameInput" type="text" value="Rune of Teleportation" />
+          </div>
+
+          <div class="field">
+            <label for="baseCostInput">
+              Base Cost (c)
+              <span id="baseCostPreview" class="field-hint"></span>
+            </label>
+            <input id="baseCostInput" type="number" min="0" step="1" value="100" />
+          </div>
+
+          <div class="field">
+            <label for="unitBuyoutInput">
+              AH Unit Buyout (c)
+              <span id="unitBuyoutPreview" class="field-hint"></span>
+            </label>
+            <input id="unitBuyoutInput" type="number" min="0" step="1" value="110" />
+          </div>
+
+          <div class="field field-full">
+            <label>
+              Faction Reputation Discount
+              <span id="effectiveCostPreview" class="field-hint"></span>
+            </label>
+            <div class="segmented" id="repDiscountGroup" role="group" aria-label="Reputation Discount">
+              <button type="button" class="seg-btn" data-rep="0">0% Neutral</button>
+              <button type="button" class="seg-btn active" data-rep="10">10% Honored</button>
+              <button type="button" class="seg-btn" data-rep="15">15% Revered</button>
+              <button type="button" class="seg-btn" data-rep="20">20% Exalted</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="totalQtyInput">Total Quantity</label>
+            <input id="totalQtyInput" type="number" min="1" step="1" value="62" />
+          </div>
+
+          <div class="field">
+            <label for="maxStackInput">Max Stack Size</label>
+            <input id="maxStackInput" type="number" min="1" step="1" value="10" />
+          </div>
+
+          <div class="field">
+            <label for="postingSizeInput">Target Stack Size</label>
+            <input id="postingSizeInput" type="number" min="1" step="1" value="10" />
+          </div>
+
+          <div class="field">
+            <label for="depositUnitInput">
+              Deposit / Unit (c)
+              <span id="depositUnitPreview" class="field-hint"></span>
+            </label>
+            <input id="depositUnitInput" type="number" min="0" step="1" value="50" />
+          </div>
+
+          <div class="field">
+            <label for="minDepositInput">
+              Min Slot Deposit (c)
+              <span id="minDepositPreview" class="field-hint"></span>
+            </label>
+            <input id="minDepositInput" type="number" min="0" step="1" value="100" />
+          </div>
+
+          <div class="field">
+            <label for="targetRoiInput">Target ROI (%)</label>
+            <input id="targetRoiInput" type="number" min="0" max="5000" step="1" value="25" />
+          </div>
+
+          <div class="field">
+            <label>Auction House Cut</label>
+            <div class="segmented" id="ahCutGroup" role="group" aria-label="AH Cut">
+              <button type="button" class="seg-btn active" data-cut="5">5% Faction</button>
+              <button type="button" class="seg-btn" data-cut="15">15% Neutral</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Duration Multiplier</label>
+            <div class="segmented" id="durationGroup" role="group" aria-label="Duration">
+              <button type="button" class="seg-btn active" data-dur="1">12h (1x)</button>
+              <button type="button" class="seg-btn" data-dur="2">24h (2x)</button>
+              <button type="button" class="seg-btn" data-dur="4">48h (4x)</button>
+            </div>
+          </div>
+
+          <div class="field field-full">
+            <label for="riskPeriodsInput">
+              Risk Periods — Expirations Before Sale (<span id="riskPeriodsLabel">1</span>x)
+            </label>
+            <input id="riskPeriodsInput" type="range" min="0" max="5" step="1" value="1" />
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Column: Live Analytics -->
+      <main class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">
+              Financial &amp; Risk Telemetry — <span id="activeItemTitle" class="text-sky">Rune of Teleportation</span>
+            </h2>
+            <p class="panel-subtitle" id="summaryHeadline"></p>
+          </div>
+          <div class="alert-actions">
+            <button type="button" class="btn btn-sm" id="test61Btn">Test 61x Remainder Floor Trap</button>
+            <button type="button" class="btn btn-sm" id="reset62Btn">Reset 62x Benchmark</button>
+          </div>
+        </div>
+
+        <!-- Capital & Profit KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Capital Breakdown</div>
+            <div class="kpi-value" id="kpiLockedCapital"></div>
+            <div class="kpi-sub" id="kpiCapitalSub"></div>
+          </div>
+
+          <div class="kpi-card" id="kpiProfit0Card">
+            <div class="kpi-label">Net Profit (0 Expirations)</div>
+            <div class="kpi-value" id="kpiNetProfit0"></div>
+            <div class="kpi-sub" id="kpiProfit0Sub"></div>
+          </div>
+
+          <div class="kpi-card" id="kpiProfitRCard">
+            <div class="kpi-label">Net Profit (<span id="kpiRiskCountLabel">1</span>x Expiration Risk)</div>
+            <div class="kpi-value" id="kpiNetProfitR"></div>
+            <div class="kpi-sub" id="kpiProfitRSub"></div>
+          </div>
+        </div>
+
+        <!-- Break-Even & Target Pricing Strip -->
+        <div class="pricing-strip">
+          <div class="mini-stat">
+            <div class="mini-stat-label">Break-Even Unit (0x Risk)</div>
+            <div class="mini-stat-value" id="statBe0Unit"></div>
+            <div class="mini-stat-sub" id="statBe0Stack"></div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Break-Even Unit (<span id="beRiskLabel">1</span>x Risk)</div>
+            <div class="mini-stat-value text-warn" id="statBeRUnit"></div>
+            <div class="mini-stat-sub" id="statBeRStack"></div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Target <span id="targetRoiLabel">25</span>% ROI Price (<span id="targetRiskLabel">1</span>x)</div>
+            <div class="mini-stat-value text-sky" id="statTargetUnit"></div>
+            <div class="mini-stat-sub" id="statTargetStack"></div>
+          </div>
+          <div class="mini-stat">
+            <div class="mini-stat-label">Recovery Ratio</div>
+            <div class="mini-stat-value" id="statRecoveryRatio"></div>
+            <div class="mini-stat-sub" id="statRecoverySub"></div>
+          </div>
+        </div>
+
+        <!-- Visual Stack-Split Analyzer -->
+        <div class="split-grid">
+          <div class="split-box">
+            <div class="split-box-title">
+              <span>Full Stacks</span>
+              <span id="fullStackBadge" class="badge badge-profit"></span>
+            </div>
+            <div class="split-meta" id="fullStackMeta"></div>
+          </div>
+          <div class="split-box">
+            <div class="split-box-title">
+              <span>Remainder Stack</span>
+              <span id="remainderBadge" class="badge"></span>
+            </div>
+            <div class="split-meta" id="remainderMeta"></div>
+          </div>
+        </div>
+
+        <!-- Smart Risk Alert -->
+        <div id="remainderAlert" class="alert-banner hidden" role="status">
+          <div id="remainderAlertText"></div>
+          <div class="alert-actions">
+            <button type="button" class="btn btn-sm btn-primary" id="snapFullStacksBtn"></button>
+          </div>
+        </div>
+
+        <!-- Multi-Period Risk Matrix -->
+        <div class="panel-header" style="margin-bottom: 10px;">
+          <div>
+            <h3 class="panel-title" style="font-size: 0.95rem;">Multi-Period Risk Matrix (0x – 5x Expirations)</h3>
+            <p class="panel-subtitle">Net profit, ROI, and required break-even buyout across repeated deposit forfeitures</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Expirations</th>
+                <th class="num">Lost Deposit</th>
+                <th class="num">Net Profit</th>
+                <th class="num">ROI %</th>
+                <th class="num">Margin %</th>
+                <th class="num">Unit Break-Even</th>
+                <th class="num">Stack Break-Even</th>
+              </tr>
+            </thead>
+            <tbody id="riskMatrixBody"></tbody>
+          </table>
+        </div>
+      </main>
+    </section>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
