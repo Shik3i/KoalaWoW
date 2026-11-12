@@ -1,0 +1,12 @@
+{
+  "name": "wow-forever-ah-profit",
+  "version": "1.0.0",
+  "description": "WoW: Forever AH Profit, Risk & Arbitrage Suite (Web Cockpit + ToS-Compliant Lua Addon)",
+  "type": "module",
+  "scripts": {
+    "start": "node web/server.mjs",
+    "dev": "node web/server.mjs",
+    "test": "node --test web/tests/*.test.mjs"
+  },
+  "license": "MIT"
+}

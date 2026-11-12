@@ -1,0 +1,91 @@
+# WoW: Forever — AH Profit, Risk & Arbitrage Suite
+
+A high-performance, 100% local, dual-component Auction House analytics, arbitrage, and deposit-risk suite tailored for **World of Warcraft: Forever** (Classic-based ruleset with custom AH/deposit dynamics).
+
+## Components
+
+1. **`/web` — Zero-Telemetry Web Cockpit & Risk Simulator**
+   - Pure ES2026+ modular JavaScript + HTML5/CSS3 (zero runtime dependencies, zero trackers, zero external CDNs).
+   - Interactive **Batch, Stack-Splitting & Deposit Risk Simulator** pre-loaded with the `62x Rune of Teleportation` benchmark.
+   - Client-side **`SavedVariables.lua` Drag-and-Drop Parser** (`FileReader` API) with NPC-to-AH Arbitrage, Vendor Shuffle (zero-risk gold), and Full Market Explorer tables.
+
+2. **`/addon/ForeverAHProfit` — ToS-Compliant WoW Lua Addon**
+   - Pure Lua sandbox, zero global namespace pollution (only `ForeverAHProfitDB`).
+   - Hardware-event-gated full scans (`GetAll`) with strict `CanSendAuctionQuery()` and 15-minute cooldown enforcement.
+   - Coroutine + frame-budgeted batch scanner (`<= 300` auctions or `< 3.5ms` per tick) + passive live-search hooking (`< 0.2ms`).
+   - `MERCHANT_SHOW` auto-learner with faction reputation normalization and limited-supply profit alerts.
+   - Cached `GameTooltip` profit/risk/break-even overlay.
+
+---
+
+## Architecture
+
+```
++-------------------------------------------------------------+
+| WoW Client (Forever / Classic / Era)                        |
+|  /addon/ForeverAHProfit/                                    |
+|   - Core.lua        (DB defaults, /fah slash commands)      |
+|   - VendorData.lua  (Static DB + MERCHANT_SHOW learner)     |
+|   - Calculator.lua  (Integer-copper profit & risk math)     |
+|   - Scanner.lua     (Passive hook + coroutine GetAll scan)  |
+|   - TooltipAndUI.lua(Cached tooltip + AH scan bar)          |
++----------------------------+--------------------------------+
+                             | SavedVariables/ForeverAHProfit.lua
+                             v (100% local FileReader dropzone)
++-------------------------------------------------------------+
+| Local Browser (/web)                                        |
+|   - js/currency.js  (Exact copper -> G/S/C + inline SVGs)   |
+|   - js/engine.js    (Stack-splitting, ROI, Break-Even)      |
+|   - js/luaParser.js (Client-side Lua table tokenizer)       |
+|   - js/presets.js   (Classic/Forever test scenarios)        |
+|   - js/app.js       (Reactive UI + Arbitrage Cockpit)       |
++-------------------------------------------------------------+
+```
+
+---
+
+## Core Financial Mathematics (Integer Copper Precision)
+
+All calculations run strictly in **Integer Copper (`c`)** (`1g = 100s = 10,000c`) to avoid IEEE-754 floating-point drift:
+
+- **Effective Unit Cost:**
+  $$\text{EffectiveUnitCost} = \left\lfloor \frac{\text{BaseCost} \times (100 - \text{RepDiscountPct})}{100} \right\rfloor$$
+- **Stack-Splitting & Deposit Floor:**
+  - $\text{FullStacks} = \lfloor Q / S \rfloor$, $\text{Remainder} = Q \bmod S$
+  - $\text{StackDeposit} = \max(\text{MinAuctionDeposit}, \text{StackQty} \times \text{UnitDeposit})$
+- **Net Profit & Risk-Adjusted Break-Even ($R$ Expirations):**
+  - $\text{BreakEven}_{0} = \left\lceil \frac{\text{EffectiveUnitCost}}{1 - \text{ahCutRate}} \right\rceil$
+  - $\text{BreakEven}_{R} = \left\lceil \frac{\text{TotalCost} + (R \times \text{TotalDeposit})}{1 - \text{ahCutRate}} \right\rceil$
+  - $\text{RecoveryRatio} = \frac{\text{TotalDeposit}}{\text{NetProfit}_{0}}$
+
+---
+
+## Quick Start
+
+### 1. Run the Web App Locally
+Requires Node.js (for the built-in zero-dependency static server and unit tests):
+
+```bash
+npm start
+# Open http://127.0.0.1:4173 in your browser
+```
+
+### 2. Run Unit Tests
+```bash
+npm test
+```
+
+### 3. Install the WoW Addon
+Copy `addon/ForeverAHProfit` into your World of Warcraft client folder:
+```
+<WoW>/_classic_era_/Interface/AddOns/ForeverAHProfit
+```
+(or `_classic_` / `_retail_` depending on your client). Use `/fah help` in-game for commands.
+
+---
+
+## Blizzard ToS Compliance
+- **No external memory reading, DLL injection, or input automation.**
+- **Hardware event protection:** Full AH scans (`QueryAuctionItems` / `ReplicateItems`) only execute from a direct user button click (`OnClick`).
+- **Server throttle enforcement:** Always checks `CanSendAuctionQuery()` and enforces the 15-minute `GetAll` cooldown.
+- **Data bridge:** Exclusively via standard `SavedVariables` disk persistence written by the WoW client on `/reload` or logout.
