@@ -5,6 +5,20 @@
 
 export const COPPER_PER_SILVER = 100;
 export const COPPER_PER_GOLD = 10000;
+export const MAX_COPPER = 9_999_999_999; // 999,999g 99s 99c
+
+/**
+ * Clamps a numeric input to a finite integer within [min, max].
+ * @param {unknown} value
+ * @param {{ min?: number, max?: number, fallback?: number }} [bounds]
+ * @returns {number}
+ */
+export function toSafeInt(value, { min = 0, max = MAX_COPPER, fallback = 0 } = {}) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  const rounded = Math.trunc(n);
+  return Math.min(max, Math.max(min, rounded));
+}
 
 /**
  * Splits an integer copper amount into { isNegative, gold, silver, copper, totalCopper }.
@@ -34,10 +48,10 @@ export function splitCopper(copper) {
  * @returns {number}
  */
 export function gscToCopper(gold = 0, silver = 0, copper = 0) {
-  const g = Math.max(0, Math.floor(Number(gold) || 0));
-  const s = Math.max(0, Math.floor(Number(silver) || 0));
-  const c = Math.max(0, Math.floor(Number(copper) || 0));
-  return g * COPPER_PER_GOLD + s * COPPER_PER_SILVER + c;
+  const g = toSafeInt(gold, { min: 0, max: 999_999, fallback: 0 });
+  const s = toSafeInt(silver, { min: 0, max: 99, fallback: 0 });
+  const c = toSafeInt(copper, { min: 0, max: 99, fallback: 0 });
+  return Math.min(MAX_COPPER, g * COPPER_PER_GOLD + s * COPPER_PER_SILVER + c);
 }
 
 /**

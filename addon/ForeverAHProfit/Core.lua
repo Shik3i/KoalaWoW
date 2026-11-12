@@ -6,6 +6,7 @@ local time = time
 
 Addon.name = addonName
 Addon.version = "1.0.0"
+Addon.pendingItemInfo = {}
 
 local DEFAULT_CONFIG = {
     repDiscountPct = 10,
@@ -184,12 +185,55 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("MERCHANT_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
+eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 eventFrame:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 if C_AuctionHouse then
     eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 end
 
-eventFrame:SetScript("OnEvent", function(_, event, arg1)
+local function OnGetItemInfoReceived(itemID, success)
+    if not success or not itemID or not Addon.pendingItemInfo[itemID] or not ForeverAHProfitDB then
+        return
+    end
+    Addon.pendingItemInfo[itemID] = nil
+    if not GetItemInfo then
+        return
+    end
+    local name, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemID)
+    if not name then
+        return
+    end
+
+    local ahEntry = ForeverAHProfitDB.items and ForeverAHProfitDB.items[itemID]
+    if ahEntry then
+        ahEntry.name = name
+        if sellPrice and sellPrice > 0 then
+            ahEntry.vendorSell = sellPrice
+            ahEntry.depositUnit = math.max(15, floor(sellPrice * 0.15))
+        end
+        if maxStack and maxStack > 0 then
+            ahEntry.maxStackSize = maxStack
+        end
+    end
+
+    local vendorEntry = ForeverAHProfitDB.vendorBuy and ForeverAHProfitDB.vendorBuy[itemID]
+    if vendorEntry then
+        vendorEntry.name = name
+        if sellPrice and sellPrice > 0 then
+            vendorEntry.vendorSell = sellPrice
+        end
+        if maxStack and maxStack > 0 then
+            vendorEntry.maxStackSize = maxStack
+        end
+    end
+
+    if Addon.TooltipAndUI and Addon.TooltipAndUI.InvalidateCache then
+        Addon.TooltipAndUI:InvalidateCache()
+    end
+end
+
+eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "ADDON_LOADED" and arg1 == addonName then
         Addon:EnsureDB()
         if Addon.VendorData and Addon.VendorData.SeedDefaults then
@@ -204,8 +248,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             Addon.VendorData:OnMerchantShow()
         end
     elseif event == "AUCTION_HOUSE_SHOW" then
+        if Addon.Scanner and Addon.Scanner.OnAuctionHouseShow then
+            Addon.Scanner:OnAuctionHouseShow()
+        end
         if Addon.TooltipAndUI and Addon.TooltipAndUI.AttachAuctionBar then
             Addon.TooltipAndUI:AttachAuctionBar()
+        end
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        if Addon.Scanner and Addon.Scanner.OnAuctionHouseClosed then
+            Addon.Scanner:OnAuctionHouseClosed()
+        end
+        if Addon.TooltipAndUI and Addon.TooltipAndUI.OnAuctionHouseClosed then
+            Addon.TooltipAndUI:OnAuctionHouseClosed()
         end
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         if Addon.Scanner and Addon.Scanner.OnAuctionListUpdate then
@@ -215,6 +269,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         if Addon.Scanner and Addon.Scanner.OnReplicateListUpdate then
             Addon.Scanner:OnReplicateListUpdate()
         end
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        OnGetItemInfoReceived(arg1, arg2)
     end
 end)
 

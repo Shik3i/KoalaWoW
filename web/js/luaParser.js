@@ -1,6 +1,7 @@
 /**
  * Pure client-side Lua SavedVariables tokenizer, recursive-descent table parser,
  * and normalized ForeverAHProfitDB extractor.
+ * Zero eval() / new Function() usage; strict syntax validation and high-throughput scanning.
  */
 
 const BUILTIN_VENDOR_METADATA = {
@@ -15,8 +16,44 @@ const BUILTIN_VENDOR_METADATA = {
   1179: { name: 'Ice Cold Milk', vendorBuy: 125, vendorSell: 31, maxStack: 20, depositUnit: 15 },
 };
 
+function isDigitCode(c) {
+  return c >= 48 && c <= 57;
+}
+
+function isHexCode(c) {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+function isIdentStart(c) {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+}
+
+function isIdentCont(c) {
+  return isIdentStart(c) || isDigitCode(c);
+}
+
 /**
- * Tokenizes a Lua SavedVariables string.
+ * Checks for Lua long bracket opener (`[[` or `[=[` etc.) at index `i`.
+ * Returns number of `=` signs if matched, or -1 if not a long bracket.
+ */
+function matchLongBracketOpen(src, i) {
+  if (src.charCodeAt(i) !== 91) return -1; // '['
+  let eqCount = 0;
+  let j = i + 1;
+  while (j < src.length && src.charCodeAt(j) === 61) {
+    eqCount += 1;
+    j += 1;
+  }
+  return src.charCodeAt(j) === 91 ? eqCount : -1;
+}
+
+function findLongBracketClose(src, startIdx, eqCount) {
+  const closing = `]${'='.repeat(eqCount)}]`;
+  return src.indexOf(closing, startIdx);
+}
+
+/**
+ * Tokenizes a Lua SavedVariables string with strict validation.
  * @param {string} src
  */
 function tokenizeLua(src) {
@@ -25,19 +62,24 @@ function tokenizeLua(src) {
   const len = src.length;
 
   while (i < len) {
-    const ch = src[i];
+    const code = src.charCodeAt(i);
 
-    // Whitespace
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+    // Whitespace: space, \t, \n, \r
+    if (code === 32 || code === 9 || code === 10 || code === 13) {
       i += 1;
       continue;
     }
 
-    // Comments: --[[ ... ]] or -- ...
-    if (ch === '-' && src[i + 1] === '-') {
-      if (src[i + 2] === '[' && src[i + 3] === '[') {
-        const end = src.indexOf(']]', i + 4);
-        i = end === -1 ? len : end + 2;
+    // Comments: --[[ ... ]], --[=[ ... ]=], or -- ...
+    if (code === 45 && src.charCodeAt(i + 1) === 45) {
+      const eqCount = matchLongBracketOpen(src, i + 2);
+      if (eqCount >= 0) {
+        const contentStart = i + 4 + eqCount;
+        const end = findLongBracketClose(src, contentStart, eqCount);
+        if (end === -1) {
+          throw new Error('Unterminated block comment in Lua SavedVariables.');
+        }
+        i = end + 2 + eqCount;
       } else {
         const nl = src.indexOf('\n', i + 2);
         i = nl === -1 ? len : nl + 1;
@@ -45,20 +87,57 @@ function tokenizeLua(src) {
       continue;
     }
 
-    // Punctuation
-    if (ch === '{' || ch === '}' || ch === '[' || ch === ']' || ch === '=' || ch === ',') {
+    // Long string literal: [[ ... ]] or [=[ ... ]=]
+    if (code === 91) {
+      const eqCount = matchLongBracketOpen(src, i);
+      if (eqCount >= 0) {
+        const contentStart = i + 2 + eqCount;
+        const end = findLongBracketClose(src, contentStart, eqCount);
+        if (end === -1) {
+          throw new Error('Unterminated long string literal in Lua SavedVariables.');
+        }
+        let value = src.slice(contentStart, end);
+        if (value.startsWith('\r\n')) value = value.slice(2);
+        else if (value.startsWith('\n')) value = value.slice(1);
+        tokens.push({ type: 'string', value });
+        i = end + 2 + eqCount;
+        continue;
+      }
+    }
+
+    // Punctuation: { } [ ] = , ;
+    if (
+      code === 123 ||
+      code === 125 ||
+      code === 91 ||
+      code === 93 ||
+      code === 61 ||
+      code === 44 ||
+      code === 59
+    ) {
+      const ch = src[i];
       tokens.push({ type: ch, value: ch });
       i += 1;
       continue;
     }
 
-    // Strings: "..." or '...'
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
+    // Quoted strings: "..." or '...'
+    if (code === 34 || code === 39) {
+      const quoteCode = code;
       i += 1;
       let str = '';
-      while (i < len && src[i] !== quote) {
-        if (src[i] === '\\' && i + 1 < len) {
+      let closed = false;
+      while (i < len) {
+        const c = src.charCodeAt(i);
+        if (c === quoteCode) {
+          closed = true;
+          i += 1;
+          break;
+        }
+        if (c === 10 || c === 13) {
+          throw new Error('Unterminated string literal in Lua SavedVariables.');
+        }
+        if (c === 92 && i + 1 < len) {
           const next = src[i + 1];
           if (next === 'n') str += '\n';
           else if (next === 't') str += '\t';
@@ -70,28 +149,46 @@ function tokenizeLua(src) {
           i += 1;
         }
       }
-      i += 1; // closing quote
+      if (!closed) {
+        throw new Error('Unterminated string literal in Lua SavedVariables.');
+      }
       tokens.push({ type: 'string', value: str });
       continue;
     }
 
-    // Numbers (integers, floats, negatives, hex)
-    if ((ch >= '0' && ch <= '9') || (ch === '-' && src[i + 1] >= '0' && src[i + 1] <= '9')) {
-      let start = i;
-      if (ch === '-') i += 1;
-      while (i < len && /[0-9a-fA-FxX.]/.test(src[i])) {
-        i += 1;
+    // Numbers: integer, decimal, hex (0x...), scientific notation (1.5e4, 1e-3)
+    if (isDigitCode(code) || (code === 45 && isDigitCode(src.charCodeAt(i + 1)))) {
+      const start = i;
+      if (code === 45) i += 1;
+
+      if (src.charCodeAt(i) === 48 && (src.charCodeAt(i + 1) === 120 || src.charCodeAt(i + 1) === 88)) {
+        i += 2;
+        while (i < len && isHexCode(src.charCodeAt(i))) i += 1;
+      } else {
+        while (i < len && isDigitCode(src.charCodeAt(i))) i += 1;
+        if (src.charCodeAt(i) === 46 && isDigitCode(src.charCodeAt(i + 1))) {
+          i += 1;
+          while (i < len && isDigitCode(src.charCodeAt(i))) i += 1;
+        }
+        const expCode = src.charCodeAt(i);
+        if (expCode === 101 || expCode === 69) {
+          i += 1;
+          const signCode = src.charCodeAt(i);
+          if (signCode === 43 || signCode === 45) i += 1;
+          while (i < len && isDigitCode(src.charCodeAt(i))) i += 1;
+        }
       }
-      const raw = src.slice(start, i);
-      const num = Number(raw);
+
+      const num = Number(src.slice(start, i));
       tokens.push({ type: 'number', value: Number.isFinite(num) ? num : 0 });
       continue;
     }
 
     // Identifiers / booleans / nil
-    if (/[a-zA-Z_]/.test(ch)) {
+    if (isIdentStart(code)) {
       const start = i;
-      while (i < len && /[a-zA-Z0-9_]/.test(src[i])) {
+      i += 1;
+      while (i < len && isIdentCont(src.charCodeAt(i))) {
         i += 1;
       }
       const word = src.slice(start, i);
@@ -102,8 +199,7 @@ function tokenizeLua(src) {
       continue;
     }
 
-    // Skip unknown characters safely
-    i += 1;
+    throw new Error(`Unexpected character "${src[i]}" at offset ${i} in Lua SavedVariables.`);
   }
 
   return tokens;
@@ -121,7 +217,9 @@ function parseLuaTokens(tokens) {
 
   function parseValue() {
     const tok = peek();
-    if (!tok) return null;
+    if (!tok) {
+      throw new Error('Unexpected end of Lua SavedVariables input.');
+    }
 
     if (tok.type === 'string' || tok.type === 'number' || tok.type === 'boolean' || tok.type === 'nil') {
       consume();
@@ -137,23 +235,27 @@ function parseLuaTokens(tokens) {
       return tok.value;
     }
 
-    consume();
-    return null;
+    throw new Error(`Unexpected token "${tok.value}" while parsing Lua table.`);
   }
 
   function parseTable() {
     consume(); // '{'
-    const entries = [];
+    const obj = {};
+    let arr = null;
     let arrayIndex = 1;
-    let hasExplicitStringOrNonSeqKey = false;
+    let hasExplicitKey = false;
+    let closed = false;
 
     while (pos < tokens.length) {
       const tok = peek();
-      if (!tok || tok.type === '}') {
-        if (tok && tok.type === '}') consume();
+      if (!tok) break;
+
+      if (tok.type === '}') {
+        consume();
+        closed = true;
         break;
       }
-      if (tok.type === ',') {
+      if (tok.type === ',' || tok.type === ';') {
         consume();
         continue;
       }
@@ -162,11 +264,17 @@ function parseLuaTokens(tokens) {
       if (tok.type === '[') {
         consume(); // '['
         const key = parseValue();
-        if (peek()?.type === ']') consume();
-        if (peek()?.type === '=') consume();
+        if (peek()?.type !== ']') {
+          throw new Error('Expected closing "]" in Lua table key.');
+        }
+        consume();
+        if (peek()?.type !== '=') {
+          throw new Error('Expected "=" after Lua table key.');
+        }
+        consume();
         const val = parseValue();
-        entries.push([key, val]);
-        hasExplicitStringOrNonSeqKey = true;
+        if (val !== null) obj[String(key)] = val;
+        hasExplicitKey = true;
         continue;
       }
 
@@ -175,27 +283,27 @@ function parseLuaTokens(tokens) {
         const key = consume().value;
         consume(); // '='
         const val = parseValue();
-        entries.push([key, val]);
-        hasExplicitStringOrNonSeqKey = true;
+        if (val !== null) obj[key] = val;
+        hasExplicitKey = true;
         continue;
       }
 
       // Positional array entry
       const val = parseValue();
-      entries.push([arrayIndex, val]);
+      if (!arr) arr = [];
+      arr.push(val);
+      obj[String(arrayIndex)] = val;
       arrayIndex += 1;
     }
 
-    if (!hasExplicitStringOrNonSeqKey && entries.length > 0) {
-      return entries.map(([, v]) => v);
+    if (!closed) {
+      throw new Error('Unbalanced table braces in Lua SavedVariables.');
     }
 
-    const obj = {};
-    for (const [k, v] of entries) {
-      if (v !== null) {
-        obj[String(k)] = v;
-      }
+    if (!hasExplicitKey && arr) {
+      return arr;
     }
+
     return obj;
   }
 
@@ -207,7 +315,7 @@ function parseLuaTokens(tokens) {
       consume(); // '='
       globals[varName] = parseValue();
     } else {
-      consume();
+      throw new Error(`Unexpected top-level token "${tok.value}" in Lua SavedVariables.`);
     }
   }
 
@@ -225,25 +333,34 @@ export function parseSavedVariablesLua(luaText) {
   }
 
   const tokens = tokenizeLua(luaText);
+  if (tokens.length === 0) {
+    throw new Error('SavedVariables file contains only comments or whitespace.');
+  }
+
   const parsedGlobals = parseLuaTokens(tokens);
   const db = parsedGlobals.ForeverAHProfitDB || parsedGlobals;
 
-  if (!db || typeof db !== 'object') {
-    throw new Error('Could not locate ForeverAHProfitDB table in Lua file.');
+  if (
+    !db ||
+    typeof db !== 'object' ||
+    ((!db.items || typeof db.items !== 'object') &&
+      (!db.vendorBuy || typeof db.vendorBuy !== 'object'))
+  ) {
+    throw new Error('Could not locate valid ForeverAHProfitDB items or vendorBuy tables.');
   }
 
   const rawItems = db.items && typeof db.items === 'object' ? db.items : {};
   const rawVendors = db.vendorBuy && typeof db.vendorBuy === 'object' ? db.vendorBuy : {};
 
-  const allIds = new Set([
-    ...Object.keys(rawItems),
-    ...Object.keys(rawVendors),
-  ]);
-
+  const seenIds = new Set();
   const items = [];
-  for (const idStr of allIds) {
+
+  const pushNormalizedItem = (idStr) => {
+    if (seenIds.has(idStr)) return;
+    seenIds.add(idStr);
+
     const itemID = Number(idStr);
-    if (!Number.isFinite(itemID) || itemID <= 0) continue;
+    if (!Number.isFinite(itemID) || itemID <= 0) return;
 
     const ahEntry = rawItems[idStr] || {};
     const vendorEntry = rawVendors[idStr] || {};
@@ -288,7 +405,10 @@ export function parseSavedVariablesLua(luaText) {
       depositUnitCost,
       isLimited: Boolean(vendorEntry.isLimited ?? builtin.isLimited),
     });
-  }
+  };
+
+  for (const idStr of Object.keys(rawItems)) pushNormalizedItem(idStr);
+  for (const idStr of Object.keys(rawVendors)) pushNormalizedItem(idStr);
 
   return {
     meta: db.meta || {},

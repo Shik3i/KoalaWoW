@@ -8,6 +8,7 @@ local time = time
 local Scanner = {
     isScanning = false,
     pendingFullScan = false,
+    ahOpen = false,
     activeTicker = nil,
     activeCoroutine = nil,
 }
@@ -95,7 +96,36 @@ function Scanner:RequestFullScan()
     return false
 end
 
+function Scanner:OnAuctionHouseShow()
+    self.ahOpen = true
+end
+
+function Scanner:OnAuctionHouseClosed()
+    self.ahOpen = false
+    if self.isScanning or self.pendingFullScan then
+        self.isScanning = false
+        self.pendingFullScan = false
+        if self.activeTicker then
+            self.activeTicker:Cancel()
+            self.activeTicker = nil
+        end
+        self.activeCoroutine = nil
+        wipe(scratchMinPrice)
+        wipe(scratchCount)
+        wipe(scratchName)
+        wipe(scratchVendorSell)
+        wipe(scratchMaxStack)
+        if Addon.TooltipAndUI then
+            Addon.TooltipAndUI:UpdateScanProgress(0, 0, false, true)
+        end
+        Addon:Print("Auction House closed mid-scan; batch scan safely aborted.")
+    end
+end
+
 local function CommitItemAggregate(itemID, minBuyout, numListings, name, vendorSell, maxStack)
+    if not itemID or not minBuyout or minBuyout <= 0 then
+        return
+    end
     local itemsDB = ForeverAHProfitDB.items
     local entry = itemsDB[itemID]
     local nowTs = time()
@@ -200,12 +230,12 @@ function Scanner:StartCoroutineScan(totalItems, mode)
                         scratchName[itemID] = name
                     end
                     if not scratchMaxStack[itemID] and GetItemInfo then
-                        local _, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemLink or itemID)
-                        if maxStack then
-                            scratchMaxStack[itemID] = maxStack
-                        end
-                        if sellPrice then
-                            scratchVendorSell[itemID] = sellPrice
+                        local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemLink or itemID)
+                        if infoName then
+                            scratchMaxStack[itemID] = maxStack or 1
+                            scratchVendorSell[itemID] = sellPrice or 0
+                        elseif Addon.pendingItemInfo then
+                            Addon.pendingItemInfo[itemID] = true
                         end
                     end
                 end
@@ -236,6 +266,10 @@ function Scanner:StartCoroutineScan(totalItems, mode)
 
     self.activeCoroutine = co
     self.activeTicker = C_Timer.NewTicker(0.01, function()
+        if not self.ahOpen and ((AuctionFrame and not AuctionFrame:IsShown()) or (AuctionHouseFrame and not AuctionHouseFrame:IsShown())) then
+            self:OnAuctionHouseClosed()
+            return
+        end
         if not self.activeCoroutine or coroutine_status(self.activeCoroutine) == "dead" then
             self:FinishBatchScan(totalItems)
             return
@@ -291,9 +325,13 @@ function Scanner:OnAuctionListUpdate()
     for itemID, minPrice in pairs(scratchMinPrice) do
         local linkInfoMaxStack, linkInfoSell = 1, 0
         if GetItemInfo then
-            local _, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemID)
-            linkInfoMaxStack = maxStack or 1
-            linkInfoSell = sellPrice or 0
+            local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemID)
+            if infoName then
+                linkInfoMaxStack = maxStack or 1
+                linkInfoSell = sellPrice or 0
+            elseif Addon.pendingItemInfo then
+                Addon.pendingItemInfo[itemID] = true
+            end
         end
         CommitItemAggregate(itemID, minPrice, scratchCount[itemID] or 1, scratchName[itemID], linkInfoSell, linkInfoMaxStack)
     end

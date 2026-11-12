@@ -1,18 +1,20 @@
 local _, Addon = ...
 
-local format, wipe = string.format, wipe
+local floor, format = math.floor, string.format
 
 local TooltipAndUI = {
     cache = {},
+    dbVersion = 1,
     ahBar = nil,
 }
 Addon.TooltipAndUI = TooltipAndUI
 
--- Single pre-allocated scratch table for zero-GC tooltip rendering
+-- Single pre-allocated scratch table for zero-GC tooltip evaluation
 local scratchEval = {}
 
 function TooltipAndUI:InvalidateCache()
-    wipe(self.cache)
+    -- Increment version instead of wiping/reallocating per-item cache tables
+    self.dbVersion = self.dbVersion + 1
 end
 
 local function RenderTooltipLines(tooltip, itemID, stackCount)
@@ -20,23 +22,45 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         return
     end
 
+    local qty = (stackCount and stackCount > 0) and stackCount or 1
+    local renderKey = itemID .. ":" .. qty
+    if tooltip.__fahRenderedKey == renderKey then
+        return
+    end
+    tooltip.__fahRenderedKey = renderKey
+
     local cached = TooltipAndUI.cache[itemID]
     if not cached then
-        local _, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemID)
-        Addon.Calculator:EvaluateTooltipItem(itemID, stackCount or 1, sellPrice or 0, maxStack or 1, scratchEval)
-        cached = {
-            vendorSell = scratchEval.vendorSell,
-            effectiveVendorBuy = scratchEval.effectiveVendorBuy,
-            ahMinBuyout = scratchEval.ahMinBuyout,
-            netProfitUnit0 = scratchEval.netProfitUnit0,
-            roiPct0 = scratchEval.roiPct0,
-            unitBreakEven1 = scratchEval.unitBreakEven1,
-            verdict = scratchEval.verdict,
-            vr = scratchEval.vr,
-            vg = scratchEval.vg,
-            vb = scratchEval.vb,
-        }
+        cached = {}
         TooltipAndUI.cache[itemID] = cached
+    end
+
+    if cached.dbVersion ~= TooltipAndUI.dbVersion or cached.stackCount ~= qty then
+        local infoName, maxStack, sellPrice
+        if GetItemInfo then
+            local name, _, _, _, _, _, _, stackMax, _, _, itemSell = GetItemInfo(itemID)
+            infoName = name
+            maxStack = stackMax
+            sellPrice = itemSell
+        end
+        if not infoName and Addon.pendingItemInfo then
+            Addon.pendingItemInfo[itemID] = true
+        end
+
+        Addon.Calculator:EvaluateTooltipItem(itemID, qty, sellPrice or 0, maxStack or 1, scratchEval)
+        cached.dbVersion = TooltipAndUI.dbVersion
+        cached.stackCount = qty
+        cached.isZeroCost = scratchEval.isZeroCost
+        cached.vendorSell = scratchEval.vendorSell
+        cached.effectiveVendorBuy = scratchEval.effectiveVendorBuy
+        cached.ahMinBuyout = scratchEval.ahMinBuyout
+        cached.netProfitUnit0 = scratchEval.netProfitUnit0
+        cached.roiPct0 = scratchEval.roiPct0
+        cached.unitBreakEven1 = scratchEval.unitBreakEven1
+        cached.verdict = scratchEval.verdict
+        cached.vr = scratchEval.vr
+        cached.vg = scratchEval.vg
+        cached.vb = scratchEval.vb
     end
 
     tooltip:AddLine(" ")
@@ -64,9 +88,12 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         if cached.netProfitUnit0 < 0 then
             pr, pg, pb = 0.96, 0.25, 0.37
         end
+        local roiText = cached.isZeroCost
+            and (cached.netProfitUnit0 > 0 and "Pure Farm" or "0.0% ROI")
+            or format("%.1f%% ROI", cached.roiPct0)
         tooltip:AddDoubleLine(
             format("Net Profit (%d%% cut):", ForeverAHProfitDB.config.ahCutPct or 5),
-            format("%s (%.1f%% ROI)", Addon:FormatCopper(cached.netProfitUnit0), cached.roiPct0),
+            format("%s (%s)", Addon:FormatCopper(cached.netProfitUnit0), roiText),
             0.75, 0.78, 0.85,
             pr, pg, pb
         )
@@ -93,6 +120,12 @@ local function OnTooltipSetItem(tooltip)
     end
 end
 
+local function OnTooltipCleared(tooltip)
+    if tooltip then
+        tooltip.__fahRenderedKey = nil
+    end
+end
+
 function TooltipAndUI:Init()
     if TooltipDataProcessor and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
@@ -101,15 +134,24 @@ function TooltipAndUI:Init()
     else
         if GameTooltip and GameTooltip.HookScript then
             GameTooltip:HookScript("OnTooltipSetItem", OnTooltipSetItem)
+            GameTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
         end
         if ItemRefTooltip and ItemRefTooltip.HookScript then
             ItemRefTooltip:HookScript("OnTooltipSetItem", OnTooltipSetItem)
+            ItemRefTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
         end
+    end
+    if GameTooltip and GameTooltip.HookScript and TooltipDataProcessor then
+        GameTooltip:HookScript("OnTooltipCleared", OnTooltipCleared)
     end
 end
 
-function TooltipAndUI:UpdateScanProgress(current, total, finished)
+function TooltipAndUI:UpdateScanProgress(current, total, finished, aborted)
     if not self.ahBar or not self.ahBar.statusText then
+        return
+    end
+    if aborted then
+        self.ahBar.statusText:SetText("Scan aborted (AH closed)")
         return
     end
     if finished then
@@ -119,12 +161,18 @@ function TooltipAndUI:UpdateScanProgress(current, total, finished)
     self.ahBar.statusText:SetText(format("Scanning: %d / %d...", current, total))
 end
 
+function TooltipAndUI:OnAuctionHouseClosed()
+    if self.ahBar then
+        self.ahBar:Hide()
+    end
+end
+
 function TooltipAndUI:AttachAuctionBar()
     if self.ahBar then
         self.ahBar:Show()
         local cd = Addon.Scanner and Addon.Scanner:GetCooldownRemaining() or 0
         if cd > 0 then
-            self.ahBar.statusText:SetText(format("GetAll CD: %dm %02ds", math.floor(cd / 60), cd % 60))
+            self.ahBar.statusText:SetText(format("GetAll CD: %dm %02ds", floor(cd / 60), cd % 60))
         else
             self.ahBar.statusText:SetText("Ready (ToS-Safe Coroutine Scanner)")
         end

@@ -52,6 +52,11 @@
               <span id="baseCostPreview" class="field-hint"></span>
             </label>
             <input id="baseCostInput" type="number" min="0" step="1" value="100" />
+            <div class="gsc-row" aria-label="Base Cost Gold Silver Copper">
+              <div class="gsc-cell"><input id="baseCostG" type="number" min="0" max="999999" value="0" aria-label="Base Cost Gold" /><span class="gsc-suffix gsc-g">g</span></div>
+              <div class="gsc-cell"><input id="baseCostS" type="number" min="0" max="99" value="1" aria-label="Base Cost Silver" /><span class="gsc-suffix gsc-s">s</span></div>
+              <div class="gsc-cell"><input id="baseCostC" type="number" min="0" max="99" value="0" aria-label="Base Cost Copper" /><span class="gsc-suffix gsc-c">c</span></div>
+            </div>
           </div>
 
           <div class="field">
@@ -60,6 +65,11 @@
               <span id="unitBuyoutPreview" class="field-hint"></span>
             </label>
             <input id="unitBuyoutInput" type="number" min="0" step="1" value="110" />
+            <div class="gsc-row" aria-label="Buyout Gold Silver Copper">
+              <div class="gsc-cell"><input id="buyoutG" type="number" min="0" max="999999" value="0" aria-label="Buyout Gold" /><span class="gsc-suffix gsc-g">g</span></div>
+              <div class="gsc-cell"><input id="buyoutS" type="number" min="0" max="99" value="1" aria-label="Buyout Silver" /><span class="gsc-suffix gsc-s">s</span></div>
+              <div class="gsc-cell"><input id="buyoutC" type="number" min="0" max="99" value="10" aria-label="Buyout Copper" /><span class="gsc-suffix gsc-c">c</span></div>
+            </div>
           </div>
 
           <div class="field field-full">
@@ -274,6 +284,7 @@
           </button>
         </div>
         <div id="parseStatus" class="preset-desc" style="margin-top: 8px;"></div>
+        <div id="parseErrorBanner" class="error-banner hidden" role="alert"></div>
       </div>
 
       <div class="cockpit-toolbar">
@@ -310,6 +321,13 @@
           </thead>
           <tbody id="cockpitTableBody"></tbody>
         </table>
+      </div>
+      <div id="cockpitPagination" class="pagination-bar hidden">
+        <span id="paginationInfo"></span>
+        <div class="alert-actions">
+          <button type="button" class="btn btn-sm" id="prevPageBtn">Previous</button>
+          <button type="button" class="btn btn-sm" id="nextPageBtn">Next</button>
+        </div>
       </div>
     </section>
   </div>

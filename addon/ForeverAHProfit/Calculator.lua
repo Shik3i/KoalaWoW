@@ -1,31 +1,50 @@
 local _, Addon = ...
 
-local floor, ceil, max = math.floor, math.ceil, math.max
+local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
 local Calculator = {}
 Addon.Calculator = Calculator
 
-local function Round(num)
-    if num >= 0 then
-        return floor(num + 0.5)
+local MAX_COPPER = 9999999999 -- 999,999g 99s 99c
+local MAX_QUANTITY = 1000000
+
+local function ClampInt(val, minVal, maxVal, fallback)
+    local n = tonumber(val)
+    if not n or n ~= n or n == math.huge or n == -math.huge then
+        return fallback
     end
-    return ceil(num - 0.5)
+    local truncated = (n >= 0) and floor(n) or ceil(n)
+    if truncated < minVal then
+        return minVal
+    end
+    if truncated > maxVal then
+        return maxVal
+    end
+    return truncated
+end
+
+-- Pure integer half-up percentage rounding matching web/js/engine.js
+local function RoundPctCopper(amountCopper, pct)
+    local amount = max(0, ClampInt(amountCopper, 0, MAX_COPPER, 0))
+    local p = ClampInt(pct, 0, 100, 0)
+    return floor((amount * p + 50) / 100)
+end
+
+function Calculator:RoundPctCopper(amountCopper, pct)
+    return RoundPctCopper(amountCopper, pct)
 end
 
 function Calculator:GetEffectiveUnitCost(baseCostCopper, repDiscountPct)
-    local base = max(0, Round(baseCostCopper or 0))
-    local rep = max(0, Round(repDiscountPct or 0))
-    if rep > 100 then
-        rep = 100
-    end
+    local base = ClampInt(baseCostCopper, 0, MAX_COPPER, 0)
+    local rep = ClampInt(repDiscountPct, 0, 100, 0)
     return floor((base * (100 - rep)) / 100)
 end
 
 function Calculator:CalculateStackSplit(totalQty, postingSize, depositUnitCost, minDeposit, durationMult)
-    local qty = max(1, floor(totalQty or 1))
-    local stackSize = max(1, floor(postingSize or 1))
-    local unitDeposit = max(0, Round(depositUnitCost or 0)) * max(1, Round(durationMult or 1))
-    local minSlot = max(0, Round(minDeposit or 100))
+    local qty = ClampInt(totalQty, 1, MAX_QUANTITY, 1)
+    local stackSize = ClampInt(postingSize, 1, MAX_QUANTITY, 1)
+    local unitDeposit = ClampInt(depositUnitCost, 0, MAX_COPPER, 0) * ClampInt(durationMult, 1, 4, 1)
+    local minSlot = ClampInt(minDeposit, 0, MAX_COPPER, 100)
 
     local fullStacksCount = floor(qty / stackSize)
     local remainderCount = qty % stackSize
@@ -36,6 +55,8 @@ function Calculator:CalculateStackSplit(totalQty, postingSize, depositUnitCost, 
     local totalDeposit = (fullStacksCount * fullStackDeposit) + remainderStackDeposit
 
     return {
+        totalQuantity = qty,
+        targetPostingSize = stackSize,
         fullStacksCount = fullStacksCount,
         remainderCount = remainderCount,
         totalAuctionsCreated = totalAuctionsCreated,
@@ -46,24 +67,49 @@ function Calculator:CalculateStackSplit(totalQty, postingSize, depositUnitCost, 
     }
 end
 
-function Calculator:CalculateBatch(params)
-    local baseCost = max(0, Round(params.baseCost or 0))
-    local repDiscountPct = max(0, Round(params.repDiscountPct or 0))
-    local totalQty = max(1, floor(params.totalQuantity or 1))
-    local maxStackSize = max(1, floor(params.maxStackSize or 1))
-    local postingSize = max(1, floor(params.targetPostingSize or maxStackSize))
-    if postingSize > maxStackSize then
-        postingSize = maxStackSize
-    end
+local function ComputePerStackPayout(unitBuyout, split, ahCutPct)
+    local fullStackGross = split.targetPostingSize * unitBuyout
+    local fullStackCut = split.fullStacksCount > 0 and RoundPctCopper(fullStackGross, ahCutPct) or 0
+    local remGross = split.remainderCount * unitBuyout
+    local remCut = split.remainderCount > 0 and RoundPctCopper(remGross, ahCutPct) or 0
 
-    local unitBuyout = max(0, Round(params.unitBuyoutPrice or 0))
+    local grossRevenue = split.totalQuantity * unitBuyout
+    local ahCut = (split.fullStacksCount * fullStackCut) + remCut
+    return grossRevenue, ahCut, (grossRevenue - ahCut)
+end
+
+local function FindExactRequiredUnitPrice(requiredNetCopper, split, ahCutPct)
+    if requiredNetCopper <= 0 then
+        return 0
+    end
+    local keepPct = 100 - ahCutPct
+    local unitPrice = ceil((requiredNetCopper * 100) / (split.totalQuantity * keepPct))
+    for _ = 1, 6 do
+        local _, _, netPayout = ComputePerStackPayout(unitPrice, split, ahCutPct)
+        if netPayout >= requiredNetCopper then
+            break
+        end
+        unitPrice = unitPrice + 1
+    end
+    return unitPrice
+end
+
+function Calculator:CalculateBatch(params)
+    local baseCost = ClampInt(params.baseCost, 0, MAX_COPPER, 0)
+    local repDiscountPct = ClampInt(params.repDiscountPct, 0, 20, 0)
+    local totalQty = ClampInt(params.totalQuantity, 1, MAX_QUANTITY, 1)
+    local maxStackSize = ClampInt(params.maxStackSize, 1, MAX_QUANTITY, 1)
+    local postingSize = ClampInt(params.targetPostingSize or maxStackSize, 1, maxStackSize, maxStackSize)
+
+    local unitBuyout = ClampInt(params.unitBuyoutPrice, 0, MAX_COPPER, 0)
     local ahCutPct = (params.ahCutPct == 15) and 15 or 5
     local keepPct = 100 - ahCutPct
-    local depositUnitCost = max(0, Round(params.depositUnitCost or 0))
-    local minDeposit = max(0, Round(params.minAuctionDeposit or 100))
-    local durationMult = max(1, Round(params.durationMultiplier or 1))
-    local riskPeriods = max(0, floor(params.riskPeriods or 1))
-    local targetRoiPct = max(0, params.targetRoiPct or 25)
+    local depositUnitCost = ClampInt(params.depositUnitCost, 0, MAX_COPPER, 0)
+    local minDeposit = ClampInt(params.minAuctionDeposit ~= nil and params.minAuctionDeposit or 100, 0, MAX_COPPER, 100)
+    local durationMult = ClampInt(params.durationMultiplier, 1, 4, 1)
+    local riskPeriods = ClampInt(params.riskPeriods, 0, 10, 1)
+    local targetRoiRaw = tonumber(params.targetRoiPct ~= nil and params.targetRoiPct or 25) or 25
+    local targetRoiPct = max(0, min(10000, targetRoiRaw))
 
     local effectiveUnitCost = self:GetEffectiveUnitCost(baseCost, repDiscountPct)
     local split = self:CalculateStackSplit(totalQty, postingSize, depositUnitCost, minDeposit, durationMult)
@@ -72,22 +118,30 @@ function Calculator:CalculateBatch(params)
     local upfrontDeposit = split.totalDeposit
     local totalLockedCapital = totalMaterialCost + upfrontDeposit
 
-    local grossRevenue = totalQty * unitBuyout
-    local ahCut = Round((grossRevenue * ahCutPct) / 100)
-    local netPayout0 = grossRevenue - ahCut
+    local grossRevenue, ahCut, netPayout0 = ComputePerStackPayout(unitBuyout, split, ahCutPct)
     local netProfit0 = netPayout0 - totalMaterialCost
     local netProfitR = netProfit0 - (riskPeriods * upfrontDeposit)
 
     local roiPct0 = totalMaterialCost > 0 and (netProfit0 / totalMaterialCost) * 100 or 0
     local roiPctR = totalMaterialCost > 0 and (netProfitR / totalMaterialCost) * 100 or 0
 
-    local unitBreakEven0 = ceil((effectiveUnitCost * 100) / keepPct)
+    local unitBreakEven0 = effectiveUnitCost > 0 and ceil((effectiveUnitCost * 100) / keepPct) or 0
+    if unitBreakEven0 > 0 then
+        for _ = 1, 6 do
+            if (unitBreakEven0 - RoundPctCopper(unitBreakEven0, ahCutPct)) >= effectiveUnitCost then
+                break
+            end
+            unitBreakEven0 = unitBreakEven0 + 1
+        end
+    end
+
     local totalCostWithR = totalMaterialCost + (riskPeriods * upfrontDeposit)
-    local unitBreakEvenR = ceil((totalCostWithR * 100) / (totalQty * keepPct))
-    local targetProfit = Round((totalMaterialCost * targetRoiPct) / 100)
-    local unitTargetPriceR = ceil(((totalCostWithR + targetProfit) * 100) / (totalQty * keepPct))
+    local unitBreakEvenR = FindExactRequiredUnitPrice(totalCostWithR, split, ahCutPct)
+    local targetProfit = floor((totalMaterialCost * targetRoiPct) / 100 + 0.5)
+    local unitTargetPriceR = FindExactRequiredUnitPrice(totalCostWithR + targetProfit, split, ahCutPct)
 
     return {
+        isZeroCost = (totalMaterialCost == 0),
         effectiveUnitCost = effectiveUnitCost,
         stackSplit = split,
         totalMaterialCost = totalMaterialCost,
@@ -112,7 +166,7 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     local ahData = ForeverAHProfitDB.items[itemID]
     local vendorInfo = Addon.VendorData and Addon.VendorData:GetVendorInfo(itemID) or nil
 
-    local ahMin = ahData and ahData.minBuyout or 0
+    local ahMin = (ahData and ahData.minBuyout and ahData.minBuyout > 0) and ahData.minBuyout or 0
     if ahMin == 0 and Addon.Scanner then
         ahMin = Addon.Scanner:GetFallbackPrice(itemID)
     end
@@ -122,26 +176,29 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     local effectiveBuy = baseBuy > 0 and self:GetEffectiveUnitCost(baseBuy, repPct) or 0
     local effectiveCost = baseBuy > 0 and effectiveBuy or (vendorSell or 0)
 
-    local qty = max(1, stackCount or 1)
-    local mStack = max(1, maxStack or (vendorInfo and vendorInfo.maxStackSize) or 1)
+    local qty = max(1, ClampInt(stackCount, 1, MAX_QUANTITY, 1))
+    local mStack = max(1, ClampInt(maxStack or (vendorInfo and vendorInfo.maxStackSize) or 1, 1, MAX_QUANTITY, 1))
     local depUnit = (ahData and ahData.depositUnit)
         or (vendorInfo and vendorInfo.depositUnit)
         or max(15, floor((vendorSell or 0) * 0.15))
 
-    local ahCutPct = cfg.ahCutPct or 5
-    local keepPct = 100 - ahCutPct
+    local ahCutPct = (cfg.ahCutPct == 15) and 15 or 5
     local minSlot = cfg.minAuctionDeposit or 100
     local stackDep = max(minSlot, qty * depUnit)
 
-    local ahCutUnit = ahMin > 0 and Round((ahMin * ahCutPct) / 100) or 0
+    local ahCutUnit = ahMin > 0 and RoundPctCopper(ahMin, ahCutPct) or 0
     local netUnit0 = ahMin > 0 and (ahMin - ahCutUnit - effectiveCost) or 0
     local roiPct0 = (ahMin > 0 and effectiveCost > 0) and (netUnit0 / effectiveCost) * 100 or 0
 
     local batchCost = qty * effectiveCost
-    local netBatch1 = (ahMin * qty) - Round(((ahMin * qty) * ahCutPct) / 100) - batchCost - stackDep
-    local unitBreakEven1 = effectiveCost > 0
-        and ceil(((batchCost + stackDep) * 100) / (qty * keepPct))
-        or 0
+    local stackCut = ahMin > 0 and RoundPctCopper(ahMin * qty, ahCutPct) or 0
+    local netBatch1 = (ahMin * qty) - stackCut - batchCost - stackDep
+
+    local unitBreakEven1 = 0
+    if (batchCost + stackDep) > 0 then
+        local split = self:CalculateStackSplit(qty, mStack, depUnit, minSlot, cfg.durationMultiplier or 1)
+        unitBreakEven1 = FindExactRequiredUnitPrice(batchCost + stackDep, split, ahCutPct)
+    end
 
     local verdict = "NO AH DATA"
     local r, g, b = 0.65, 0.70, 0.78
@@ -173,6 +230,7 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     end
 
     out.itemID = itemID
+    out.isZeroCost = (effectiveCost == 0)
     out.vendorSell = vendorSell or 0
     out.vendorBuyBase = baseBuy
     out.effectiveVendorBuy = effectiveBuy

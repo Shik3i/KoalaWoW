@@ -4,6 +4,23 @@
  * to guarantee zero IEEE-754 floating-point drift.
  */
 
+import { MAX_COPPER, toSafeInt } from './currency.js';
+
+export const MAX_QUANTITY = 1_000_000;
+
+/**
+ * Pure integer half-up percentage rounding: floor((amount * pct + 50) / 100).
+ * Matches WoW's integer copper AH cut rounding without floating-point drift.
+ * @param {number} amountCopper
+ * @param {number} pct
+ * @returns {number}
+ */
+export function roundPctCopper(amountCopper, pct) {
+  const amount = Math.max(0, Math.trunc(Number(amountCopper) || 0));
+  const p = Math.max(0, Math.min(100, Math.trunc(Number(pct) || 0)));
+  return Math.floor((amount * p + 50) / 100);
+}
+
 /**
  * Computes effective acquisition unit cost after faction reputation discount.
  * @param {number} baseCostCopper
@@ -11,8 +28,8 @@
  * @returns {number} Integer copper
  */
 export function calculateEffectiveUnitCost(baseCostCopper, repDiscountPct = 0) {
-  const base = Math.max(0, Math.round(Number(baseCostCopper) || 0));
-  const rep = Math.min(100, Math.max(0, Math.round(Number(repDiscountPct) || 0)));
+  const base = toSafeInt(baseCostCopper, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const rep = toSafeInt(repDiscountPct, { min: 0, max: 100, fallback: 0 });
   return Math.floor((base * (100 - rep)) / 100);
 }
 
@@ -28,11 +45,11 @@ export function calculateStackSplit({
   minAuctionDeposit = 100,
   durationMultiplier = 1,
 }) {
-  const qty = Math.max(1, Math.floor(Number(totalQuantity) || 1));
-  const stackSize = Math.max(1, Math.floor(Number(targetPostingSize) || 1));
-  const unitDepositBase = Math.max(0, Math.round(Number(depositUnitCost) || 0));
-  const minDeposit = Math.max(0, Math.round(Number(minAuctionDeposit) || 0));
-  const durMult = Math.max(1, Math.round(Number(durationMultiplier) || 1));
+  const qty = toSafeInt(totalQuantity, { min: 1, max: MAX_QUANTITY, fallback: 1 });
+  const stackSize = toSafeInt(targetPostingSize, { min: 1, max: MAX_QUANTITY, fallback: 1 });
+  const unitDepositBase = toSafeInt(depositUnitCost, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const minDeposit = toSafeInt(minAuctionDeposit, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const durMult = toSafeInt(durationMultiplier, { min: 1, max: 4, fallback: 1 });
 
   const effectiveUnitDeposit = unitDepositBase * durMult;
   const fullStacksCount = Math.floor(qty / stackSize);
@@ -78,30 +95,97 @@ export function calculateStackSplit({
 }
 
 /**
+ * Computes exact per-stack AH cut and net payout for a given unit buyout price.
+ * WoW calculates the 5%/15% AH cut per individual auction sold, NOT on the batch sum.
+ * @param {number} unitBuyoutPrice
+ * @param {{ totalQuantity: number, targetPostingSize: number, fullStacksCount: number, remainderCount: number }} stackSplit
+ * @param {number} ahCutPct
+ */
+export function computePerStackPayout(unitBuyoutPrice, stackSplit, ahCutPct) {
+  const unitPrice = Math.max(0, Math.trunc(Number(unitBuyoutPrice) || 0));
+  const fullStackGross = stackSplit.targetPostingSize * unitPrice;
+  const fullStackAhCut = stackSplit.fullStacksCount > 0 ? roundPctCopper(fullStackGross, ahCutPct) : 0;
+  const remainderStackGross = stackSplit.remainderCount * unitPrice;
+  const remainderStackAhCut =
+    stackSplit.remainderCount > 0 ? roundPctCopper(remainderStackGross, ahCutPct) : 0;
+
+  const grossRevenue = stackSplit.totalQuantity * unitPrice;
+  const ahCut = stackSplit.fullStacksCount * fullStackAhCut + remainderStackAhCut;
+  const netPayout = grossRevenue - ahCut;
+
+  return {
+    grossRevenue,
+    fullStackAhCut,
+    remainderStackAhCut,
+    ahCut,
+    netPayout,
+  };
+}
+
+function findExactRequiredUnitPrice(requiredNetCopper, stackSplit, ahCutPct) {
+  if (requiredNetCopper <= 0) return 0;
+  const keepPct = 100 - ahCutPct;
+  let unitPrice = Math.ceil((requiredNetCopper * 100) / (stackSplit.totalQuantity * keepPct));
+
+  // Verify against per-stack half-up AH cut rounding (can differ by 1c on small stacks)
+  for (let i = 0; i < 6; i += 1) {
+    const payout = computePerStackPayout(unitPrice, stackSplit, ahCutPct);
+    if (payout.netPayout >= requiredNetCopper) {
+      break;
+    }
+    unitPrice += 1;
+  }
+  return unitPrice;
+}
+
+function formatRoiLabel(netProfit, totalMaterialCost, roiPct) {
+  if (totalMaterialCost > 0) {
+    return `${roiPct >= 0 ? '+' : ''}${roiPct.toFixed(2)}%`;
+  }
+  if (netProfit > 0) return '∞ (Pure Farm)';
+  if (netProfit < 0) return '-100% (Deposit Loss)';
+  return '0.00%';
+}
+
+/**
  * Computes full batch financials, ROI, break-even pricing, target ROI pricing,
  * recovery ratio, and a multi-period risk matrix (0x..5x expirations).
  * @param {object} params
+ * @param {{ includeRiskMatrix?: boolean }} [options]
  * @returns {object}
  */
-export function calculateBatchSimulation(params) {
-  const baseCost = Math.max(0, Math.round(Number(params.baseCost) || 0));
-  const repDiscountPct = Math.min(20, Math.max(0, Math.round(Number(params.repDiscountPct) || 0)));
-  const totalQuantity = Math.max(1, Math.floor(Number(params.totalQuantity) || 1));
-  const maxStackSize = Math.max(1, Math.floor(Number(params.maxStackSize) || 1));
+export function calculateBatchSimulation(params, options = {}) {
+  const includeRiskMatrix = options.includeRiskMatrix !== false;
+
+  const baseCost = toSafeInt(params.baseCost, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const repDiscountPct = toSafeInt(params.repDiscountPct, { min: 0, max: 20, fallback: 0 });
+  const totalQuantity = toSafeInt(params.totalQuantity, { min: 1, max: MAX_QUANTITY, fallback: 1 });
+  const maxStackSize = toSafeInt(params.maxStackSize, { min: 1, max: MAX_QUANTITY, fallback: 1 });
   const targetPostingSize = Math.min(
     maxStackSize,
-    Math.max(1, Math.floor(Number(params.targetPostingSize) || maxStackSize)),
+    toSafeInt(params.targetPostingSize ?? maxStackSize, {
+      min: 1,
+      max: MAX_QUANTITY,
+      fallback: maxStackSize,
+    }),
   );
-  const unitBuyoutPrice = Math.max(0, Math.round(Number(params.unitBuyoutPrice) || 0));
+  const unitBuyoutPrice = toSafeInt(params.unitBuyoutPrice, { min: 0, max: MAX_COPPER, fallback: 0 });
   const ahCutPct = Number(params.ahCutPct) === 15 ? 15 : 5;
   const keepPct = 100 - ahCutPct;
-  const depositUnitCost = Math.max(0, Math.round(Number(params.depositUnitCost) || 0));
-  const minAuctionDeposit = Math.max(0, Math.round(Number(params.minAuctionDeposit ?? 100) || 0));
+  const depositUnitCost = toSafeInt(params.depositUnitCost, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const minAuctionDeposit = toSafeInt(params.minAuctionDeposit ?? 100, {
+    min: 0,
+    max: MAX_COPPER,
+    fallback: 100,
+  });
   const durationMultiplier = [1, 2, 4].includes(Number(params.durationMultiplier))
     ? Number(params.durationMultiplier)
     : 1;
-  const riskPeriods = Math.min(10, Math.max(0, Math.floor(Number(params.riskPeriods) || 0)));
-  const targetRoiPct = Math.max(0, Number(params.targetRoiPct ?? 25) || 0);
+  const riskPeriods = toSafeInt(params.riskPeriods, { min: 0, max: 10, fallback: 0 });
+  const targetRoiRaw = Number(params.targetRoiPct ?? 25);
+  const targetRoiPct = Number.isFinite(targetRoiRaw)
+    ? Math.min(10000, Math.max(0, targetRoiRaw))
+    : 25;
 
   const effectiveUnitCost = calculateEffectiveUnitCost(baseCost, repDiscountPct);
   const stackSplit = calculateStackSplit({
@@ -116,11 +200,13 @@ export function calculateBatchSimulation(params) {
   const totalMaterialCost = totalQuantity * effectiveUnitCost;
   const upfrontDeposit = stackSplit.totalDeposit;
   const totalLockedCapital = totalMaterialCost + upfrontDeposit;
+  const isZeroCost = totalMaterialCost === 0;
 
-  // Revenue & Profit
-  const grossRevenue = totalQuantity * unitBuyoutPrice;
-  const ahCut = Math.round((grossRevenue * ahCutPct) / 100);
-  const netPayout0 = grossRevenue - ahCut;
+  // Revenue & Profit (Per-Stack AH Cut)
+  const payout = computePerStackPayout(unitBuyoutPrice, stackSplit, ahCutPct);
+  const { grossRevenue, fullStackAhCut, remainderStackAhCut, ahCut, netPayout: netPayout0 } = payout;
+  const naiveBatchAhCut = roundPctCopper(grossRevenue, ahCutPct);
+
   const netProfit0 = netPayout0 - totalMaterialCost;
   const unitNetProfit0 = totalQuantity > 0 ? netProfit0 / totalQuantity : 0;
 
@@ -132,15 +218,24 @@ export function calculateBatchSimulation(params) {
   const marginPct0 = grossRevenue > 0 ? (netProfit0 / grossRevenue) * 100 : 0;
   const marginPctR = grossRevenue > 0 ? (netProfitR / grossRevenue) * 100 : 0;
 
-  // Break-even engine (0x and Rx)
-  const unitBreakEven0 = Math.ceil((effectiveUnitCost * 100) / keepPct);
+  const roiLabel0 = formatRoiLabel(netProfit0, totalMaterialCost, roiPct0);
+  const roiLabelR = formatRoiLabel(netProfitR, totalMaterialCost, roiPctR);
+
+  // Break-even engine (0x and Rx, verified against per-stack AH cut rounding)
+  let unitBreakEven0 = effectiveUnitCost > 0 ? Math.ceil((effectiveUnitCost * 100) / keepPct) : 0;
+  if (unitBreakEven0 > 0) {
+    for (let i = 0; i < 6; i += 1) {
+      if (unitBreakEven0 - roundPctCopper(unitBreakEven0, ahCutPct) >= effectiveUnitCost) break;
+      unitBreakEven0 += 1;
+    }
+  }
   const stackBreakEven0 = unitBreakEven0 * targetPostingSize;
   const batchBreakEven0 = Math.ceil((totalMaterialCost * 100) / keepPct);
 
   const computeBreakEvenForRisk = (r) => {
     const totalCostWithDeposits = totalMaterialCost + r * upfrontDeposit;
     const batchBreakEven = Math.ceil((totalCostWithDeposits * 100) / keepPct);
-    const unitBreakEven = Math.ceil((totalCostWithDeposits * 100) / (totalQuantity * keepPct));
+    const unitBreakEven = findExactRequiredUnitPrice(totalCostWithDeposits, stackSplit, ahCutPct);
     const stackBreakEven = unitBreakEven * targetPostingSize;
     return {
       totalCostWithDeposits,
@@ -155,7 +250,7 @@ export function calculateBatchSimulation(params) {
   // Target ROI price at R expirations
   const targetProfitCopper = Math.round((totalMaterialCost * targetRoiPct) / 100);
   const requiredNetAtR = totalMaterialCost + targetProfitCopper + riskPeriods * upfrontDeposit;
-  const unitTargetPriceR = Math.ceil((requiredNetAtR * 100) / (totalQuantity * keepPct));
+  const unitTargetPriceR = findExactRequiredUnitPrice(requiredNetAtR, stackSplit, ahCutPct);
   const stackTargetPriceR = unitTargetPriceR * targetPostingSize;
 
   // Recovery ratio (sales needed to cover 1 expiration)
@@ -163,24 +258,27 @@ export function calculateBatchSimulation(params) {
 
   // Multi-period risk matrix (0x..5x)
   const riskMatrix = [];
-  for (let r = 0; r <= 5; r += 1) {
-    const cumulativeDepositLost = r * upfrontDeposit;
-    const netProfit = netProfit0 - cumulativeDepositLost;
-    const roiPct = totalMaterialCost > 0 ? (netProfit / totalMaterialCost) * 100 : 0;
-    const marginPct = grossRevenue > 0 ? (netProfit / grossRevenue) * 100 : 0;
-    const be = computeBreakEvenForRisk(r);
-    riskMatrix.push({
-      riskPeriods: r,
-      cumulativeDepositLost,
-      netProfit,
-      roiPct,
-      marginPct,
-      unitBreakEven: be.unitBreakEven,
-      stackBreakEven: be.stackBreakEven,
-      batchBreakEven: be.batchBreakEven,
-      isProfitable: netProfit > 0,
-      isSelected: r === riskPeriods,
-    });
+  if (includeRiskMatrix) {
+    for (let r = 0; r <= 5; r += 1) {
+      const cumulativeDepositLost = r * upfrontDeposit;
+      const netProfit = netProfit0 - cumulativeDepositLost;
+      const roiPct = totalMaterialCost > 0 ? (netProfit / totalMaterialCost) * 100 : 0;
+      const marginPct = grossRevenue > 0 ? (netProfit / grossRevenue) * 100 : 0;
+      const be = computeBreakEvenForRisk(r);
+      riskMatrix.push({
+        riskPeriods: r,
+        cumulativeDepositLost,
+        netProfit,
+        roiPct,
+        roiLabel: formatRoiLabel(netProfit, totalMaterialCost, roiPct),
+        marginPct,
+        unitBreakEven: be.unitBreakEven,
+        stackBreakEven: be.stackBreakEven,
+        batchBreakEven: be.batchBreakEven,
+        isProfitable: netProfit > 0,
+        isSelected: r === riskPeriods,
+      });
+    }
   }
 
   return {
@@ -198,6 +296,7 @@ export function calculateBatchSimulation(params) {
       riskPeriods,
       targetRoiPct,
     },
+    isZeroCost,
     effectiveUnitCost,
     stackSplit,
     capital: {
@@ -207,7 +306,10 @@ export function calculateBatchSimulation(params) {
     },
     profit: {
       grossRevenue,
+      fullStackAhCut,
+      remainderStackAhCut,
       ahCut,
+      naiveBatchAhCut,
       netPayout0,
       netProfit0,
       unitNetProfit0,
@@ -215,6 +317,8 @@ export function calculateBatchSimulation(params) {
       unitNetProfitR,
       roiPct0,
       roiPctR,
+      roiLabel0,
+      roiLabelR,
       marginPct0,
       marginPctR,
     },
@@ -242,71 +346,95 @@ export function calculateBatchSimulation(params) {
  * @returns {Array<object>}
  */
 export function analyzeMarketDatabase(items, options = {}) {
-  const repDiscountPct = Number(options.repDiscountPct ?? 10);
+  const repDiscountPct = toSafeInt(options.repDiscountPct ?? 10, { min: 0, max: 20, fallback: 10 });
   const ahCutPct = Number(options.ahCutPct) === 15 ? 15 : 5;
-  const minAuctionDeposit = Math.max(0, Math.round(Number(options.minAuctionDeposit ?? 100)));
+  const keepPct = 100 - ahCutPct;
+  const minAuctionDeposit = toSafeInt(options.minAuctionDeposit ?? 100, {
+    min: 0,
+    max: MAX_COPPER,
+    fallback: 100,
+  });
   const durationMultiplier = [1, 2, 4].includes(Number(options.durationMultiplier))
     ? Number(options.durationMultiplier)
     : 1;
 
-  return items.map((item) => {
+  const results = new Array(items.length);
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     const hasVendorBuy = item.vendorBuy > 0;
     const hasAHPrice = item.minBuyout > 0;
     const stackSize = Math.max(1, item.maxStackSize || 1);
 
     const baseAcquisitionCost = hasVendorBuy ? item.vendorBuy : item.vendorSell;
-    const sim = calculateBatchSimulation({
-      baseCost: baseAcquisitionCost,
-      repDiscountPct: hasVendorBuy ? repDiscountPct : 0,
-      totalQuantity: stackSize,
-      maxStackSize: stackSize,
-      targetPostingSize: stackSize,
-      unitBuyoutPrice: item.minBuyout,
-      ahCutPct,
-      depositUnitCost: item.depositUnitCost,
+    const effectiveCost = hasVendorBuy
+      ? calculateEffectiveUnitCost(baseAcquisitionCost, repDiscountPct)
+      : Math.max(0, Math.trunc(Number(baseAcquisitionCost) || 0));
+
+    const totalMaterialCost = stackSize * effectiveCost;
+    const stackDeposit = Math.max(
       minAuctionDeposit,
-      durationMultiplier,
-      riskPeriods: 1,
-      targetRoiPct: 25,
-    });
+      stackSize * Math.max(0, Math.trunc(Number(item.depositUnitCost) || 0)) * durationMultiplier,
+    );
+    const grossRevenue = stackSize * item.minBuyout;
+    const ahCut = roundPctCopper(grossRevenue, ahCutPct);
+    const netPayout0 = grossRevenue - ahCut;
+    const stackNetProfit0 = netPayout0 - totalMaterialCost;
+    const stackNetProfit1 = stackNetProfit0 - stackDeposit;
+
+    const roiPct0 = totalMaterialCost > 0 ? (stackNetProfit0 / totalMaterialCost) * 100 : 0;
+    const roiPct1 = totalMaterialCost > 0 ? (stackNetProfit1 / totalMaterialCost) * 100 : 0;
+    const roiLabel0 = formatRoiLabel(stackNetProfit0, totalMaterialCost, roiPct0);
+
+    const requiredNet1 = totalMaterialCost + stackDeposit;
+    let unitBreakEven1 = 0;
+    if (requiredNet1 > 0) {
+      unitBreakEven1 = Math.ceil((requiredNet1 * 100) / (stackSize * keepPct));
+      for (let k = 0; k < 6; k += 1) {
+        const g = stackSize * unitBreakEven1;
+        if (g - roundPctCopper(g, ahCutPct) >= requiredNet1) break;
+        unitBreakEven1 += 1;
+      }
+    }
 
     const vendorShuffleUnitProfit =
       hasAHPrice && item.vendorSell > item.minBuyout ? item.vendorSell - item.minBuyout : 0;
 
-    const unitNetProfit0 = Math.round(sim.profit.unitNetProfit0);
-    const unitNetProfit1 = Math.round(sim.profit.unitNetProfitR);
+    const unitNetProfit0 = Math.round(stackNetProfit0 / stackSize);
+    const unitNetProfit1 = Math.round(stackNetProfit1 / stackSize);
 
     let verdict = 'AH PROFIT';
     if (vendorShuffleUnitProfit > 0) {
       verdict = 'VENDOR IT!';
     } else if (!hasAHPrice) {
       verdict = 'NO AH DATA';
-    } else if (hasVendorBuy && sim.profit.netProfit0 > 0) {
-      verdict = sim.profit.netProfitR < 0 ? 'HIGH DEPOSIT RISK' : 'NPC ARBITRAGE';
-    } else if (sim.profit.netProfit0 <= 0) {
+    } else if (hasVendorBuy && stackNetProfit0 > 0) {
+      verdict = stackNetProfit1 < 0 ? 'HIGH DEPOSIT RISK' : 'NPC ARBITRAGE';
+    } else if (stackNetProfit0 <= 0) {
       verdict = 'LOSS / OVERPRICED';
-    } else if (sim.profit.netProfitR < 0) {
+    } else if (stackNetProfit1 < 0) {
       verdict = 'HIGH DEPOSIT RISK';
     }
 
-    return {
+    results[i] = {
       ...item,
-      effectiveVendorBuy: hasVendorBuy
-        ? calculateEffectiveUnitCost(item.vendorBuy, repDiscountPct)
-        : 0,
+      effectiveVendorBuy: hasVendorBuy ? effectiveCost : 0,
       vendorShuffleUnitProfit,
       isVendorShuffle: vendorShuffleUnitProfit > 0,
-      isNpcArbitrage: hasVendorBuy && hasAHPrice && sim.profit.netProfit0 > 0,
+      isNpcArbitrage: hasVendorBuy && hasAHPrice && stackNetProfit0 > 0,
+      isZeroCost: totalMaterialCost === 0,
       unitNetProfit0,
       unitNetProfit1,
-      stackNetProfit0: sim.profit.netProfit0,
-      stackNetProfit1: sim.profit.netProfitR,
-      stackDeposit: sim.capital.upfrontDeposit,
-      roiPct0: sim.profit.roiPct0,
-      roiPct1: sim.profit.roiPctR,
-      unitBreakEven1: sim.pricing.unitBreakEvenR,
-      recoveryRatio: sim.pricing.recoveryRatio,
+      stackNetProfit0,
+      stackNetProfit1,
+      stackDeposit,
+      roiPct0,
+      roiPct1,
+      roiLabel0,
+      unitBreakEven1,
+      recoveryRatio: stackNetProfit0 > 0 ? stackDeposit / stackNetProfit0 : Infinity,
       verdict,
     };
-  });
+  }
+
+  return results;
 }

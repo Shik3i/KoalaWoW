@@ -1,6 +1,6 @@
 local _, Addon = ...
 
-local floor, pairs, format = math.floor, pairs, string.format
+local floor, max, pairs, format = math.floor, math.max, pairs, string.format
 
 local VendorData = {}
 Addon.VendorData = VendorData
@@ -89,14 +89,31 @@ function VendorData:OnMerchantShow()
         local link = GetMerchantItemLink and GetMerchantItemLink(i) or nil
         local itemID = Addon:GetItemIDFromLink(link)
 
-        if itemID and price and price > 0 and not extendedCost then
+        -- Guard against alternate currencies (honor, tokens, or item trade-ins via extendedCost)
+        local altCostCount = 0
+        if GetMerchantItemCostInfo then
+            altCostCount = GetMerchantItemCostInfo(i) or 0
+        end
+
+        if itemID and price and price > 0 and not extendedCost and altCostCount == 0 then
             local qty = (quantity and quantity > 0) and quantity or 1
             local unitObservedPrice = floor(price / qty)
-            -- Normalize back to 0% reputation base cost
+            -- Normalize back to 0% reputation base cost (with half-up integer rounding)
             local factor = 100 - observedDiscountPct
-            local normalizedBase = (factor > 0) and floor((unitObservedPrice * 100 + factor - 1) / factor) or unitObservedPrice
+            local normalizedBase = (factor > 0)
+                and floor((unitObservedPrice * 100 + floor(factor / 2)) / factor)
+                or unitObservedPrice
 
-            local _, _, _, _, _, _, _, itemStackCount, _, _, sellPrice = GetItemInfo(link or itemID)
+            local itemStackCount, sellPrice
+            if GetItemInfo then
+                local _, _, _, _, _, _, _, stackMax, _, _, itemSell = GetItemInfo(link or itemID)
+                itemStackCount = stackMax
+                sellPrice = itemSell
+            end
+            if not itemStackCount then
+                Addon.pendingItemInfo[itemID] = true
+            end
+
             local existing = dbVendor[itemID]
             local isLimited = (numAvailable and numAvailable > 0) and true or false
 
@@ -124,7 +141,10 @@ function VendorData:OnMerchantShow()
             -- Alert on profitable limited-supply or high-ROI vendor items
             local ahData = dbItems[itemID]
             if ahData and ahData.minBuyout and ahData.minBuyout > 0 then
-                local netAfterCut = ahData.minBuyout - floor((ahData.minBuyout * ahCutPct) / 100 + 0.5)
+                local cut = Addon.Calculator
+                    and Addon.Calculator:RoundPctCopper(ahData.minBuyout, ahCutPct)
+                    or floor((ahData.minBuyout * ahCutPct + 50) / 100)
+                local netAfterCut = ahData.minBuyout - cut
                 local spread = netAfterCut - unitObservedPrice
                 if spread > 0 and (isLimited or spread >= floor(unitObservedPrice * 0.25)) then
                     local roi = unitObservedPrice > 0 and (spread / unitObservedPrice) * 100 or 0
