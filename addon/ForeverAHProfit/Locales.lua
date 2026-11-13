@@ -82,17 +82,6 @@ function Addon:LocalizeVerdict(verdict)
     return tostring(verdict or "")
 end
 
-function Addon:GetLocalizedClamName(itemID)
-    local info = self.AutoClam and self.AutoClam.CLAM_CATALOG and self.AutoClam.CLAM_CATALOG[itemID]
-    if not info then
-        return "Item #" .. tostring(itemID)
-    end
-    if self:IsGerman() and info.nameDE then
-        return info.nameDE
-    end
-    return info.name or ("Item #" .. tostring(itemID))
-end
-
 -- ================= ENGLISH (DEFAULT / FALLBACK) =================
 Addon:RegisterLocale("enUS", {
     -- Verdicts
@@ -127,8 +116,6 @@ Addon:RegisterLocale("enUS", {
 
     -- AH Overlay Bar & Scanner
     BAR_FULL_SCAN = "Full AH Scan",
-    BAR_CLAM_ON = "Clam: ON",
-    BAR_CLAM_OFF = "Clam: OFF",
     BAR_CONFIG = "Config",
     BAR_READY = "Ready (ToS-Safe Scanner)",
     BAR_GETALL_CD = "GetAll CD: %dm %02ds",
@@ -152,29 +139,13 @@ Addon:RegisterLocale("enUS", {
     ARB_TAG_NPC = "NPC ARBITRAGE",
 
     -- Config UI
-    CFG_TITLE = "|cfff5c542Forever AH Profit|r — Customization & Auto-Clam Control Center",
+    CFG_TITLE = "|cfff5c542Forever AH Profit|r — Configuration & UI Customization",
     CFG_LANG_BTN = "Lang",
     LANG_AUTO = "Auto (Client)",
     LANG_EN = "English",
     LANG_DE = "Deutsch",
 
-    CFG_SEC_CLAM = "1. Auto-Clam Opener (ToS-Compliant, Default ON)",
-    CFG_CLAM_ENABLE = "Enable Auto-Clam Opener (ON by default)",
-    CFG_CLAM_ENABLE_TT = "Automatically opens whitelisted clams via UseContainerItem after looting.",
-    CFG_CLAM_AUTOLOOT = "Auto-loot opened clam meat & pearls",
-    CFG_CLAM_AUTOLOOT_TT = "Automatically loots clam contents even without holding auto-loot modifier.",
-    CFG_CLAM_COMBAT = "Pause opening during combat lockdown",
-    CFG_CLAM_COMBAT_TT = "Waits safely until combat ends before opening clams in your bags.",
-    CFG_CLAM_PEARLS = "Announce valuable Pearl drops in chat",
-    CFG_CLAM_PEARLS_TT = "Prints a highlighted alert with known AH price when a Pearl drops.",
-    CFG_CLAM_VERBOSE = "Verbose chat log on each clam opened",
-    CFG_CLAM_VERBOSE_TT = "Prints a chat line each time a clam is opened.",
-    CFG_CLAM_MIN_SLOTS = "Min Free Slots",
-    CFG_OPEN_CLAMS_NOW = "Open Clams Now",
-    CFG_CLAM_STATS = "|cff94a3b8Clams In Bags:|r %d   |   |cff94a3b8Opened Total:|r %d   |   |cff10b981Pearls Looted:|r %d",
-    CFG_SEC_WHITELIST = "Clam Whitelist Filter",
-
-    CFG_SEC_ENGINE = "2. Profit, Reputation & Deposit Risk Engine",
+    CFG_SEC_ENGINE = "1. Profit, Reputation & Deposit Risk Engine",
     CFG_REP_DISCOUNT = "Rep Discount",
     CFG_AH_CUT = "AH Cut",
     CFG_DEP_MODE = "Deposit Mode",
@@ -187,7 +158,7 @@ Addon:RegisterLocale("enUS", {
     CFG_CHAT_ARBITRAGE = "Vendor Arbitrage Chat Alerts",
     CFG_CHAT_ARBITRAGE_TT = "Prints profitable vendor deals in chat when opening merchants.",
 
-    CFG_SEC_TOOLTIP = "3. Tooltip UI/UX Customization",
+    CFG_SEC_TOOLTIP = "2. Tooltip UI/UX Customization",
     CFG_TT_ENABLE = "Enable Profit Tooltips",
     CFG_TT_COMPACT = "Compact 1-Line Tooltip Mode",
     CFG_TT_COMPACT_TT = "Shows Verdict, AH Price, Net Profit, and 1x Break-Even on a single clean line.",
@@ -204,11 +175,10 @@ Addon:RegisterLocale("enUS", {
     CFG_TT_DEPOSIT = "Show Estimated Stack Deposit",
     CFG_TT_ALERTS = "Show Low-Liquidity / Bait Alerts",
 
-    CFG_SEC_BAR = "4. AH Overlay Bar UI/UX Customization",
+    CFG_SEC_BAR = "3. AH Overlay Bar UI/UX Customization",
     CFG_BAR_SHOW = "Show Auction House Bar",
     CFG_BAR_LOCK = "Lock Dragging",
     CFG_BAR_ADVISOR = "Show Live Sell Advisor Strip",
-    CFG_BAR_CLAM_BTN = "Clam Toggle Btn",
     CFG_BAR_SCAN_BTN = "Scan Button",
     CFG_BAR_SCALE = "Bar Scale",
     CFG_BAR_ALPHA = "Opacity",
@@ -218,15 +188,9 @@ Addon:RegisterLocale("enUS", {
     CFG_CLOSE = "Close",
 
     -- Chat & Alerts
-    MSG_LOADED = "Loaded v%s (ToS-compliant, Auto-Clam: %s, Lang: %s). Type /fah config for UI.",
-    MSG_CLAM_ENABLED = "Auto-Clam Opener: |cff10b981ENABLED|r",
-    MSG_CLAM_DISABLED = "Auto-Clam Opener: |cfff43f5eDISABLED|r",
-    MSG_CLAM_BLOCKED_WINDOW = "Close Merchant/AH/Bank/Mail before opening clams.",
-    MSG_CLAM_NO_SLOTS = "Paused Auto-Clam: need at least %d free bag slot(s) for pearls.",
-    MSG_CLAM_OPENING = "Opening clam: %s",
-    MSG_PEARL_DROP = "|cff10b981[PEARL DROP!]|r %s%s",
+    MSG_LOADED = "Loaded v%s (ToS-compliant, Lang: %s). Type /fah config for UI.",
     MSG_BAR_POS_RESET = "AH Overlay Bar position reset.",
-    MSG_DEFAULTS_RESET = "All settings reset to defaults (Auto-Clam: ON).",
+    MSG_DEFAULTS_RESET = "All settings reset to defaults.",
     MSG_LANG_SET = "Language set to: %s",
     MSG_LANG_USAGE = "Usage: /fah lang [auto|en|de]",
     ON = "ON",
@@ -267,8 +231,6 @@ Addon:RegisterLocale("deDE", {
 
     -- AH Overlay Bar & Scanner
     BAR_FULL_SCAN = "Voll-AH-Scan",
-    BAR_CLAM_ON = "Muscheln: AN",
-    BAR_CLAM_OFF = "Muscheln: AUS",
     BAR_CONFIG = "Optionen",
     BAR_READY = "Bereit (ToS-konformer Scanner)",
     BAR_GETALL_CD = "GetAll Cooldown: %dm %02ds",
@@ -292,29 +254,13 @@ Addon:RegisterLocale("deDE", {
     ARB_TAG_NPC = "HÄNDLER-ARBITRAGE",
 
     -- Config UI
-    CFG_TITLE = "|cfff5c542Forever AH Profit|r — Anpassung & Auto-Muschel-Zentrale",
+    CFG_TITLE = "|cfff5c542Forever AH Profit|r — Konfiguration & UI-Anpassung",
     CFG_LANG_BTN = "Sprache",
     LANG_AUTO = "Auto (Client)",
     LANG_EN = "English",
     LANG_DE = "Deutsch",
 
-    CFG_SEC_CLAM = "1. Auto-Muschel-Öffner (ToS-konform, Standard AN)",
-    CFG_CLAM_ENABLE = "Auto-Muschel-Öffner aktivieren (Standard AN)",
-    CFG_CLAM_ENABLE_TT = "Öffnet erlaubte Muscheln automatisch nach dem Looten per UseContainerItem.",
-    CFG_CLAM_AUTOLOOT = "Muschel-Inhalt & Perlen automatisch looten",
-    CFG_CLAM_AUTOLOOT_TT = "Lootet Muschelinhalte automatisch, auch ohne Auto-Loot-Taste.",
-    CFG_CLAM_COMBAT = "Während des Kampfes pausieren",
-    CFG_CLAM_COMBAT_TT = "Wartet sicher, bis der Kampf endet, bevor Muscheln geöffnet werden.",
-    CFG_CLAM_PEARLS = "Wertvolle Perlen-Funde im Chat melden",
-    CFG_CLAM_PEARLS_TT = "Zeigt beim Perlen-Drop eine hervorgehobene Chat-Meldung inkl. AH-Preis.",
-    CFG_CLAM_VERBOSE = "Jede geöffnete Muschel im Chat protokollieren",
-    CFG_CLAM_VERBOSE_TT = "Gibt bei jeder geöffneten Muschel eine Chat-Zeile aus.",
-    CFG_CLAM_MIN_SLOTS = "Min. freie Plätze",
-    CFG_OPEN_CLAMS_NOW = "Muscheln jetzt öffnen",
-    CFG_CLAM_STATS = "|cff94a3b8Im Beutel:|r %d   |   |cff94a3b8Gesamt geöffnet:|r %d   |   |cff10b981Perlen gelootet:|r %d",
-    CFG_SEC_WHITELIST = "Muschel-Whitelist-Filter",
-
-    CFG_SEC_ENGINE = "2. Gewinn-, Ruf- & Anzahlungsrisiko-Engine",
+    CFG_SEC_ENGINE = "1. Gewinn-, Ruf- & Anzahlungsrisiko-Engine",
     CFG_REP_DISCOUNT = "Rufrabatt",
     CFG_AH_CUT = "AH-Gebühr",
     CFG_DEP_MODE = "Anzahlungs-Modus",
@@ -327,7 +273,7 @@ Addon:RegisterLocale("deDE", {
     CFG_CHAT_ARBITRAGE = "Händler-Arbitrage-Chat-Hinweise",
     CFG_CHAT_ARBITRAGE_TT = "Meldet profitable Händler-Deals im Chat beim Öffnen von Händlern.",
 
-    CFG_SEC_TOOLTIP = "3. Tooltip UI/UX-Anpassung",
+    CFG_SEC_TOOLTIP = "2. Tooltip UI/UX-Anpassung",
     CFG_TT_ENABLE = "Profit-Tooltips aktivieren",
     CFG_TT_COMPACT = "Kompakter 1-Zeilen-Tooltip-Modus",
     CFG_TT_COMPACT_TT = "Zeigt Urteil, AH-Preis, Reingewinn und 1x Break-Even auf einer Zeile.",
@@ -344,11 +290,10 @@ Addon:RegisterLocale("deDE", {
     CFG_TT_DEPOSIT = "Geschätzte Stack-Anzahlung anzeigen",
     CFG_TT_ALERTS = "Warnungen (Liquidität / Köder) anzeigen",
 
-    CFG_SEC_BAR = "4. AH-Leiste UI/UX-Anpassung",
+    CFG_SEC_BAR = "3. AH-Leiste UI/UX-Anpassung",
     CFG_BAR_SHOW = "Auktionshaus-Leiste anzeigen",
     CFG_BAR_LOCK = "Position sperren",
     CFG_BAR_ADVISOR = "Live-Verkaufsberater anzeigen",
-    CFG_BAR_CLAM_BTN = "Muschel-Schalter",
     CFG_BAR_SCAN_BTN = "Scan-Button",
     CFG_BAR_SCALE = "Skalierung",
     CFG_BAR_ALPHA = "Deckkraft",
@@ -358,15 +303,9 @@ Addon:RegisterLocale("deDE", {
     CFG_CLOSE = "Schließen",
 
     -- Chat & Alerts
-    MSG_LOADED = "Geladen v%s (ToS-konform, Auto-Muscheln: %s, Sprache: %s). /fah config für UI.",
-    MSG_CLAM_ENABLED = "Auto-Muschel-Öffner: |cff10b981AKTIVIERT|r",
-    MSG_CLAM_DISABLED = "Auto-Muschel-Öffner: |cfff43f5eDEAKTIVIERT|r",
-    MSG_CLAM_BLOCKED_WINDOW = "Schließe Händler/AH/Bank/Post, bevor Muscheln geöffnet werden.",
-    MSG_CLAM_NO_SLOTS = "Auto-Muschel pausiert: mindestens %d freie(r) Taschenplatz/-plätze nötig.",
-    MSG_CLAM_OPENING = "Öffne Muschel: %s",
-    MSG_PEARL_DROP = "|cff10b981[PERLEN-DROP!]|r %s%s",
+    MSG_LOADED = "Geladen v%s (ToS-konform, Sprache: %s). /fah config für UI.",
     MSG_BAR_POS_RESET = "Position der AH-Leiste zurückgesetzt.",
-    MSG_DEFAULTS_RESET = "Alle Einstellungen auf Standard zurückgesetzt (Auto-Muscheln: AN).",
+    MSG_DEFAULTS_RESET = "Alle Einstellungen auf Standard zurückgesetzt.",
     MSG_LANG_SET = "Sprache geändert auf: %s",
     MSG_LANG_USAGE = "Verwendung: /fah lang [auto|en|de]",
     ON = "AN",

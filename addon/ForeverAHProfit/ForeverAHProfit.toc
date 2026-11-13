@@ -2,7 +2,7 @@
 ## Title: Forever AH Profit
 ## Title-deDE: Forever AH Profit — Gewinn-, Risiko- & Arbitrage-Suite
 ## Notes: ToS-compliant Auction House profit, deposit risk, stack-split & arbitrage analyzer for WoW: Forever.
-## Notes-deDE: ToS-konformer Auktionshaus-Gewinn-, Anzahlungsrisiko-, Stack-Split- & Auto-Muschel-Assistent für WoW: Forever.
+## Notes-deDE: ToS-konformer Auktionshaus-Gewinn-, Anzahlungsrisiko-, Stack-Split- & Arbitrage-Analysator für WoW: Forever.
 ## Author: ForeverAHProfit Team
 ## Version: 1.2.0
 ## SavedVariables: ForeverAHProfitDB
@@ -12,6 +12,5 @@ Locales.lua
 VendorData.lua
 Calculator.lua
 Scanner.lua
-AutoClam.lua
 TooltipAndUI.lua
 ConfigUI.lua

@@ -16,6 +16,11 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
    - `MERCHANT_SHOW` auto-learner with faction reputation normalization and limited-supply profit alerts.
    - Cached `GameTooltip` profit/risk/break-even overlay.
 
+3. **`/addon/ShutTheClamUp` — Standalone Auto-Clam Mini-Addon (DE/EN)**
+   - Independent ToS-compliant clam shucker, bag unclogger, and pearl tracker (`/stcu`, `/shuttheclamup`, `/clam`, `/shuck`).
+   - Default **ON** with strict interaction safety guards (pauses in combat or when Merchant/AH/Bank/Mail/Trade/Profession frames are open) and double-loot deduplication.
+   - Draggable Mini-HUD widget, selectable funny persona themes (*Shut the Clam Up!*, *Silence of the Clams*, *Clam Slam*, *Clamageddon*, *Mother of Pearl!*, *Shuck Around & Find Out*), and toggleable pun mode.
+
 ---
 
 ## Architecture

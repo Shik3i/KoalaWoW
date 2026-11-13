@@ -17,6 +17,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const ADDON_DIR = path.join(ROOT_DIR, 'addon', 'ForeverAHProfit');
+const CLAM_ADDON_DIR = path.join(ROOT_DIR, 'addon', 'ShutTheClamUp');
 
 test('ForeverAHProfit.toc declares SavedVariables and references existing Lua files', () => {
   const tocPath = path.join(ADDON_DIR, 'ForeverAHProfit.toc');
@@ -36,7 +37,6 @@ test('ForeverAHProfit.toc declares SavedVariables and references existing Lua fi
     'VendorData.lua',
     'Calculator.lua',
     'Scanner.lua',
-    'AutoClam.lua',
     'TooltipAndUI.lua',
     'ConfigUI.lua',
   ]);
@@ -46,14 +46,13 @@ test('ForeverAHProfit.toc declares SavedVariables and references existing Lua fi
   }
 });
 
-test('all Lua files use addon namespace and contain no leaked global definitions', () => {
+test('all ForeverAHProfit Lua files use addon namespace and contain no leaked global definitions', () => {
   const files = [
     'Core.lua',
     'Locales.lua',
     'VendorData.lua',
     'Calculator.lua',
     'Scanner.lua',
-    'AutoClam.lua',
     'TooltipAndUI.lua',
     'ConfigUI.lua',
   ];
@@ -89,24 +88,81 @@ test('Scanner.lua implements ToS query checks and coroutine batching', () => {
   assert.match(scanner, /C_Timer\.NewTicker/);
 });
 
-test('AutoClam.lua and Core.lua implement ToS-safe auto-clam opening and defaults', () => {
+test('ForeverAHProfit Core.lua handles AH config, tooltip, bar, and scan commands without clam logic', () => {
   const core = fs.readFileSync(path.join(ADDON_DIR, 'Core.lua'), 'utf8');
-  const autoClam = fs.readFileSync(path.join(ADDON_DIR, 'AutoClam.lua'), 'utf8');
 
-  assert.match(core, /autoOpenClams\s*=\s*true/);
-  assert.match(core, /cmd\s*==\s*"clam"/);
   assert.match(core, /cmd\s*==\s*"config"/);
   assert.match(core, /cmd\s*==\s*"tooltip"/);
   assert.match(core, /cmd\s*==\s*"bar"/);
+  assert.doesNotMatch(core, /autoOpenClams/);
+});
 
-  assert.match(autoClam, /MerchantFrame/);
-  assert.match(autoClam, /BankFrame/);
-  assert.match(autoClam, /AuctionFrame/);
-  assert.match(autoClam, /MailFrame/);
-  assert.match(autoClam, /TradeFrame/);
-  assert.match(autoClam, /clamMinFreeSlots/);
-  assert.match(autoClam, /UseContainerItem/);
-  assert.match(autoClam, /LootSlot/);
+test('ShutTheClamUp standalone mini-addon declares TOC, zero globals, safety guards, DE/EN & funny personas', () => {
+  const tocPath = path.join(CLAM_ADDON_DIR, 'ShutTheClamUp.toc');
+  assert.ok(fs.existsSync(tocPath), 'ShutTheClamUp.toc must exist');
+
+  const toc = fs.readFileSync(tocPath, 'utf8');
+  assert.match(toc, /##\s*SavedVariables:\s*ShutTheClamUpDB/);
+  assert.match(toc, /##\s*Title-deDE:/);
+  assert.match(toc, /##\s*Notes-deDE:/);
+
+  const luaFiles = toc
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+
+  assert.deepEqual(luaFiles, ['Locales.lua', 'Core.lua', 'ConfigUI.lua']);
+
+  const allowedGlobals = new Set([
+    'ShutTheClamUpDB',
+    'SLASH_SHUTTHECLAMUP1',
+    'SLASH_SHUTTHECLAMUP2',
+    'SLASH_SHUTTHECLAMUP3',
+    'SLASH_SHUTTHECLAMUP4',
+  ]);
+
+  for (const file of luaFiles) {
+    const filePath = path.join(CLAM_ADDON_DIR, file);
+    assert.ok(fs.existsSync(filePath), `Missing ShutTheClamUp Lua file: ${file}`);
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.match(content, /^local\s+(addonName|_),\s*Addon\s*=\s*\.\.\./m, `${file} must unpack addon namespace`);
+
+    for (const line of content.split(/\r?\n/)) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*\s*=/.test(line)) {
+        const varName = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/)?.[1];
+        assert.ok(
+          allowedGlobals.has(varName),
+          `Unexpected global variable assignment in ShutTheClamUp/${file}: ${varName}`,
+        );
+      }
+    }
+  }
+
+  const core = fs.readFileSync(path.join(CLAM_ADDON_DIR, 'Core.lua'), 'utf8');
+  assert.match(core, /enabled\s*=\s*true/);
+  assert.match(core, /MerchantFrame/);
+  assert.match(core, /BankFrame/);
+  assert.match(core, /AuctionFrame/);
+  assert.match(core, /MailFrame/);
+  assert.match(core, /TradeFrame/);
+  assert.match(core, /TradeSkillFrame/);
+  assert.match(core, /CraftFrame/);
+  assert.match(core, /lootProcessedForCurrentClam/);
+  assert.match(core, /lastOpenTime/);
+  assert.match(core, /UseContainerItem/);
+  assert.match(core, /LootSlot/);
+
+  const locales = fs.readFileSync(path.join(CLAM_ADDON_DIR, 'Locales.lua'), 'utf8');
+  assert.match(locales, /Addon:RegisterLocale\("enUS"/);
+  assert.match(locales, /Addon:RegisterLocale\("deDE"/);
+  for (const persona of ['STCU', 'SILENCE', 'CLAMSLAM', 'CLAMAGEDDON', 'MOTHER', 'SHUCK']) {
+    assert.match(locales, new RegExp(`\\b${persona}\\b`));
+  }
+
+  const configUI = fs.readFileSync(path.join(CLAM_ADDON_DIR, 'ConfigUI.lua'), 'utf8');
+  assert.match(configUI, /UpdateHUD/);
+  assert.match(configUI, /punMode/);
+  assert.match(configUI, /persona/);
 });
 
 test('TooltipAndUI.lua and ConfigUI.lua expose full functional and UI customization', () => {
@@ -151,14 +207,10 @@ test('extensible DE/EN localization works in both Lua Locales.lua and web/js/i18
   setLocale('en');
 });
 
-test('audit fixes: TOC DE metadata, AutoClam duplicate-loot guard, Calculator LOSS parity', () => {
+test('audit fixes: TOC DE metadata and Calculator LOSS parity', () => {
   const toc = fs.readFileSync(path.join(ADDON_DIR, 'ForeverAHProfit.toc'), 'utf8');
   assert.match(toc, /##\s*Title-deDE:/);
   assert.match(toc, /##\s*Notes-deDE:/);
-
-  const autoClam = fs.readFileSync(path.join(ADDON_DIR, 'AutoClam.lua'), 'utf8');
-  assert.match(autoClam, /lootProcessedForCurrentClam/);
-  assert.match(autoClam, /lastOpenTime/);
 
   const calc = fs.readFileSync(path.join(ADDON_DIR, 'Calculator.lua'), 'utf8');
   assert.match(calc, /"LOSS \/ OVERPRICED"/);

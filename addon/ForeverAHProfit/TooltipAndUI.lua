@@ -476,10 +476,6 @@ function TooltipAndUI:RefreshAuctionBarStyle()
         bar.scanBtn:SetText(Addon:L("BAR_FULL_SCAN"))
         if cfg.ahShowScanButton ~= false then bar.scanBtn:Show() else bar.scanBtn:Hide() end
     end
-    if bar.clamBtn then
-        bar.clamBtn:SetText(cfg.autoOpenClams and Addon:L("BAR_CLAM_ON") or Addon:L("BAR_CLAM_OFF"))
-        if cfg.ahShowClamButton ~= false then bar.clamBtn:Show() else bar.clamBtn:Hide() end
-    end
     if bar.configBtn then
         bar.configBtn:SetText(Addon:L("BAR_CONFIG"))
         if cfg.ahShowConfigButton ~= false then bar.configBtn:Show() else bar.configBtn:Hide() end
@@ -560,23 +556,9 @@ function TooltipAndUI:AttachAuctionBar()
         end
     end)
 
-    local clamBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
-    clamBtn:SetSize(92, 22)
-    clamBtn:SetPoint("LEFT", scanBtn, "RIGHT", 4, 0)
-    clamBtn:SetText(cfg.autoOpenClams and Addon:L("BAR_CLAM_ON") or Addon:L("BAR_CLAM_OFF"))
-    clamBtn:SetScript("OnClick", function()
-        if ForeverAHProfitDB and ForeverAHProfitDB.config then
-            ForeverAHProfitDB.config.autoOpenClams = not ForeverAHProfitDB.config.autoOpenClams
-            TooltipAndUI:RefreshAuctionBarStyle()
-            if Addon.ConfigUI and Addon.ConfigUI.Refresh then
-                Addon.ConfigUI:Refresh()
-            end
-        end
-    end)
-
     local configBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
     configBtn:SetSize(72, 22)
-    configBtn:SetPoint("LEFT", clamBtn, "RIGHT", 4, 0)
+    configBtn:SetPoint("LEFT", scanBtn, "RIGHT", 4, 0)
     configBtn:SetText(Addon:L("BAR_CONFIG"))
     configBtn:SetScript("OnClick", function()
         if Addon.ConfigUI and Addon.ConfigUI.Toggle then
@@ -593,7 +575,6 @@ function TooltipAndUI:AttachAuctionBar()
     sellAdvisorText:SetText(Addon:L("BAR_SELL_EMPTY"))
 
     bar.scanBtn = scanBtn
-    bar.clamBtn = clamBtn
     bar.configBtn = configBtn
     bar.statusText = statusText
     bar.sellAdvisorText = sellAdvisorText

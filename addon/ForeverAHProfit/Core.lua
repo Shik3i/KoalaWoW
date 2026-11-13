@@ -25,21 +25,6 @@ local DEFAULT_CONFIG = {
     batchChunkSize = 300,
     frameBudgetMs = 3.5,
 
-    -- Auto-Clam Opener (Default ON, ToS-compliant)
-    autoOpenClams = true,
-    clamPauseInCombat = true,
-    clamMinFreeSlots = 1,
-    clamAutoLootContents = true,
-    clamAnnounceOpen = false,
-    clamAnnounceValuableDrops = true,
-    clamWhitelist = {
-        [5523] = true,  -- Small Barnacled Clam / Kleine bärtige Muschel
-        [5524] = true,  -- Thick-shelled Clam / Dickschalige Muschel
-        [7973] = true,  -- Big-mouth Clam / Großmaulmuschel
-        [15874] = true, -- Soft-shelled Clam / Weichschalige Muschel
-        [24476] = true, -- Jaggal Clam / Jaggalmuschel
-    },
-
     -- Tooltip UI/UX Customization
     tooltipEnabled = true,
     tooltipModifier = "NONE", -- "NONE", "SHIFT", "ALT", "CTRL"
@@ -63,7 +48,6 @@ local DEFAULT_CONFIG = {
     ahBarPoint = nil,
     ahShowSellAdvisor = true,
     ahShowScanButton = true,
-    ahShowClamButton = true,
     ahShowConfigButton = true,
     chatAlertsArbitrage = true,
 }
@@ -149,14 +133,6 @@ function Addon:EnsureDB()
     if type(ForeverAHProfitDB.meta) ~= "table" then
         ForeverAHProfitDB.meta = {}
     end
-    if type(ForeverAHProfitDB.clamStats) ~= "table" then
-        ForeverAHProfitDB.clamStats = {}
-    end
-    ForeverAHProfitDB.clamStats.totalOpened = ForeverAHProfitDB.clamStats.totalOpened or 0
-    ForeverAHProfitDB.clamStats.totalPearls = ForeverAHProfitDB.clamStats.totalPearls or 0
-    if type(ForeverAHProfitDB.clamStats.pearlsByItemID) ~= "table" then
-        ForeverAHProfitDB.clamStats.pearlsByItemID = {}
-    end
 
     CopyDefaults(ForeverAHProfitDB.config, DEFAULT_CONFIG)
     ForeverAHProfitDB.meta.version = Addon.version
@@ -174,88 +150,6 @@ local function CountTableKeys(tbl)
         count = count + 1
     end
     return count
-end
-
-local function HandleClamSlash(rawArg)
-    local cfg = ForeverAHProfitDB.config
-    local sub, rest = string.match(strlower(rawArg or ""), "^(%S*)%s*(.*)$")
-    sub = sub or ""
-
-    if sub == "" or sub == "toggle" then
-        cfg.autoOpenClams = not cfg.autoOpenClams
-    elseif sub == "on" or sub == "enable" then
-        cfg.autoOpenClams = true
-    elseif sub == "off" or sub == "disable" then
-        cfg.autoOpenClams = false
-    elseif sub == "scan" or sub == "open" then
-        if Addon.AutoClam then
-            Addon.AutoClam:ScanAndOpenNext(true)
-        end
-        return
-    elseif sub == "combat" then
-        cfg.clamPauseInCombat = not cfg.clamPauseInCombat
-        Addon:Print("Auto-Clam pause in combat: " .. (cfg.clamPauseInCombat and "ON" or "OFF"))
-        if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
-        return
-    elseif sub == "autoloot" then
-        cfg.clamAutoLootContents = not cfg.clamAutoLootContents
-        Addon:Print("Auto-Clam auto-loot contents: " .. (cfg.clamAutoLootContents and "ON" or "OFF"))
-        if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
-        return
-    elseif sub == "pearls" then
-        cfg.clamAnnounceValuableDrops = not cfg.clamAnnounceValuableDrops
-        Addon:Print("Auto-Clam Pearl drop alerts: " .. (cfg.clamAnnounceValuableDrops and "ON" or "OFF"))
-        if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
-        return
-    elseif sub == "slots" then
-        local n = tonumber(rest)
-        if n and n >= 0 and n <= 4 then
-            cfg.clamMinFreeSlots = floor(n)
-            Addon:Print("Auto-Clam minimum free bag slots set to " .. cfg.clamMinFreeSlots .. ".")
-            if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
-        else
-            Addon:Print("Usage: /fah clam slots <0-4>")
-        end
-        return
-    elseif sub == "add" then
-        local id = tonumber(rest)
-        if id and id > 0 then
-            cfg.clamWhitelist[floor(id)] = true
-            Addon:Print("Added item #" .. floor(id) .. " to Auto-Clam whitelist.")
-            if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
-        else
-            Addon:Print("Usage: /fah clam add <itemID>")
-        end
-        return
-    elseif sub == "remove" or sub == "del" then
-        local id = tonumber(rest)
-        if id and id > 0 then
-            cfg.clamWhitelist[floor(id)] = false
-            Addon:Print("Removed item #" .. floor(id) .. " from Auto-Clam whitelist.")
-            if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
-        else
-            Addon:Print("Usage: /fah clam remove <itemID>")
-        end
-        return
-    elseif sub == "stats" then
-        local s = ForeverAHProfitDB.clamStats or {}
-        Addon:Print(format("Auto-Clam Stats: %d clams opened | %d pearls looted.", s.totalOpened or 0, s.totalPearls or 0))
-        return
-    else
-        Addon:Print("Usage: /fah clam [on|off|toggle|scan|stats|combat|autoloot|pearls|slots <0-4>|add <id>|remove <id>]")
-        return
-    end
-
-    Addon:Print(cfg.autoOpenClams and Addon:L("MSG_CLAM_ENABLED") or Addon:L("MSG_CLAM_DISABLED"))
-    if Addon.TooltipAndUI and Addon.TooltipAndUI.RefreshAuctionBarStyle then
-        Addon.TooltipAndUI:RefreshAuctionBarStyle()
-    end
-    if Addon.ConfigUI and Addon.ConfigUI.Refresh then
-        Addon.ConfigUI:Refresh()
-    end
-    if cfg.autoOpenClams and Addon.AutoClam then
-        Addon.AutoClam:ScanAndOpenNext(true)
-    end
 end
 
 local function HandleLangSlash(rawArg)
@@ -375,11 +269,6 @@ local function HandleSlashCommand(rawMsg)
         return
     end
 
-    if cmd == "clam" or cmd == "clams" then
-        HandleClamSlash(arg)
-        return
-    end
-
     if cmd == "tooltip" or cmd == "tt" then
         HandleTooltipSlash(arg)
         return
@@ -462,13 +351,7 @@ local function HandleSlashCommand(rawMsg)
         return
     end
 
-    Addon:Print("Commands: /fah config | /fah lang [auto|en|de] | /fah clam [on|off|scan|stats] | /fah tooltip [compact|mod] | /fah bar [lock|unlock|scale] | /fah scan | /fah stats")
-end
-
-local function SafeRegisterEvent(frame, evt)
-    if frame and frame.RegisterEvent then
-        pcall(frame.RegisterEvent, frame, evt)
-    end
+    Addon:Print("Commands: /fah config | /fah lang [auto|en|de] | /fah tooltip [compact|mod] | /fah bar [lock|unlock|scale] | /fah scan | /fah stats")
 end
 
 -- Event Dispatcher Frame
@@ -480,12 +363,6 @@ eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 eventFrame:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
 eventFrame:RegisterEvent("NEW_AUCTION_UPDATE")
 eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-SafeRegisterEvent(eventFrame, "BAG_UPDATE_DELAYED")
-SafeRegisterEvent(eventFrame, "BAG_UPDATE")
-SafeRegisterEvent(eventFrame, "LOOT_READY")
-SafeRegisterEvent(eventFrame, "LOOT_OPENED")
-SafeRegisterEvent(eventFrame, "LOOT_CLOSED")
-SafeRegisterEvent(eventFrame, "PLAYER_REGEN_ENABLED")
 if C_AuctionHouse then
     eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 end
@@ -540,30 +417,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if Addon.TooltipAndUI and Addon.TooltipAndUI.Init then
             Addon.TooltipAndUI:Init()
         end
-        if Addon.AutoClam and Addon.AutoClam.Init then
-            Addon.AutoClam:Init()
-        end
         Addon:Print(Addon:L(
             "MSG_LOADED",
             Addon.version,
-            ForeverAHProfitDB.config.autoOpenClams and Addon:L("ON") or Addon:L("OFF"),
             Addon.GetEffectiveLocale and Addon:GetEffectiveLocale() or "enUS"
         ))
     elseif event == "MERCHANT_SHOW" then
         if Addon.VendorData and Addon.VendorData.OnMerchantShow then
             Addon.VendorData:OnMerchantShow()
-        end
-    elseif event == "BAG_UPDATE_DELAYED" or event == "BAG_UPDATE" or event == "PLAYER_REGEN_ENABLED" then
-        if Addon.AutoClam and Addon.AutoClam.ScheduleScan then
-            Addon.AutoClam:ScheduleScan()
-        end
-    elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
-        if Addon.AutoClam and Addon.AutoClam.OnLootReady then
-            Addon.AutoClam:OnLootReady()
-        end
-    elseif event == "LOOT_CLOSED" then
-        if Addon.AutoClam and Addon.AutoClam.OnLootClosed then
-            Addon.AutoClam:OnLootClosed()
         end
     elseif event == "AUCTION_HOUSE_SHOW" then
         if Addon.Scanner and Addon.Scanner.OnAuctionHouseShow then
