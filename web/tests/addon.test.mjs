@@ -26,7 +26,9 @@ test('ForeverAHProfit.toc declares SavedVariables and references existing Lua fi
     'VendorData.lua',
     'Calculator.lua',
     'Scanner.lua',
+    'AutoClam.lua',
     'TooltipAndUI.lua',
+    'ConfigUI.lua',
   ]);
 
   for (const file of luaFiles) {
@@ -35,7 +37,15 @@ test('ForeverAHProfit.toc declares SavedVariables and references existing Lua fi
 });
 
 test('all Lua files use addon namespace and contain no leaked global definitions', () => {
-  const files = ['Core.lua', 'VendorData.lua', 'Calculator.lua', 'Scanner.lua', 'TooltipAndUI.lua'];
+  const files = [
+    'Core.lua',
+    'VendorData.lua',
+    'Calculator.lua',
+    'Scanner.lua',
+    'AutoClam.lua',
+    'TooltipAndUI.lua',
+    'ConfigUI.lua',
+  ];
   const allowedGlobals = new Set([
     'ForeverAHProfitDB',
     'SLASH_FOREVERAHPROFIT1',
@@ -66,6 +76,37 @@ test('Scanner.lua implements ToS query checks and coroutine batching', () => {
   assert.match(scanner, /coroutine\.create/);
   assert.match(scanner, /coroutine\.yield/);
   assert.match(scanner, /C_Timer\.NewTicker/);
+});
+
+test('AutoClam.lua and Core.lua implement ToS-safe auto-clam opening and defaults', () => {
+  const core = fs.readFileSync(path.join(ADDON_DIR, 'Core.lua'), 'utf8');
+  const autoClam = fs.readFileSync(path.join(ADDON_DIR, 'AutoClam.lua'), 'utf8');
+
+  assert.match(core, /autoOpenClams\s*=\s*true/);
+  assert.match(core, /cmd\s*==\s*"clam"/);
+  assert.match(core, /cmd\s*==\s*"config"/);
+  assert.match(core, /cmd\s*==\s*"tooltip"/);
+  assert.match(core, /cmd\s*==\s*"bar"/);
+
+  assert.match(autoClam, /MerchantFrame/);
+  assert.match(autoClam, /BankFrame/);
+  assert.match(autoClam, /AuctionFrame/);
+  assert.match(autoClam, /MailFrame/);
+  assert.match(autoClam, /TradeFrame/);
+  assert.match(autoClam, /clamMinFreeSlots/);
+  assert.match(autoClam, /UseContainerItem/);
+  assert.match(autoClam, /LootSlot/);
+});
+
+test('TooltipAndUI.lua and ConfigUI.lua expose full functional and UI customization', () => {
+  const tooltipUI = fs.readFileSync(path.join(ADDON_DIR, 'TooltipAndUI.lua'), 'utf8');
+  const configUI = fs.readFileSync(path.join(ADDON_DIR, 'ConfigUI.lua'), 'utf8');
+
+  assert.match(tooltipUI, /tooltipModifier/);
+  assert.match(tooltipUI, /tooltipCompactMode/);
+  assert.match(tooltipUI, /RefreshAuctionBarStyle/);
+  assert.match(configUI, /ConfigUI:Toggle/);
+  assert.match(configUI, /ResetConfigToDefaults/);
 });
 
 test('web static server serves index.html and ES modules with 200 OK', async () => {

@@ -19,8 +19,27 @@ function TooltipAndUI:InvalidateCache()
     self.dbVersion = self.dbVersion + 1
 end
 
+local function IsTooltipModifierSatisfied(cfg)
+    local mod = cfg.tooltipModifier or "NONE"
+    if mod == "SHIFT" then
+        return IsShiftKeyDown and IsShiftKeyDown() or false
+    elseif mod == "ALT" then
+        return IsAltKeyDown and IsAltKeyDown() or false
+    elseif mod == "CTRL" then
+        return IsControlKeyDown and IsControlKeyDown() or false
+    end
+    return true
+end
+
 local function RenderTooltipLines(tooltip, itemID, stackCount)
     if not itemID or not ForeverAHProfitDB then
+        return
+    end
+    local cfg = ForeverAHProfitDB.config or {}
+    if cfg.tooltipEnabled == false then
+        return
+    end
+    if not IsTooltipModifierSatisfied(cfg) then
         return
     end
 
@@ -69,62 +88,97 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         cached.netProfitUnit0 = scratchEval.netProfitUnit0
         cached.roiPct0 = scratchEval.roiPct0
         cached.unitBreakEven1 = scratchEval.unitBreakEven1
+        cached.unitTargetPrice1 = scratchEval.unitTargetPrice1
+        cached.targetRoiPct = scratchEval.targetRoiPct
+        cached.stackDeposit = scratchEval.stackDeposit
         cached.verdict = scratchEval.verdict
         cached.vr = scratchEval.vr
         cached.vg = scratchEval.vg
         cached.vb = scratchEval.vb
     end
 
-    tooltip:AddLine(" ")
-    tooltip:AddDoubleLine(
-        "|cfff5c542Forever AH Profit|r",
-        format("[%s]", cached.verdict),
-        1, 0.82, 0.25,
-        cached.vr, cached.vg, cached.vb
-    )
+    -- Compact 1-line mode
+    if cfg.tooltipCompactMode then
+        local parts = {}
+        if cached.ahMinBuyout > 0 then
+            parts[#parts + 1] = "AH " .. Addon:FormatCopper(cached.ahMinBuyout)
+            local roiText = cached.isZeroCost and "Farm" or format("%.0f%%", cached.roiPct0)
+            parts[#parts + 1] = format("Net %s (%s)", Addon:FormatCopper(cached.netProfitUnit0), roiText)
+            if cached.unitBreakEven1 > 0 then
+                parts[#parts + 1] = "1xBE " .. Addon:FormatCopper(cached.unitBreakEven1)
+            end
+        elseif cached.vendorSell > 0 then
+            parts[#parts + 1] = "VendorSell " .. Addon:FormatCopper(cached.vendorSell)
+        end
+        tooltip:AddLine(" ")
+        tooltip:AddDoubleLine(
+            format("|cfff5c542Forever AH|r [%s]", cached.verdict),
+            table.concat(parts, " | "),
+            cached.vr, cached.vg, cached.vb,
+            0.9, 0.92, 0.96
+        )
+        tooltip:Show()
+        return
+    end
 
-    if cached.vendorSell > 0 then
+    tooltip:AddLine(" ")
+    if cfg.tooltipShowVerdict ~= false then
+        tooltip:AddDoubleLine(
+            "|cfff5c542Forever AH Profit|r",
+            format("[%s]", cached.verdict),
+            1, 0.82, 0.25,
+            cached.vr, cached.vg, cached.vb
+        )
+    else
+        tooltip:AddLine("|cfff5c542Forever AH Profit|r", 1, 0.82, 0.25)
+    end
+
+    if cfg.tooltipShowVendorSell ~= false and cached.vendorSell > 0 then
         tooltip:AddDoubleLine("Vendor Sell:", Addon:FormatCopper(cached.vendorSell), 0.75, 0.78, 0.85, 1, 1, 1)
     end
-    if cached.effectiveVendorBuy > 0 then
-        local repPct = ForeverAHProfitDB.config.repDiscountPct or 0
+    if cfg.tooltipShowVendorBuy ~= false and cached.effectiveVendorBuy > 0 then
+        local repPct = cfg.repDiscountPct or 0
         tooltip:AddDoubleLine(
             format("Vendor Buy (Base / -%d%% Rep):", repPct),
             format("%s / %s", Addon:FormatCopper(cached.vendorBuyBase), Addon:FormatCopper(cached.effectiveVendorBuy)),
             0.75, 0.78, 0.85,
             0.4, 0.85, 1
         )
-        if cached.vendorSource then
-            local supplyLabel = cached.isLimitedVendor and "LIMITED SUPPLY" or "Unlimited"
-            local trustTag = cached.verifiedLive and "|cff10b981[LIVE VERIFIED]|r" or "|cfff5c542[STATIC DB]|r"
-            tooltip:AddLine(
-                format("|cff94a3b8Source:|r [%s — %s] %s", supplyLabel, cached.vendorSource, trustTag),
-                0.75, 0.85, 0.95, true
-            )
-        end
+    end
+    if cfg.tooltipShowVendorSource ~= false and cached.effectiveVendorBuy > 0 and cached.vendorSource then
+        local supplyLabel = cached.isLimitedVendor and "LIMITED SUPPLY" or "Unlimited"
+        local trustTag = cached.verifiedLive and "|cff10b981[LIVE VERIFIED]|r" or "|cfff5c542[STATIC DB]|r"
+        tooltip:AddLine(
+            format("|cff94a3b8Source:|r [%s — %s] %s", supplyLabel, cached.vendorSource, trustTag),
+            0.75, 0.85, 0.95, true
+        )
     end
     if cached.ahMinBuyout > 0 then
-        local ahLabel = "AH Min Buyout:"
-        if cached.isStale then
-            ahLabel = "AH Min Buyout |cfff43f5e[STALE >2h]|r:"
-        elseif cached.ageSeconds and cached.ageSeconds > 1800 then
-            ahLabel = "AH Min Buyout |cfff59e0b[Aging]|r:"
+        if cfg.tooltipShowAHBuyout ~= false then
+            local ahLabel = "AH Min Buyout:"
+            if cached.isStale then
+                ahLabel = "AH Min Buyout |cfff43f5e[STALE >2h]|r:"
+            elseif cached.ageSeconds and cached.ageSeconds > 1800 then
+                ahLabel = "AH Min Buyout |cfff59e0b[Aging]|r:"
+            end
+            tooltip:AddDoubleLine(ahLabel, Addon:FormatCopper(cached.ahMinBuyout), 0.75, 0.78, 0.85, 1, 1, 1)
         end
-        tooltip:AddDoubleLine(ahLabel, Addon:FormatCopper(cached.ahMinBuyout), 0.75, 0.78, 0.85, 1, 1, 1)
-        local pr, pg, pb = 0.06, 0.73, 0.51
-        if cached.netProfitUnit0 < 0 then
-            pr, pg, pb = 0.96, 0.25, 0.37
+        if cfg.tooltipShowNetProfit ~= false then
+            local pr, pg, pb = 0.06, 0.73, 0.51
+            if cached.netProfitUnit0 < 0 then
+                pr, pg, pb = 0.96, 0.25, 0.37
+            end
+            local roiText = cached.isZeroCost
+                and (cached.netProfitUnit0 > 0 and "Pure Farm" or "0.0% ROI")
+                or format("%.1f%% ROI", cached.roiPct0)
+            tooltip:AddDoubleLine(
+                format("Net Profit (%d%% cut):", cfg.ahCutPct or 5),
+                format("%s (%s)", Addon:FormatCopper(cached.netProfitUnit0), roiText),
+                0.75, 0.78, 0.85,
+                pr, pg, pb
+            )
         end
-        local roiText = cached.isZeroCost
-            and (cached.netProfitUnit0 > 0 and "Pure Farm" or "0.0% ROI")
-            or format("%.1f%% ROI", cached.roiPct0)
-        tooltip:AddDoubleLine(
-            format("Net Profit (%d%% cut):", ForeverAHProfitDB.config.ahCutPct or 5),
-            format("%s (%s)", Addon:FormatCopper(cached.netProfitUnit0), roiText),
-            0.75, 0.78, 0.85,
-            pr, pg, pb
-        )
-        if cached.unitBreakEven1 > 0 then
+        if cfg.tooltipShowBreakEven ~= false and cached.unitBreakEven1 > 0 then
             tooltip:AddDoubleLine(
                 "1x-Risk Break-Even:",
                 Addon:FormatCopper(cached.unitBreakEven1),
@@ -132,14 +186,32 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
                 0.96, 0.62, 0.04
             )
         end
-        if cached.isLowLiquidity then
-            tooltip:AddLine("|cfff59e0b[LOW LIQUIDITY: Only 1 listing!]|r", 0.96, 0.62, 0.04)
-        end
-        if cached.isBaitPrice then
-            tooltip:AddLine(
-                format("|cfff43f5e[SNIPE / BAIT ALERT: -%d%% vs 2nd/Med]|r", cached.baitDiscountPct),
-                0.96, 0.25, 0.37
+        if cfg.tooltipShowTargetPrice ~= false and cached.unitTargetPrice1 and cached.unitTargetPrice1 > 0 then
+            tooltip:AddDoubleLine(
+                format("Target %d%% ROI (1x):", cached.targetRoiPct or 25),
+                Addon:FormatCopper(cached.unitTargetPrice1),
+                0.75, 0.78, 0.85,
+                0.22, 0.74, 0.97
             )
+        end
+        if cfg.tooltipShowDeposit ~= false and cached.stackDeposit and cached.stackDeposit > 0 then
+            tooltip:AddDoubleLine(
+                format("Est. Deposit (%dx):", qty),
+                Addon:FormatCopper(cached.stackDeposit),
+                0.75, 0.78, 0.85,
+                0.80, 0.84, 0.90
+            )
+        end
+        if cfg.tooltipShowMarketAlerts ~= false then
+            if cached.isLowLiquidity then
+                tooltip:AddLine("|cfff59e0b[LOW LIQUIDITY: Only 1 listing!]|r", 0.96, 0.62, 0.04)
+            end
+            if cached.isBaitPrice then
+                tooltip:AddLine(
+                    format("|cfff43f5e[SNIPE / BAIT ALERT: -%d%% vs 2nd/Med]|r", cached.baitDiscountPct),
+                    0.96, 0.25, 0.37
+                )
+            end
         end
     end
     tooltip:Show()
@@ -306,16 +378,79 @@ function TooltipAndUI:OnNewAuctionUpdate()
     end
 end
 
-function TooltipAndUI:AttachAuctionBar()
-    if self.ahBar then
-        self.ahBar:Show()
-        local cd = Addon.Scanner and Addon.Scanner:GetCooldownRemaining() or 0
-        if cd > 0 then
-            self.ahBar.statusText:SetText(format("GetAll CD: %dm %02ds", floor(cd / 60), cd % 60))
-        else
-            self.ahBar.statusText:SetText("Ready (ToS-Safe Coroutine Scanner)")
+function TooltipAndUI:RefreshAuctionBarStyle()
+    local cfg = ForeverAHProfitDB and ForeverAHProfitDB.config
+    if not self.ahBar or not cfg then
+        return
+    end
+    local bar = self.ahBar
+    if cfg.ahBarEnabled == false then
+        bar:Hide()
+        return
+    end
+
+    local ahShown = (AuctionFrame and AuctionFrame.IsShown and AuctionFrame:IsShown())
+        or (AuctionHouseFrame and AuctionHouseFrame.IsShown and AuctionHouseFrame:IsShown())
+    if ahShown then
+        bar:Show()
+    end
+
+    bar:SetScale(cfg.ahBarScale or 1.0)
+    bar:SetAlpha(cfg.ahBarAlpha or 0.95)
+    bar:SetMovable(not cfg.ahBarLocked)
+    bar:EnableMouse(true)
+
+    if cfg.ahBarPoint and type(cfg.ahBarPoint) == "table" and cfg.ahBarPoint[1] then
+        bar:ClearAllPoints()
+        bar:SetPoint(
+            cfg.ahBarPoint[1],
+            UIParent,
+            cfg.ahBarPoint[2] or "CENTER",
+            cfg.ahBarPoint[3] or 0,
+            cfg.ahBarPoint[4] or 0
+        )
+    else
+        local parent = AuctionFrame or AuctionHouseFrame
+        if parent then
+            bar:ClearAllPoints()
+            bar:SetPoint("BOTTOMRIGHT", parent, "TOPRIGHT", 0, 4)
         end
-        self:OnNewAuctionUpdate()
+    end
+
+    if bar.scanBtn then
+        if cfg.ahShowScanButton ~= false then bar.scanBtn:Show() else bar.scanBtn:Hide() end
+    end
+    if bar.clamBtn then
+        bar.clamBtn:SetText(cfg.autoOpenClams and "Clam: ON" or "Clam: OFF")
+        if cfg.ahShowClamButton ~= false then bar.clamBtn:Show() else bar.clamBtn:Hide() end
+    end
+    if bar.configBtn then
+        if cfg.ahShowConfigButton ~= false then bar.configBtn:Show() else bar.configBtn:Hide() end
+    end
+    if bar.sellAdvisorText then
+        if cfg.ahShowSellAdvisor ~= false then
+            bar.sellAdvisorText:Show()
+            bar:SetHeight(52)
+        else
+            bar.sellAdvisorText:Hide()
+            bar:SetHeight(30)
+        end
+    end
+end
+
+function TooltipAndUI:AttachAuctionBar()
+    local cfg = ForeverAHProfitDB and ForeverAHProfitDB.config or {}
+    if self.ahBar then
+        self:RefreshAuctionBarStyle()
+        if cfg.ahBarEnabled ~= false then
+            local cd = Addon.Scanner and Addon.Scanner:GetCooldownRemaining() or 0
+            if cd > 0 then
+                self.ahBar.statusText:SetText(format("GetAll CD: %dm %02ds", floor(cd / 60), cd % 60))
+            else
+                self.ahBar.statusText:SetText("Ready (ToS-Safe Scanner)")
+            end
+            self:OnNewAuctionUpdate()
+        end
         return
     end
 
@@ -325,11 +460,40 @@ function TooltipAndUI:AttachAuctionBar()
     end
 
     local bar = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    bar:SetSize(520, 48)
+    bar:SetSize(560, 52)
     bar:SetPoint("BOTTOMRIGHT", parent, "TOPRIGHT", 0, 4)
+    if bar.SetBackdrop then
+        bar:SetBackdrop({
+            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true,
+            tileSize = 16,
+            edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        bar:SetBackdropColor(0.07, 0.10, 0.14, 0.92)
+        bar:SetBackdropBorderColor(0.96, 0.77, 0.26, 0.55)
+    end
+
+    bar:SetMovable(true)
+    bar:EnableMouse(true)
+    bar:RegisterForDrag("LeftButton")
+    bar:SetScript("OnDragStart", function(frame)
+        local c = ForeverAHProfitDB and ForeverAHProfitDB.config
+        if c and not c.ahBarLocked then
+            frame:StartMoving()
+        end
+    end)
+    bar:SetScript("OnDragStop", function(frame)
+        frame:StopMovingOrSizing()
+        local point, _, relPoint, x, y = frame:GetPoint()
+        if ForeverAHProfitDB and ForeverAHProfitDB.config and point then
+            ForeverAHProfitDB.config.ahBarPoint = { point, relPoint, floor(x + 0.5), floor(y + 0.5) }
+        end
+    end)
 
     local scanBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
-    scanBtn:SetSize(110, 22)
+    scanBtn:SetSize(96, 22)
     scanBtn:SetPoint("TOPLEFT", bar, "TOPLEFT", 6, -4)
     scanBtn:SetText("Full AH Scan")
     -- Strictly hardware-event driven (OnClick) for Blizzard ToS compliance
@@ -339,17 +503,44 @@ function TooltipAndUI:AttachAuctionBar()
         end
     end)
 
+    local clamBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    clamBtn:SetSize(78, 22)
+    clamBtn:SetPoint("LEFT", scanBtn, "RIGHT", 4, 0)
+    clamBtn:SetText(cfg.autoOpenClams and "Clam: ON" or "Clam: OFF")
+    clamBtn:SetScript("OnClick", function()
+        if ForeverAHProfitDB and ForeverAHProfitDB.config then
+            ForeverAHProfitDB.config.autoOpenClams = not ForeverAHProfitDB.config.autoOpenClams
+            TooltipAndUI:RefreshAuctionBarStyle()
+            if Addon.ConfigUI and Addon.ConfigUI.Refresh then
+                Addon.ConfigUI:Refresh()
+            end
+        end
+    end)
+
+    local configBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    configBtn:SetSize(64, 22)
+    configBtn:SetPoint("LEFT", clamBtn, "RIGHT", 4, 0)
+    configBtn:SetText("Config")
+    configBtn:SetScript("OnClick", function()
+        if Addon.ConfigUI and Addon.ConfigUI.Toggle then
+            Addon.ConfigUI:Toggle()
+        end
+    end)
+
     local statusText = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    statusText:SetPoint("LEFT", scanBtn, "RIGHT", 10, 0)
-    statusText:SetText("Ready (ToS-Safe Coroutine Scanner)")
+    statusText:SetPoint("LEFT", configBtn, "RIGHT", 8, 0)
+    statusText:SetText("Ready (ToS-Safe Scanner)")
 
     local sellAdvisorText = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sellAdvisorText:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
+    sellAdvisorText:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 6)
     sellAdvisorText:SetText("Place an item in the Auction sell slot for live deposit & break-even advice.")
 
     bar.scanBtn = scanBtn
+    bar.clamBtn = clamBtn
+    bar.configBtn = configBtn
     bar.statusText = statusText
     bar.sellAdvisorText = sellAdvisorText
     self.sellAdvisorText = sellAdvisorText
     self.ahBar = bar
+    self:RefreshAuctionBarStyle()
 end

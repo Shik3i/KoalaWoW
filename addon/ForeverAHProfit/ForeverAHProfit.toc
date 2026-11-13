@@ -9,4 +9,6 @@ Core.lua
 VendorData.lua
 Calculator.lua
 Scanner.lua
+AutoClam.lua
 TooltipAndUI.lua
+ConfigUI.lua

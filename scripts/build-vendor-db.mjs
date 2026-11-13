@@ -522,7 +522,8 @@ function VendorData:OnMerchantShow()
 
             -- Alert on profitable limited-supply or high-ROI vendor items
             local ahData = dbItems[itemID]
-            if ahData and ahData.minBuyout and ahData.minBuyout > 0 then
+            local chatAlerts = (ForeverAHProfitDB.config and ForeverAHProfitDB.config.chatAlertsArbitrage ~= false)
+            if chatAlerts and ahData and ahData.minBuyout and ahData.minBuyout > 0 then
                 local cut = Addon.Calculator
                     and Addon.Calculator:RoundPctCopper(ahData.minBuyout, ahCutPct)
                     or floor((ahData.minBuyout * ahCutPct + 50) / 100)

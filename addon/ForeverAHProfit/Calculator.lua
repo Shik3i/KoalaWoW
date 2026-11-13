@@ -206,10 +206,14 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     local stackCut = ahMin > 0 and RoundPctCopper(ahMin * qty, ahCutPct) or 0
     local netBatch1 = (ahMin * qty) - stackCut - batchCost - stackDep
 
+    local targetRoiPct = max(0, min(10000, tonumber(cfg.targetRoiPct) or 25))
     local unitBreakEven1 = 0
+    local unitTargetPrice1 = 0
     if (batchCost + stackDep) > 0 then
         local split = self:CalculateStackSplit(qty, mStack, depUnit, minSlot, cfg.durationMultiplier or 1)
         unitBreakEven1 = FindExactRequiredUnitPrice(batchCost + stackDep, split, ahCutPct)
+        local targetProfit = floor((batchCost * targetRoiPct) / 100 + 0.5)
+        unitTargetPrice1 = FindExactRequiredUnitPrice(batchCost + stackDep + targetProfit, split, ahCutPct)
     end
 
     local verdict = "NO AH DATA"
@@ -272,6 +276,8 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     out.netProfitUnit0 = netUnit0
     out.roiPct0 = roiPct0
     out.unitBreakEven1 = unitBreakEven1
+    out.unitTargetPrice1 = unitTargetPrice1
+    out.targetRoiPct = targetRoiPct
     out.stackDeposit = stackDep
     out.maxStackSize = mStack
     out.verdict = verdict
