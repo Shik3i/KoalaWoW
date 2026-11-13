@@ -231,9 +231,12 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
 
     out.itemID = itemID
     out.isZeroCost = (effectiveCost == 0)
-    out.vendorSell = vendorSell or 0
+    out.vendorSell = (vendorSell and vendorSell > 0) and vendorSell or (vendorInfo and vendorInfo.vendorSell or 0)
     out.vendorBuyBase = baseBuy
     out.effectiveVendorBuy = effectiveBuy
+    out.vendorSource = vendorInfo and vendorInfo.vendors or nil
+    out.isLimitedVendor = vendorInfo and vendorInfo.isLimited or false
+    out.verifiedLive = vendorInfo and vendorInfo.verifiedLive or false
     out.ahMinBuyout = ahMin
     out.netProfitUnit0 = netUnit0
     out.roiPct0 = roiPct0

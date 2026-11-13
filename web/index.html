@@ -34,6 +34,19 @@
           </div>
         </div>
 
+        <div class="vendor-search-wrap">
+          <label for="vendorSearchInput" class="field-hint">Quick-Fill from Pre-Built EN/DE NPC Vendor Catalog (175+ Items)</label>
+          <input
+            id="vendorSearchInput"
+            type="text"
+            autocomplete="off"
+            placeholder="Search EN/DE (e.g. Teleportationsrune, Free Action, Crystal Vial)..."
+          />
+          <div id="vendorAutocomplete" class="vendor-dropdown hidden" role="listbox"></div>
+        </div>
+
+        <div id="vendorSourceBadge" class="vendor-source-badge hidden"></div>
+
         <div class="preset-bar">
           <label for="presetSelect" class="field-hint">Scenario Preset</label>
           <select id="presetSelect"></select>
@@ -298,9 +311,22 @@
           <button type="button" class="tab-btn" data-tab="explorer">
             Full Market Explorer (<span id="countExplorer">0</span>)
           </button>
+          <button type="button" class="tab-btn" data-tab="catalog">
+            NPC Vendor Catalog (<span id="countCatalog">0</span>)
+          </button>
         </div>
-        <div class="search-box">
-          <input id="marketSearchInput" type="text" placeholder="Filter by item name or ID..." />
+        <div class="cockpit-filters">
+          <select id="catalogCategorySelect" aria-label="Filter Vendor Category">
+            <option value="ALL">All Categories</option>
+            <option value="Reagent">Reagent</option>
+            <option value="Crafting Supply">Crafting Supply</option>
+            <option value="Limited Recipe">Limited Recipe</option>
+            <option value="Limited Material">Limited Material</option>
+            <option value="Consumable">Consumable</option>
+          </select>
+          <div class="search-box">
+            <input id="marketSearchInput" type="text" placeholder="Filter by item EN/DE name, NPC, or ID..." />
+          </div>
         </div>
       </div>
 

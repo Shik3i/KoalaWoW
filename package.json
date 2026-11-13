@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node web/server.mjs",
     "dev": "node web/server.mjs",
-    "test": "node --test web/tests/*.test.mjs"
+    "test": "node --test web/tests/*.test.mjs",
+    "build:vendors": "node scripts/build-vendor-db.mjs"
   },
   "license": "MIT"
 }

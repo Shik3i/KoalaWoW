@@ -1,7 +1,8 @@
 import { formatCopperHTML, formatCopperText, gscToCopper, splitCopper } from './currency.js';
-import { analyzeMarketDatabase, calculateBatchSimulation } from './engine.js';
+import { analyzeMarketDatabase, calculateBatchSimulation, calculateEffectiveUnitCost } from './engine.js';
 import { DEMO_SAVED_VARIABLES_LUA, parseSavedVariablesLua } from './luaParser.js';
 import { SIMULATOR_PRESETS } from './presets.js';
+import { VENDOR_BY_ID, VENDOR_DATABASE, searchVendorDatabase } from './vendorDatabase.js';
 
 const STORAGE_KEY = 'forever_ah_profit_state_v1';
 const PAGE_SIZE = 100;
@@ -16,6 +17,9 @@ function escapeHTML(str) {
 }
 
 const els = {
+  vendorSearchInput: document.getElementById('vendorSearchInput'),
+  vendorAutocomplete: document.getElementById('vendorAutocomplete'),
+  vendorSourceBadge: document.getElementById('vendorSourceBadge'),
   presetSelect: document.getElementById('presetSelect'),
   presetDesc: document.getElementById('presetDesc'),
   itemNameInput: document.getElementById('itemNameInput'),
@@ -91,6 +95,8 @@ const els = {
   countArbitrage: document.getElementById('countArbitrage'),
   countShuffle: document.getElementById('countShuffle'),
   countExplorer: document.getElementById('countExplorer'),
+  countCatalog: document.getElementById('countCatalog'),
+  catalogCategorySelect: document.getElementById('catalogCategorySelect'),
   marketSearchInput: document.getElementById('marketSearchInput'),
   cockpitTableBody: document.getElementById('cockpitTableBody'),
   cockpitPagination: document.getElementById('cockpitPagination'),
@@ -104,6 +110,7 @@ const cockpitState = {
   analyzedItems: [],
   analysisSig: '',
   activeTab: 'arbitrage',
+  catalogCategory: 'ALL',
   searchQuery: '',
   sortKey: 'roiPct0',
   sortDir: 'desc',
@@ -111,6 +118,7 @@ const cockpitState = {
 };
 
 const state = {
+  activeVendorItemId: 17031,
   ...SIMULATOR_PRESETS[0].params,
 };
 
@@ -171,9 +179,66 @@ function syncInputsFromState() {
   setSegmentedActive(els.durationGroup, 'dur', state.durationMultiplier);
 }
 
+function findMatchedVendorItem() {
+  if (state.activeVendorItemId && VENDOR_BY_ID[state.activeVendorItemId]) {
+    const byId = VENDOR_BY_ID[state.activeVendorItemId];
+    if (byId.name.toLowerCase() === String(state.itemName || '').trim().toLowerCase()) {
+      return byId;
+    }
+  }
+  const needle = String(state.itemName || '').trim().toLowerCase();
+  if (!needle) return null;
+  for (let i = 0; i < VENDOR_DATABASE.length; i += 1) {
+    if (VENDOR_DATABASE[i].name.toLowerCase() === needle) return VENDOR_DATABASE[i];
+  }
+  return null;
+}
+
+function renderVendorSourceBadge() {
+  const vendor = findMatchedVendorItem();
+  if (!vendor) {
+    els.vendorSourceBadge.classList.add('hidden');
+    els.vendorSourceBadge.innerHTML = '';
+    return;
+  }
+
+  const supplyBadge = vendor.isLimited
+    ? '<span class="badge badge-risk">LIMITED RESPAWN</span>'
+    : '<span class="badge badge-profit">UNLIMITED</span>';
+
+  els.vendorSourceBadge.classList.remove('hidden');
+  els.vendorSourceBadge.innerHTML =
+    `${supplyBadge}` +
+    `<span><strong>Where to Buy:</strong> ${escapeHTML(vendor.vendors)}</span>` +
+    `<span class="field-hint">(${escapeHTML(vendor.nameDE)} · #${vendor.itemID})</span>`;
+}
+
+function selectVendorItem(vendor) {
+  if (!vendor) return;
+  state.activeVendorItemId = vendor.itemID;
+  state.itemName = vendor.name;
+  state.baseCost = vendor.baseCost;
+  state.maxStackSize = vendor.maxStackSize;
+  state.targetPostingSize = vendor.maxStackSize;
+  state.totalQuantity = vendor.maxStackSize;
+  state.depositUnitCost = vendor.depositUnitCost;
+  // Default suggested buyout to 1.25x base cost if no AH buyout is loaded from SavedVariables
+  const scanned = cockpitState.parsedDB?.items?.find((x) => x.itemID === vendor.itemID);
+  state.unitBuyoutPrice = scanned && scanned.minBuyout > 0
+    ? scanned.minBuyout
+    : Math.max(vendor.baseCost + 10, Math.round(vendor.baseCost * 1.25));
+
+  els.vendorAutocomplete.classList.add('hidden');
+  els.vendorSearchInput.value = `${vendor.name} (${vendor.nameDE})`;
+  els.presetDesc.textContent = `Loaded from NPC Vendor Database (${vendor.category}).`;
+  syncInputsFromState();
+  render();
+}
+
 function applyPreset(presetId) {
   const preset = SIMULATOR_PRESETS.find((p) => p.id === presetId) || SIMULATOR_PRESETS[0];
   Object.assign(state, preset.params);
+  state.activeVendorItemId = null;
   els.presetSelect.value = preset.id;
   els.presetDesc.textContent = preset.description;
   syncInputsFromState();
@@ -183,6 +248,7 @@ function applyPreset(presetId) {
 
 function render() {
   saveStateToStorage();
+  renderVendorSourceBadge();
   const sim = calculateBatchSimulation(state);
   const { inputs, effectiveUnitCost, stackSplit, capital, profit, pricing, riskMatrix } = sim;
 
@@ -343,14 +409,106 @@ function ensureAnalyzedItems() {
   }
 }
 
+function renderCatalogTab() {
+  const q = cockpitState.searchQuery.trim();
+  const matches = searchVendorDatabase(q, {
+    category: cockpitState.catalogCategory,
+    limit: VENDOR_DATABASE.length,
+  });
+
+  const scannedById = Object.create(null);
+  if (cockpitState.parsedDB) {
+    for (const item of cockpitState.analyzedItems) {
+      scannedById[item.itemID] = item;
+    }
+  }
+
+  const enriched = matches.map((v) => {
+    const ah = scannedById[v.itemID];
+    const effectiveVendorBuy = calculateEffectiveUnitCost(v.baseCost, state.repDiscountPct);
+    return {
+      ...v,
+      effectiveVendorBuy,
+      minBuyout: ah ? ah.minBuyout : 0,
+      unitNetProfit0: ah ? ah.unitNetProfit0 : 0,
+      roiPct0: ah ? ah.roiPct0 : 0,
+      roiLabel0: ah ? ah.roiLabel0 : '—',
+      unitBreakEven1: ah ? ah.unitBreakEven1 : 0,
+      verdict: ah ? ah.verdict : (v.isLimited ? 'LIMITED NPC' : 'UNLIMITED NPC'),
+    };
+  });
+
+  const totalPages = Math.max(1, Math.ceil(enriched.length / PAGE_SIZE));
+  if (cockpitState.currentPage > totalPages) cockpitState.currentPage = totalPages;
+  const startIdx = (cockpitState.currentPage - 1) * PAGE_SIZE;
+  const pageRows = enriched.slice(startIdx, startIdx + PAGE_SIZE);
+
+  if (pageRows.length === 0) {
+    els.cockpitPagination.classList.add('hidden');
+    els.cockpitTableBody.innerHTML =
+      '<tr><td colspan="9" class="empty-state">No NPC vendor items match your filter.</td></tr>';
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const item of pageRows) {
+    const tr = document.createElement('tr');
+    const supplyTag = item.isLimited ? 'LIMITED' : 'Unlimited';
+    const badgeCls = item.minBuyout > 0
+      ? getVerdictBadgeClass(item.verdict)
+      : (item.isLimited ? 'badge-risk' : 'badge-profit');
+    const profitHtml = item.minBuyout > 0
+      ? formatCopperHTML(item.unitNetProfit0, { showPlus: true })
+      : '—';
+
+    tr.innerHTML = `
+      <td>
+        <strong>${escapeHTML(item.name)}</strong>
+        <div class="field-hint">${escapeHTML(item.nameDE)} · #${item.itemID} · Stack ${item.maxStackSize}</div>
+        <div class="field-hint">${supplyTag}: ${escapeHTML(item.vendors)}</div>
+      </td>
+      <td class="num">${formatCopperHTML(item.effectiveVendorBuy)}</td>
+      <td class="num">${formatCopperHTML(item.vendorSell)}</td>
+      <td class="num">${item.minBuyout > 0 ? formatCopperHTML(item.minBuyout) : '—'}</td>
+      <td class="num ${item.unitNetProfit0 >= 0 ? 'text-profit' : 'text-loss'}">${profitHtml}</td>
+      <td class="num">${escapeHTML(item.roiLabel0)}</td>
+      <td class="num">${item.unitBreakEven1 > 0 ? formatCopperHTML(item.unitBreakEven1) : '—'}</td>
+      <td><span class="badge ${badgeCls}">${escapeHTML(item.verdict)}</span></td>
+      <td>
+        <button type="button" class="btn btn-sm simulate-vendor-btn" data-item-id="${item.itemID}">
+          Simulate
+        </button>
+      </td>
+    `;
+    frag.appendChild(tr);
+  }
+  els.cockpitTableBody.replaceChildren(frag);
+
+  if (enriched.length > PAGE_SIZE) {
+    els.cockpitPagination.classList.remove('hidden');
+    const endIdx = Math.min(enriched.length, startIdx + pageRows.length);
+    els.paginationInfo.textContent = `Showing ${startIdx + 1}–${endIdx} of ${enriched.length} vendor items (Page ${cockpitState.currentPage} / ${totalPages})`;
+    els.prevPageBtn.disabled = cockpitState.currentPage <= 1;
+    els.nextPageBtn.disabled = cockpitState.currentPage >= totalPages;
+  } else {
+    els.cockpitPagination.classList.add('hidden');
+  }
+}
+
 function renderCockpit() {
+  els.countCatalog.textContent = String(VENDOR_DATABASE.length);
+
   if (!cockpitState.parsedDB) {
     els.countArbitrage.textContent = '0';
     els.countShuffle.textContent = '0';
     els.countExplorer.textContent = '0';
+    if (cockpitState.activeTab === 'catalog') {
+      renderCatalogTab();
+      return;
+    }
     els.cockpitPagination.classList.add('hidden');
     els.cockpitTableBody.innerHTML =
-      '<tr><td colspan="9" class="empty-state">Drop your <code>ForeverAHProfit.lua</code> SavedVariables file above or click <strong>Load Realistic WoW: Forever Demo Data</strong>.</td></tr>';
+      '<tr><td colspan="9" class="empty-state">Drop your <code>ForeverAHProfit.lua</code> SavedVariables file above, click <strong>Load Realistic WoW: Forever Demo Data</strong>, or switch to the <strong>NPC Vendor Catalog</strong> tab.</td></tr>';
     return;
   }
 
@@ -363,14 +521,27 @@ function renderCockpit() {
   els.countShuffle.textContent = String(shuffleItems.length);
   els.countExplorer.textContent = String(analyzed.length);
 
+  if (cockpitState.activeTab === 'catalog') {
+    renderCatalogTab();
+    return;
+  }
+
   let rows = analyzed;
   if (cockpitState.activeTab === 'arbitrage') rows = arbitrageItems;
   else if (cockpitState.activeTab === 'shuffle') rows = shuffleItems;
 
+  if (cockpitState.catalogCategory !== 'ALL') {
+    rows = rows.filter((r) => r.category === cockpitState.catalogCategory);
+  }
+
   const q = cockpitState.searchQuery.trim().toLowerCase();
   if (q) {
     rows = rows.filter(
-      (r) => r.name.toLowerCase().includes(q) || String(r.itemID).includes(q),
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.nameDE && r.nameDE.toLowerCase().includes(q)) ||
+        (r.vendors && r.vendors.toLowerCase().includes(q)) ||
+        String(r.itemID).includes(q),
     );
   }
 
@@ -408,11 +579,16 @@ function renderCockpit() {
       ? '<span class="text-profit">Instant</span>'
       : `<span class="${item.roiPct0 >= 0 ? 'text-profit' : 'text-loss'}">${escapeHTML(item.roiLabel0)}</span>`;
 
+    const vendorLine = item.vendors
+      ? `<div class="field-hint">${item.isLimited ? 'LIMITED' : 'Unlimited'}: ${escapeHTML(item.vendors)}</div>`
+      : '';
+
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
         <strong>${escapeHTML(item.name)}</strong>
         <div class="field-hint">#${item.itemID} · Stack ${item.maxStackSize}${item.isLimited ? ' · Limited' : ''}</div>
+        ${vendorLine}
       </td>
       <td class="num">${costDisplay}</td>
       <td class="num">${formatCopperHTML(item.vendorSell)}</td>
@@ -643,12 +819,23 @@ function initEvents() {
   });
 
   els.cockpitTableBody.addEventListener('click', (e) => {
+    const vendorBtn = e.target.closest('.simulate-vendor-btn');
+    if (vendorBtn) {
+      const vItem = VENDOR_BY_ID[Number(vendorBtn.dataset.itemId)];
+      if (vItem) {
+        selectVendorItem(vItem);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+
     const btn = e.target.closest('.simulate-item-btn');
     if (!btn || !cockpitState.parsedDB) return;
     const itemID = Number(btn.dataset.itemId);
     const item = cockpitState.parsedDB.items.find((x) => x.itemID === itemID);
     if (!item) return;
 
+    state.activeVendorItemId = item.vendorBuy > 0 ? item.itemID : null;
     state.itemName = item.name;
     state.baseCost = item.vendorBuy > 0 ? item.vendorBuy : item.vendorSell;
     state.unitBuyoutPrice = item.minBuyout;
@@ -659,6 +846,62 @@ function initEvents() {
     syncInputsFromState();
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // Quick-search NPC vendor autocomplete
+  const renderVendorDropdown = () => {
+    const q = els.vendorSearchInput.value.trim();
+    if (!q) {
+      els.vendorAutocomplete.classList.add('hidden');
+      els.vendorAutocomplete.innerHTML = '';
+      return;
+    }
+    const hits = searchVendorDatabase(q, { limit: 12 });
+    if (hits.length === 0) {
+      els.vendorAutocomplete.classList.remove('hidden');
+      els.vendorAutocomplete.innerHTML =
+        '<div class="vendor-option"><span>No matching EN/DE vendor items found.</span></div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const v of hits) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'vendor-option';
+      btn.dataset.itemId = String(v.itemID);
+      btn.innerHTML = `
+        <div>
+          <strong>${escapeHTML(v.name)}</strong> <span class="field-hint">(${escapeHTML(v.nameDE)})</span>
+          <div class="vendor-option-sub">${v.isLimited ? 'LIMITED' : 'Unlimited'} · ${escapeHTML(v.vendors)}</div>
+        </div>
+        <div class="num">${formatCopperHTML(v.baseCost)}</div>
+      `;
+      frag.appendChild(btn);
+    }
+    els.vendorAutocomplete.replaceChildren(frag);
+    els.vendorAutocomplete.classList.remove('hidden');
+  };
+
+  els.vendorSearchInput.addEventListener('input', renderVendorDropdown);
+  els.vendorSearchInput.addEventListener('focus', () => {
+    if (els.vendorSearchInput.value.trim()) renderVendorDropdown();
+  });
+  els.vendorAutocomplete.addEventListener('click', (e) => {
+    const opt = e.target.closest('.vendor-option');
+    if (!opt || !opt.dataset.itemId) return;
+    selectVendorItem(VENDOR_BY_ID[Number(opt.dataset.itemId)]);
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.vendor-search-wrap')) {
+      els.vendorAutocomplete.classList.add('hidden');
+    }
+  });
+
+  els.catalogCategorySelect.addEventListener('change', () => {
+    cockpitState.catalogCategory = els.catalogCategorySelect.value;
+    cockpitState.currentPage = 1;
+    renderCockpit();
   });
 }
 

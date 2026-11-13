@@ -5,6 +5,7 @@
  */
 
 import { MAX_COPPER, toSafeInt } from './currency.js';
+import { VENDOR_BY_ID } from './vendorDatabase.js';
 
 export const MAX_QUANTITY = 1_000_000;
 
@@ -360,12 +361,39 @@ export function analyzeMarketDatabase(items, options = {}) {
 
   const results = new Array(items.length);
   for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    const hasVendorBuy = item.vendorBuy > 0;
-    const hasAHPrice = item.minBuyout > 0;
-    const stackSize = Math.max(1, item.maxStackSize || 1);
+    const rawItem = items[i];
+    const builtin = VENDOR_BY_ID[rawItem.itemID];
+    const vendorBuy = rawItem.vendorBuy > 0 ? rawItem.vendorBuy : (builtin ? builtin.baseCost : 0);
+    const vendorSell = rawItem.vendorSell > 0 ? rawItem.vendorSell : (builtin ? builtin.vendorSell : 0);
+    const maxStackSize = Math.max(1, rawItem.maxStackSize || (builtin ? builtin.maxStackSize : 1));
+    const depositUnitCost =
+      rawItem.depositUnitCost > 0
+        ? rawItem.depositUnitCost
+        : (builtin ? builtin.depositUnitCost : Math.max(15, Math.floor(vendorSell * 0.15)));
+    const vendors = rawItem.vendors || (builtin ? builtin.vendors : '');
+    const nameDE = rawItem.nameDE || (builtin ? builtin.nameDE : '');
+    const category = rawItem.category || (builtin ? builtin.category : '');
+    const isLimited = Boolean(rawItem.isLimited || (builtin && builtin.isLimited));
 
-    const baseAcquisitionCost = hasVendorBuy ? item.vendorBuy : item.vendorSell;
+    const item = builtin
+      ? {
+          ...rawItem,
+          vendorBuy,
+          vendorSell,
+          maxStackSize,
+          depositUnitCost,
+          vendors,
+          nameDE,
+          category,
+          isLimited,
+        }
+      : rawItem;
+
+    const hasVendorBuy = vendorBuy > 0;
+    const hasAHPrice = item.minBuyout > 0;
+    const stackSize = maxStackSize;
+
+    const baseAcquisitionCost = hasVendorBuy ? vendorBuy : vendorSell;
     const effectiveCost = hasVendorBuy
       ? calculateEffectiveUnitCost(baseAcquisitionCost, repDiscountPct)
       : Math.max(0, Math.trunc(Number(baseAcquisitionCost) || 0));

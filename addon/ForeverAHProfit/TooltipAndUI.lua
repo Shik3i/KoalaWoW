@@ -52,7 +52,11 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         cached.stackCount = qty
         cached.isZeroCost = scratchEval.isZeroCost
         cached.vendorSell = scratchEval.vendorSell
+        cached.vendorBuyBase = scratchEval.vendorBuyBase
         cached.effectiveVendorBuy = scratchEval.effectiveVendorBuy
+        cached.vendorSource = scratchEval.vendorSource
+        cached.isLimitedVendor = scratchEval.isLimitedVendor
+        cached.verifiedLive = scratchEval.verifiedLive
         cached.ahMinBuyout = scratchEval.ahMinBuyout
         cached.netProfitUnit0 = scratchEval.netProfitUnit0
         cached.roiPct0 = scratchEval.roiPct0
@@ -75,12 +79,21 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         tooltip:AddDoubleLine("Vendor Sell:", Addon:FormatCopper(cached.vendorSell), 0.75, 0.78, 0.85, 1, 1, 1)
     end
     if cached.effectiveVendorBuy > 0 then
+        local repPct = ForeverAHProfitDB.config.repDiscountPct or 0
         tooltip:AddDoubleLine(
-            format("Vendor Buy (-%d%% Rep):", ForeverAHProfitDB.config.repDiscountPct or 0),
-            Addon:FormatCopper(cached.effectiveVendorBuy),
+            format("Vendor Buy (Base / -%d%% Rep):", repPct),
+            format("%s / %s", Addon:FormatCopper(cached.vendorBuyBase), Addon:FormatCopper(cached.effectiveVendorBuy)),
             0.75, 0.78, 0.85,
             0.4, 0.85, 1
         )
+        if cached.vendorSource then
+            local supplyLabel = cached.isLimitedVendor and "LIMITED SUPPLY" or "Unlimited"
+            local liveTag = cached.verifiedLive and " [Verified Live]" or ""
+            tooltip:AddLine(
+                format("|cff94a3b8Source:|r [%s — %s]%s", supplyLabel, cached.vendorSource, liveTag),
+                0.75, 0.85, 0.95, true
+            )
+        end
     end
     if cached.ahMinBuyout > 0 then
         tooltip:AddDoubleLine("AH Min Buyout:", Addon:FormatCopper(cached.ahMinBuyout), 0.75, 0.78, 0.85, 1, 1, 1)

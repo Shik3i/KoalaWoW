@@ -1,20 +1,10 @@
 /**
  * Pure client-side Lua SavedVariables tokenizer, recursive-descent table parser,
- * and normalized ForeverAHProfitDB extractor.
+ * and normalized ForeverAHProfitDB extractor with automatic NPC vendor cross-referencing.
  * Zero eval() / new Function() usage; strict syntax validation and high-throughput scanning.
  */
 
-const BUILTIN_VENDOR_METADATA = {
-  17031: { name: 'Rune of Teleportation', vendorBuy: 100, vendorSell: 25, maxStack: 10, depositUnit: 50 },
-  17032: { name: 'Rune of Portals', vendorBuy: 2000, vendorSell: 500, maxStack: 10, depositUnit: 100 },
-  3372: { name: 'Leaded Vial', vendorBuy: 40, vendorSell: 10, maxStack: 20, depositUnit: 15 },
-  8925: { name: 'Crystal Vial', vendorBuy: 500, vendorSell: 125, maxStack: 20, depositUnit: 50 },
-  3713: { name: 'Soothing Spices', vendorBuy: 160, vendorSell: 40, maxStack: 20, depositUnit: 20 },
-  14341: { name: 'Rune Thread', vendorBuy: 5000, vendorSell: 1250, maxStack: 20, depositUnit: 150 },
-  5637: { name: 'Recipe: Free Action Potion', vendorBuy: 1800, vendorSell: 450, maxStack: 1, depositUnit: 100, isLimited: true },
-  16072: { name: 'Expert Cookbook', vendorBuy: 10000, vendorSell: 2500, maxStack: 1, depositUnit: 250 },
-  1179: { name: 'Ice Cold Milk', vendorBuy: 125, vendorSell: 31, maxStack: 20, depositUnit: 15 },
-};
+import { VENDOR_BY_ID } from './vendorDatabase.js';
 
 function isDigitCode(c) {
   return c >= 48 && c <= 57;
@@ -364,13 +354,13 @@ export function parseSavedVariablesLua(luaText) {
 
     const ahEntry = rawItems[idStr] || {};
     const vendorEntry = rawVendors[idStr] || {};
-    const builtin = BUILTIN_VENDOR_METADATA[itemID] || {};
+    const builtin = VENDOR_BY_ID[itemID] || {};
 
     const minBuyout = Math.max(0, Math.round(Number(ahEntry.minBuyout) || 0));
     const medianPrice = Math.max(minBuyout, Math.round(Number(ahEntry.medianPrice) || minBuyout));
     const vendorBuy = Math.max(
       0,
-      Math.round(Number(vendorEntry.baseCost ?? ahEntry.vendorBuy ?? builtin.vendorBuy) || 0),
+      Math.round(Number(vendorEntry.baseCost ?? ahEntry.vendorBuy ?? builtin.baseCost) || 0),
     );
     const vendorSell = Math.max(
       0,
@@ -378,7 +368,7 @@ export function parseSavedVariablesLua(luaText) {
     );
     const maxStackSize = Math.max(
       1,
-      Math.floor(Number(ahEntry.maxStackSize ?? vendorEntry.maxStackSize ?? builtin.maxStack) || 1),
+      Math.floor(Number(ahEntry.maxStackSize ?? vendorEntry.maxStackSize ?? builtin.maxStackSize) || 1),
     );
     const depositUnitCost = Math.max(
       0,
@@ -386,7 +376,7 @@ export function parseSavedVariablesLua(luaText) {
         Number(
           ahEntry.depositUnit ??
             vendorEntry.depositUnit ??
-            builtin.depositUnit ??
+            builtin.depositUnitCost ??
             Math.max(15, Math.floor(vendorSell * 0.15)),
         ) || 0,
       ),
@@ -395,6 +385,7 @@ export function parseSavedVariablesLua(luaText) {
     items.push({
       itemID,
       name: String(ahEntry.name || vendorEntry.name || builtin.name || `Item #${itemID}`),
+      nameDE: String(vendorEntry.nameDE || builtin.nameDE || ''),
       minBuyout,
       medianPrice,
       numListings: Math.max(0, Math.floor(Number(ahEntry.numListings) || 0)),
@@ -404,6 +395,8 @@ export function parseSavedVariablesLua(luaText) {
       maxStackSize,
       depositUnitCost,
       isLimited: Boolean(vendorEntry.isLimited ?? builtin.isLimited),
+      category: String(vendorEntry.category || builtin.category || ''),
+      vendors: String(vendorEntry.vendors || builtin.vendors || ''),
     });
   };
 
