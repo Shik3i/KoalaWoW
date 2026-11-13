@@ -71,6 +71,7 @@ local VERDICT_KEY_MAP = {
     ["HIGH DEPOSIT RISK"] = "VERDICT_HIGH_DEPOSIT_RISK",
     ["NPC ARBITRAGE"] = "VERDICT_NPC_ARBITRAGE",
     ["AH PROFIT"] = "VERDICT_AH_PROFIT",
+    ["LOSS / OVERPRICED"] = "VERDICT_LOSS_OVERPRICED",
 }
 
 function Addon:LocalizeVerdict(verdict)
@@ -100,6 +101,7 @@ Addon:RegisterLocale("enUS", {
     VERDICT_HIGH_DEPOSIT_RISK = "HIGH DEPOSIT RISK",
     VERDICT_NPC_ARBITRAGE = "NPC ARBITRAGE",
     VERDICT_AH_PROFIT = "AH PROFIT",
+    VERDICT_LOSS_OVERPRICED = "LOSS / OVERPRICED",
 
     -- Tooltip
     TT_VENDOR_SELL = "Vendor Sell:",
@@ -113,6 +115,7 @@ Addon:RegisterLocale("enUS", {
     TT_AH_BUYOUT_STALE = "AH Min Buyout |cfff43f5e[STALE >2h]|r:",
     TT_AH_BUYOUT_AGING = "AH Min Buyout |cfff59e0b[Aging]|r:",
     TT_NET_PROFIT = "Net Profit (%d%% cut):",
+    TT_STACK_PROFIT = "Stack Net (1x Risk, %dx):",
     TT_PURE_FARM = "Pure Farm",
     TT_BREAK_EVEN_1X = "1x-Risk Break-Even:",
     TT_TARGET_ROI_1X = "Target %d%% ROI (1x):",
@@ -122,7 +125,7 @@ Addon:RegisterLocale("enUS", {
     TT_COMPACT_FARM = "Farm",
     TT_COMPACT_VENDOR = "VendorSell %s",
 
-    -- AH Overlay Bar
+    -- AH Overlay Bar & Scanner
     BAR_FULL_SCAN = "Full AH Scan",
     BAR_CLAM_ON = "Clam: ON",
     BAR_CLAM_OFF = "Clam: OFF",
@@ -134,6 +137,19 @@ Addon:RegisterLocale("enUS", {
     BAR_SCANNING = "Scanning: %d / %d...",
     BAR_SELL_EMPTY = "Place an item in the Auction sell slot for live deposit & break-even advice.",
     BAR_SELL_ADVISOR = "Sell Slot (%dx): Exact Deposit %s | Floor (0x): %s | Safe (1x): %s | Net: %s (%.1f%% ROI)",
+    SCAN_ALREADY_RUNNING = "A batch scan is already running.",
+    SCAN_ON_COOLDOWN = "Full scan on cooldown (%dm %ds remaining).",
+    SCAN_REPLICATE_STARTED = "Full AH replication requested (ToS-compliant).",
+    SCAN_GETALL_THROTTLED = "Server GetAll query is currently throttled. Please wait for cooldown.",
+    SCAN_QUERY_BUSY = "Auction query busy; try again in a moment.",
+    SCAN_GETALL_STARTED = "Full GetAll AH query sent. Processing will run asynchronously across frames...",
+    SCAN_OPEN_AH_FIRST = "Open the Auction House window first to scan.",
+    SCAN_ABORTED_CLOSED = "Auction House closed mid-scan; batch scan safely aborted.",
+    SCAN_COMPLETE_CHAT = "Scan complete: aggregated %d auctions with zero frame drops.",
+    SCAN_ERROR = "Scan error: %s",
+    MSG_VENDOR_ARBITRAGE = "|cff38bdf8[%s]|r %s: Buy %s -> AH %s (Net +%s, %.1f%% ROI)",
+    ARB_TAG_LIMITED = "LIMITED ARBITRAGE",
+    ARB_TAG_NPC = "NPC ARBITRAGE",
 
     -- Config UI
     CFG_TITLE = "|cfff5c542Forever AH Profit|r — Customization & Auto-Clam Control Center",
@@ -167,6 +183,7 @@ Addon:RegisterLocale("enUS", {
     CFG_TARGET_ROI = "Target ROI",
     CFG_RISK_PERIODS = "Risk Periods",
     CFG_RISK_PERIODS_VAL = "%dx Exp",
+    CFG_MIN_DEPOSIT = "Min Slot Dep",
     CFG_CHAT_ARBITRAGE = "Vendor Arbitrage Chat Alerts",
     CFG_CHAT_ARBITRAGE_TT = "Prints profitable vendor deals in chat when opening merchants.",
 
@@ -192,6 +209,7 @@ Addon:RegisterLocale("enUS", {
     CFG_BAR_LOCK = "Lock Dragging",
     CFG_BAR_ADVISOR = "Show Live Sell Advisor Strip",
     CFG_BAR_CLAM_BTN = "Clam Toggle Btn",
+    CFG_BAR_SCAN_BTN = "Scan Button",
     CFG_BAR_SCALE = "Bar Scale",
     CFG_BAR_ALPHA = "Opacity",
 
@@ -223,6 +241,7 @@ Addon:RegisterLocale("deDE", {
     VERDICT_HIGH_DEPOSIT_RISK = "HOHES ANZAHLUNGSRISIKO",
     VERDICT_NPC_ARBITRAGE = "HÄNDLER-ARBITRAGE",
     VERDICT_AH_PROFIT = "AH-GEWINN",
+    VERDICT_LOSS_OVERPRICED = "VERLUST / ÜBERTEUERT",
 
     -- Tooltip
     TT_VENDOR_SELL = "Händlerverkauf:",
@@ -236,6 +255,7 @@ Addon:RegisterLocale("deDE", {
     TT_AH_BUYOUT_STALE = "AH Min-Sofortkauf |cfff43f5e[VERALTET >2h]|r:",
     TT_AH_BUYOUT_AGING = "AH Min-Sofortkauf |cfff59e0b[Alternd]|r:",
     TT_NET_PROFIT = "Reingewinn (%d%% Gebühr):",
+    TT_STACK_PROFIT = "Stack-Netto (1x Risiko, %dx):",
     TT_PURE_FARM = "Reiner Farm",
     TT_BREAK_EVEN_1X = "1x-Risiko Break-Even:",
     TT_TARGET_ROI_1X = "Ziel %d%% ROI (1x):",
@@ -245,7 +265,7 @@ Addon:RegisterLocale("deDE", {
     TT_COMPACT_FARM = "Farm",
     TT_COMPACT_VENDOR = "HändlerVK %s",
 
-    -- AH Overlay Bar
+    -- AH Overlay Bar & Scanner
     BAR_FULL_SCAN = "Voll-AH-Scan",
     BAR_CLAM_ON = "Muscheln: AN",
     BAR_CLAM_OFF = "Muscheln: AUS",
@@ -257,6 +277,19 @@ Addon:RegisterLocale("deDE", {
     BAR_SCANNING = "Scanne: %d / %d...",
     BAR_SELL_EMPTY = "Lege ein Item in den AH-Verkaufsslot für Live-Anzahlung & Break-Even.",
     BAR_SELL_ADVISOR = "Slot (%dx): Exakte Anzahlung %s | Boden (0x): %s | Sicher (1x): %s | Netto: %s (%.1f%% ROI)",
+    SCAN_ALREADY_RUNNING = "Es läuft bereits ein Batch-Scan.",
+    SCAN_ON_COOLDOWN = "Voll-Scan im Cooldown (%dm %ds verbleibend).",
+    SCAN_REPLICATE_STARTED = "Voll-AH-Replikation angefordert (ToS-konform).",
+    SCAN_GETALL_THROTTLED = "Server-GetAll-Abfrage wird noch gedrosselt. Bitte warte auf den Cooldown.",
+    SCAN_QUERY_BUSY = "AH-Abfrage beschäftigt; versuche es gleich erneut.",
+    SCAN_GETALL_STARTED = "Voll-GetAll-Abfrage gesendet. Verarbeitung läuft frame-schonend im Hintergrund...",
+    SCAN_OPEN_AH_FIRST = "Öffne zuerst das Auktionshaus-Fenster zum Scannen.",
+    SCAN_ABORTED_CLOSED = "Auktionshaus während des Scans geschlossen; Scan sicher abgebrochen.",
+    SCAN_COMPLETE_CHAT = "Scan abgeschlossen: %d Auktionen ohne FPS-Einbruch ausgewertet.",
+    SCAN_ERROR = "Scan-Fehler: %s",
+    MSG_VENDOR_ARBITRAGE = "|cff38bdf8[%s]|r %s: Einkauf %s -> AH %s (Netto +%s, %.1f%% ROI)",
+    ARB_TAG_LIMITED = "LIMITIERTE ARBITRAGE",
+    ARB_TAG_NPC = "HÄNDLER-ARBITRAGE",
 
     -- Config UI
     CFG_TITLE = "|cfff5c542Forever AH Profit|r — Anpassung & Auto-Muschel-Zentrale",
@@ -290,6 +323,7 @@ Addon:RegisterLocale("deDE", {
     CFG_TARGET_ROI = "Ziel-ROI",
     CFG_RISK_PERIODS = "Risikoperioden",
     CFG_RISK_PERIODS_VAL = "%dx Ablauf",
+    CFG_MIN_DEPOSIT = "Min. Anzahlung",
     CFG_CHAT_ARBITRAGE = "Händler-Arbitrage-Chat-Hinweise",
     CFG_CHAT_ARBITRAGE_TT = "Meldet profitable Händler-Deals im Chat beim Öffnen von Händlern.",
 
@@ -315,6 +349,7 @@ Addon:RegisterLocale("deDE", {
     CFG_BAR_LOCK = "Position sperren",
     CFG_BAR_ADVISOR = "Live-Verkaufsberater anzeigen",
     CFG_BAR_CLAM_BTN = "Muschel-Schalter",
+    CFG_BAR_SCAN_BTN = "Scan-Button",
     CFG_BAR_SCALE = "Skalierung",
     CFG_BAR_ALPHA = "Deckkraft",
 

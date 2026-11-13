@@ -13,6 +13,7 @@ import {
   getLocale,
   localizeCategory,
   localizePreset,
+  localizeScanAgeBadge,
   localizeVerdict,
   setLocale,
   t,
@@ -120,6 +121,7 @@ const els = {
   countCatalog: document.getElementById('countCatalog'),
   catalogCategorySelect: document.getElementById('catalogCategorySelect'),
   marketSearchInput: document.getElementById('marketSearchInput'),
+  exportCsvBtn: document.getElementById('exportCsvBtn'),
   cockpitTableBody: document.getElementById('cockpitTableBody'),
   cockpitPagination: document.getElementById('cockpitPagination'),
   paginationInfo: document.getElementById('paginationInfo'),
@@ -129,10 +131,14 @@ const els = {
 
 const DEFAULT_WATCHLIST = [17031, 5637, 12958];
 
+function hasBrowserStorage() {
+  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+}
+
 function loadWatchlistFromStorage() {
   try {
-    if (typeof localStorage === 'undefined') return [...DEFAULT_WATCHLIST];
-    const raw = localStorage.getItem(WATCHLIST_STORAGE_KEY);
+    if (!hasBrowserStorage()) return [...DEFAULT_WATCHLIST];
+    const raw = window.localStorage.getItem(WATCHLIST_STORAGE_KEY);
     if (raw === null) return [...DEFAULT_WATCHLIST];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...DEFAULT_WATCHLIST];
@@ -144,8 +150,8 @@ function loadWatchlistFromStorage() {
 
 function saveWatchlistToStorage() {
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(cockpitState.watchlistIds));
+    if (hasBrowserStorage()) {
+      window.localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(cockpitState.watchlistIds));
     }
   } catch {
     // Ignore storage errors
@@ -155,6 +161,7 @@ function saveWatchlistToStorage() {
 const cockpitState = {
   parsedDB: null,
   analyzedItems: [],
+  lastRenderedRows: [],
   analysisSig: '',
   activeTab: 'arbitrage',
   catalogCategory: 'ALL',
@@ -173,8 +180,8 @@ const state = {
 
 function saveStateToStorage() {
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (hasBrowserStorage()) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
   } catch {
     // Ignore storage quota/private-mode errors
@@ -183,8 +190,8 @@ function saveStateToStorage() {
 
 function loadStateFromStorage() {
   try {
-    if (typeof localStorage === 'undefined') return false;
-    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!hasBrowserStorage()) return false;
+    const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return false;
@@ -234,17 +241,31 @@ function syncInputsFromState() {
   setSegmentedActive(els.durationGroup, 'dur', state.durationMultiplier);
 }
 
+function vendorMatchesItemName(vendor, needle) {
+  if (!vendor || !needle) return false;
+  if (vendor.name.toLowerCase() === needle) return true;
+  if (vendor.nameDE) {
+    const deLower = vendor.nameDE.toLowerCase();
+    if (deLower === needle) return true;
+    const aliases = deLower.split('/');
+    for (let i = 0; i < aliases.length; i += 1) {
+      if (aliases[i].trim() === needle) return true;
+    }
+  }
+  return false;
+}
+
 function findMatchedVendorItem() {
+  const needle = String(state.itemName || '').trim().toLowerCase();
   if (state.activeVendorItemId && VENDOR_BY_ID[state.activeVendorItemId]) {
     const byId = VENDOR_BY_ID[state.activeVendorItemId];
-    if (byId.name.toLowerCase() === String(state.itemName || '').trim().toLowerCase()) {
+    if (vendorMatchesItemName(byId, needle)) {
       return byId;
     }
   }
-  const needle = String(state.itemName || '').trim().toLowerCase();
   if (!needle) return null;
   for (let i = 0; i < VENDOR_DATABASE.length; i += 1) {
-    if (VENDOR_DATABASE[i].name.toLowerCase() === needle) return VENDOR_DATABASE[i];
+    if (vendorMatchesItemName(VENDOR_DATABASE[i], needle)) return VENDOR_DATABASE[i];
   }
   return null;
 }
@@ -568,7 +589,7 @@ function buildItemStatusTagsHtml(item) {
   if (item.minBuyout > 0 && item.lastSeenTimestamp > 0) {
     const age = evaluateScanAge(item.lastSeenTimestamp);
     const cls = age.status === 'STALE' ? 'mini-tag-stale' : age.status === 'AGING' ? 'mini-tag-warn' : 'mini-tag-live';
-    tags.push(`<span class="mini-tag ${cls}">${escapeHTML(age.badge)}</span>`);
+    tags.push(`<span class="mini-tag ${cls}">${escapeHTML(localizeScanAgeBadge(age))}</span>`);
   }
   if (item.isLowLiquidity) {
     tags.push(`<span class="mini-tag mini-tag-warn">${t('lowLiquidityTag')}</span>`);
@@ -613,6 +634,7 @@ function renderCatalogTab() {
     };
   });
 
+  cockpitState.lastRenderedRows = enriched;
   const totalPages = Math.max(1, Math.ceil(enriched.length / PAGE_SIZE));
   if (cockpitState.currentPage > totalPages) cockpitState.currentPage = totalPages;
   const startIdx = (cockpitState.currentPage - 1) * PAGE_SIZE;
@@ -696,6 +718,7 @@ function renderCockpit() {
       renderCatalogTab();
       return;
     }
+    cockpitState.lastRenderedRows = [];
     els.cockpitPagination.classList.add('hidden');
     els.cockpitTableBody.innerHTML =
       `<tr><td colspan="9" class="empty-state">${t('emptyNoDb')}</td></tr>`;
@@ -744,6 +767,8 @@ function renderCockpit() {
     if (typeof va === 'string') return va.localeCompare(vb) * dir;
     return ((Number(va) || 0) - (Number(vb) || 0)) * dir;
   });
+
+  cockpitState.lastRenderedRows = rows;
 
   if (rows.length === 0) {
     els.cockpitPagination.classList.add('hidden');
@@ -823,6 +848,60 @@ function renderCockpit() {
   }
 }
 
+function exportCurrentCockpitCsv() {
+  const rows = cockpitState.lastRenderedRows || [];
+  if (rows.length === 0) return;
+
+  const esc = (val) => {
+    const str = String(val ?? '');
+    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+
+  const headers = [
+    'itemID',
+    'name',
+    'nameDE',
+    'vendorBuy',
+    'vendorSell',
+    'minBuyout',
+    'unitNetProfit0',
+    'roiPct0',
+    'unitBreakEven1',
+    'verdict',
+    'vendors',
+  ];
+
+  const lines = [headers.join(',')];
+  for (const row of rows) {
+    const vendorNames = Array.isArray(row.vendors)
+      ? row.vendors.map((v) => `${v.npc} (${v.zone})`).join(' | ')
+      : String(row.vendors ?? '');
+    lines.push([
+      row.itemID ?? '',
+      row.name ?? '',
+      row.nameDE ?? '',
+      row.vendorBuy ?? row.baseCost ?? '',
+      row.vendorSell ?? '',
+      row.minBuyout ?? '',
+      row.unitNetProfit0 ?? '',
+      row.roiPct0 != null ? Number(row.roiPct0).toFixed(2) : '',
+      row.unitBreakEven1 ?? '',
+      row.verdict ?? '',
+      vendorNames,
+    ].map(esc).join(','));
+  }
+
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `forever-ah-profit-${cockpitState.activeTab || 'cockpit'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 function loadLuaText(luaText, sourceLabel) {
   try {
     const parsed = parseSavedVariablesLua(luaText);
@@ -830,6 +909,23 @@ function loadLuaText(luaText, sourceLabel) {
     cockpitState.lastSourceLabel = sourceLabel;
     cockpitState.analysisSig = '';
     cockpitState.currentPage = 1;
+
+    if (parsed.config) {
+      if ([0, 10, 15, 20].includes(Number(parsed.config.repDiscountPct))) {
+        state.repDiscountPct = Number(parsed.config.repDiscountPct);
+      }
+      if ([5, 15].includes(Number(parsed.config.ahCutPct))) {
+        state.ahCutPct = Number(parsed.config.ahCutPct);
+      }
+      if (Number.isFinite(Number(parsed.config.minAuctionDeposit)) && Number(parsed.config.minAuctionDeposit) >= 0) {
+        state.minAuctionDeposit = Math.trunc(Number(parsed.config.minAuctionDeposit));
+      }
+      if (parsed.config.depositMode === 'manual' || parsed.config.depositMode === 'classic_formula') {
+        state.depositMode = parsed.config.depositMode;
+      }
+      syncInputsFromState();
+      render();
+    }
 
     const realm = parsed.meta.realm || 'Local Export';
     const scanned = parsed.meta.totalAuctionsScanned
@@ -866,6 +962,12 @@ function applyTranslationsToDOM() {
   document.documentElement.lang = loc;
   setSegmentedActive(els.langSwitchGroup, 'lang', loc);
 
+  const matched = findMatchedVendorItem();
+  if (matched) {
+    state.itemName = loc === 'de' && matched.nameDE ? matched.nameDE : matched.name;
+    els.itemNameInput.value = state.itemName;
+  }
+
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
@@ -897,6 +999,8 @@ function applyTranslationsToDOM() {
 }
 
 function initEvents() {
+  els.exportCsvBtn?.addEventListener('click', exportCurrentCockpitCsv);
+
   els.langSwitchGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
     if (!btn || !btn.dataset.lang) return;

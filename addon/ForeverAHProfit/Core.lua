@@ -6,7 +6,7 @@ local tostring, tonumber, pairs, type, wipe = tostring, tonumber, pairs, type, w
 local time = time
 
 Addon.name = addonName
-Addon.version = "1.1.0"
+Addon.version = "1.2.0"
 Addon.pendingItemInfo = {}
 
 local DEFAULT_CONFIG = {

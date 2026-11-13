@@ -318,8 +318,11 @@ function ConfigUI:BuildFrame()
     CreateCycleButton(f, 18, -452, 142, "CFG_RISK_PERIODS", "riskPeriods", { 0, 1, 2, 3, 4, 5 }, function(v)
         return Addon:L("CFG_RISK_PERIODS_VAL", v or 1)
     end)
+    CreateCycleButton(f, 166, -452, 142, "CFG_MIN_DEPOSIT", "minAuctionDeposit", { 10, 50, 100, 200 }, function(v)
+        return Addon:FormatCopper(v or 100)
+    end)
     CreateConfigCheckbox(
-        f, 166, -452,
+        f, 16, -480,
         "CFG_CHAT_ARBITRAGE",
         "chatAlertsArbitrage",
         "CFG_CHAT_ARBITRAGE_TT"
@@ -357,6 +360,7 @@ function ConfigUI:BuildFrame()
     CreateCycleButton(f, 502, -444, 148, "CFG_BAR_ALPHA", "ahBarAlpha", { 0.6, 0.8, 0.95, 1.0 }, function(v)
         return format("%.0f%%", (tonumber(v) or 0.95) * 100)
     end)
+    CreateConfigCheckbox(f, 344, -474, "CFG_BAR_SCAN_BTN", "ahShowScanButton")
 
     -- Bottom Utility Action Row
     local resetPosBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")

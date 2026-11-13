@@ -174,12 +174,20 @@ export const LOCALES = {
     parseErrorPrefix: 'SavedVariables Parse Error ({source}): {msg}',
     readErrorPrefix: 'Could not read file "{name}".',
     auctionsLabel: '{count} auctions',
+    exportCsvBtn: '⬇ Export CSV',
+
+    // Scan Freshness Badges
+    scanUnknown: '⚪ Unscanned',
+    scanFresh: '🟢 Fresh ({mins}m)',
+    scanAging: '🟡 Aging ({mins}m)',
+    scanStale: '🔴 Stale ({hours}h+)',
 
     // Verdicts
     'VERDICT_NPC ARBITRAGE': 'NPC ARBITRAGE',
     'VERDICT_VENDOR IT!': 'VENDOR IT!',
     'VERDICT_AH PROFIT': 'AH PROFIT',
     'VERDICT_HIGH DEPOSIT RISK': 'HIGH DEPOSIT RISK',
+    'VERDICT_LOSS / OVERPRICED': 'LOSS / OVERPRICED',
     'VERDICT_NO AH DATA': 'NO AH DATA',
     'VERDICT_LIMITED NPC': 'LIMITED NPC',
     'VERDICT_UNLIMITED NPC': 'UNLIMITED NPC',
@@ -352,12 +360,20 @@ export const LOCALES = {
     parseErrorPrefix: 'SavedVariables Parse-Fehler ({source}): {msg}',
     readErrorPrefix: 'Datei "{name}" konnte nicht gelesen werden.',
     auctionsLabel: '{count} Auktionen',
+    exportCsvBtn: '⬇ CSV Export',
+
+    // Scan Freshness Badges
+    scanUnknown: '⚪ Ungescannt',
+    scanFresh: '🟢 Frisch ({mins}m)',
+    scanAging: '🟡 Alternd ({mins}m)',
+    scanStale: '🔴 Veraltet ({hours}h+)',
 
     // Verdicts
     'VERDICT_NPC ARBITRAGE': 'HÄNDLER-ARBITRAGE',
     'VERDICT_VENDOR IT!': 'AN HÄNDLER!',
     'VERDICT_AH PROFIT': 'AH-GEWINN',
     'VERDICT_HIGH DEPOSIT RISK': 'HOHES ANZAHLUNGSRISIKO',
+    'VERDICT_LOSS / OVERPRICED': 'VERLUST / ÜBERTEUERT',
     'VERDICT_NO AH DATA': 'KEINE AH-DATEN',
     'VERDICT_LIMITED NPC': 'LIMITIERTER NPC',
     'VERDICT_UNLIMITED NPC': 'UNBEGRENZTER NPC',
@@ -394,10 +410,14 @@ const PRESET_TRANSLATIONS = {
   },
 };
 
+function hasBrowserStorage() {
+  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+}
+
 function detectDefaultLocale() {
   try {
-    if (typeof localStorage !== 'undefined') {
-      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    if (hasBrowserStorage()) {
+      const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
       if (saved && LOCALES[saved]) return saved;
     }
     if (typeof navigator !== 'undefined' && typeof navigator.language === 'string') {
@@ -433,8 +453,8 @@ export function setLocale(localeCode) {
   if (!LOCALES[code]) return activeLocale;
   activeLocale = code;
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(LANG_STORAGE_KEY, code);
+    if (hasBrowserStorage()) {
+      window.localStorage.setItem(LANG_STORAGE_KEY, code);
     }
   } catch {
     // Ignore storage errors
@@ -456,6 +476,20 @@ export function localizeVerdict(verdict) {
   const key = `VERDICT_${verdict}`;
   const dict = LOCALES[activeLocale] || LOCALES.en;
   return dict[key] ?? LOCALES.en[key] ?? String(verdict || '');
+}
+
+export function localizeScanAgeBadge(ageEval) {
+  if (!ageEval || ageEval.status === 'UNKNOWN') return t('scanUnknown');
+  if (ageEval.status === 'FRESH') {
+    const mins = Math.max(1, Math.floor((ageEval.ageSeconds || 0) / 60));
+    return t('scanFresh', { mins });
+  }
+  if (ageEval.status === 'AGING') {
+    const mins = Math.floor((ageEval.ageSeconds || 0) / 60);
+    return t('scanAging', { mins });
+  }
+  const hours = Math.max(2, Math.floor((ageEval.ageSeconds || 0) / 3600));
+  return t('scanStale', { hours });
 }
 
 export function localizeCategory(category) {

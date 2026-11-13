@@ -240,7 +240,7 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
                 r, g, b = 0.06, 0.73, 0.51
             end
         else
-            verdict = "HIGH DEPOSIT RISK"
+            verdict = "LOSS / OVERPRICED"
             r, g, b = 0.96, 0.25, 0.37
         end
     end
@@ -274,6 +274,7 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     out.isBaitPrice = isBaitPrice
     out.baitDiscountPct = baitPct
     out.netProfitUnit0 = netUnit0
+    out.netBatch1 = netBatch1
     out.roiPct0 = roiPct0
     out.unitBreakEven1 = unitBreakEven1
     out.unitTargetPrice1 = unitTargetPrice1

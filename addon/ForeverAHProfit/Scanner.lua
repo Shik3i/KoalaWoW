@@ -76,13 +76,13 @@ end
 -- Hardware-event gated full scan (called ONLY from UI button OnClick or user slash command)
 function Scanner:RequestFullScan()
     if self.isScanning then
-        Addon:Print("A batch scan is already running.")
+        Addon:Print(Addon:L("SCAN_ALREADY_RUNNING"))
         return false
     end
 
     local remaining = self:GetCooldownRemaining()
     if remaining > 0 then
-        Addon:Print(string.format("Full scan on cooldown (%dm %ds remaining).", floor(remaining / 60), remaining % 60))
+        Addon:Print(Addon:L("SCAN_ON_COOLDOWN", floor(remaining / 60), remaining % 60))
         return false
     end
 
@@ -91,7 +91,7 @@ function Scanner:RequestFullScan()
         self.pendingFullScan = true
         C_AuctionHouse.ReplicateItems()
         ForeverAHProfitDB.meta.lastFullScan = time()
-        Addon:Print("Full AH replication requested (ToS-compliant).")
+        Addon:Print(Addon:L("SCAN_REPLICATE_STARTED"))
         return true
     end
 
@@ -99,22 +99,22 @@ function Scanner:RequestFullScan()
     if CanSendAuctionQuery and QueryAuctionItems then
         local canQuery, canAll = CanSendAuctionQuery()
         if not canAll then
-            Addon:Print("Server GetAll query is currently throttled. Please wait for cooldown.")
+            Addon:Print(Addon:L("SCAN_GETALL_THROTTLED"))
             return false
         end
         if not canQuery then
-            Addon:Print("Auction query busy; try again in a moment.")
+            Addon:Print(Addon:L("SCAN_QUERY_BUSY"))
             return false
         end
 
         self.pendingFullScan = true
         ForeverAHProfitDB.meta.lastFullScan = time()
         QueryAuctionItems("", nil, nil, 0, false, 0, true, false, nil)
-        Addon:Print("Full GetAll AH query sent. Processing will run asynchronously across frames...")
+        Addon:Print(Addon:L("SCAN_GETALL_STARTED"))
         return true
     end
 
-    Addon:Print("Open the Auction House window first to scan.")
+    Addon:Print(Addon:L("SCAN_OPEN_AH_FIRST"))
     return false
 end
 
@@ -142,7 +142,7 @@ function Scanner:OnAuctionHouseClosed()
         if Addon.TooltipAndUI then
             Addon.TooltipAndUI:UpdateScanProgress(0, 0, false, true)
         end
-        Addon:Print("Auction House closed mid-scan; batch scan safely aborted.")
+        Addon:Print(Addon:L("SCAN_ABORTED_CLOSED"))
     end
 end
 
@@ -200,7 +200,7 @@ function Scanner:FinishBatchScan(totalProcessed)
         Addon.TooltipAndUI:InvalidateCache()
         Addon.TooltipAndUI:UpdateScanProgress(totalProcessed, totalProcessed, true)
     end
-    Addon:Print(string.format("Scan complete: aggregated %d auctions with zero frame drops.", totalProcessed))
+    Addon:Print(Addon:L("SCAN_COMPLETE_CHAT", totalProcessed))
 end
 
 function Scanner:StartCoroutineScan(totalItems, mode)
@@ -303,7 +303,7 @@ function Scanner:StartCoroutineScan(totalItems, mode)
         end
         local ok, err = coroutine_resume(self.activeCoroutine)
         if not ok then
-            Addon:Print("Scan error: " .. tostring(err))
+            Addon:Print(Addon:L("SCAN_ERROR", tostring(err)))
             self:FinishBatchScan(0)
             return
         end

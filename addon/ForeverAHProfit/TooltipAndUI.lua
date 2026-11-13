@@ -86,6 +86,7 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         cached.isBaitPrice = scratchEval.isBaitPrice
         cached.baitDiscountPct = scratchEval.baitDiscountPct
         cached.netProfitUnit0 = scratchEval.netProfitUnit0
+        cached.netBatch1 = scratchEval.netBatch1
         cached.roiPct0 = scratchEval.roiPct0
         cached.unitBreakEven1 = scratchEval.unitBreakEven1
         cached.unitTargetPrice1 = scratchEval.unitTargetPrice1
@@ -181,6 +182,18 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
                 0.75, 0.78, 0.85,
                 pr, pg, pb
             )
+            if qty > 1 and cached.netBatch1 ~= nil then
+                local sr, sg, sb = 0.06, 0.73, 0.51
+                if cached.netBatch1 < 0 then
+                    sr, sg, sb = 0.96, 0.25, 0.37
+                end
+                tooltip:AddDoubleLine(
+                    Addon:L("TT_STACK_PROFIT", qty),
+                    Addon:FormatCopper(cached.netBatch1),
+                    0.75, 0.78, 0.85,
+                    sr, sg, sb
+                )
+            end
         end
         if cfg.tooltipShowBreakEven ~= false and cached.unitBreakEven1 > 0 then
             tooltip:AddDoubleLine(
@@ -228,17 +241,55 @@ local function OnTooltipSetItem(tooltip)
     local _, link = tooltip:GetItem()
     local itemID = Addon:GetItemIDFromLink(link)
     if itemID then
-        RenderTooltipLines(tooltip, itemID, 1)
+        local qty = tooltip.__fahStackCount or 1
+        RenderTooltipLines(tooltip, itemID, qty)
     end
 end
 
 local function OnTooltipCleared(tooltip)
     if tooltip then
         tooltip.__fahRenderedKey = nil
+        tooltip.__fahStackCount = nil
+    end
+end
+
+local function HookStackCountSources()
+    if not hooksecurefunc or not GameTooltip then
+        return
+    end
+    if GameTooltip.SetBagItem then
+        hooksecurefunc(GameTooltip, "SetBagItem", function(tt, bag, slot)
+            local count = 1
+            if C_Container and C_Container.GetContainerItemInfo then
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                count = (info and info.stackCount) or 1
+            elseif GetContainerItemInfo then
+                local _, itemCount = GetContainerItemInfo(bag, slot)
+                count = itemCount or 1
+            end
+            tt.__fahStackCount = max(1, count)
+        end)
+    end
+    if GameTooltip.SetMerchantItem then
+        hooksecurefunc(GameTooltip, "SetMerchantItem", function(tt, idx)
+            if GetMerchantItemInfo then
+                local _, _, _, quantity = GetMerchantItemInfo(idx)
+                tt.__fahStackCount = max(1, quantity or 1)
+            end
+        end)
+    end
+    if GameTooltip.SetAuctionItem then
+        hooksecurefunc(GameTooltip, "SetAuctionItem", function(tt, listType, idx)
+            if GetAuctionItemInfo then
+                local _, _, count = GetAuctionItemInfo(listType, idx)
+                tt.__fahStackCount = max(1, count or 1)
+            end
+        end)
     end
 end
 
 function TooltipAndUI:Init()
+    HookStackCountSources()
     if TooltipDataProcessor and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
             OnTooltipSetItem(tooltip)

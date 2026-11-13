@@ -5,6 +5,7 @@ local floor, format, pairs, ipairs = math.floor, string.format, pairs, ipairs
 local AutoClam = {
     pendingScan = false,
     openingClamActive = false,
+    lootProcessedForCurrentClam = false,
     lastOpenedClamID = nil,
     lastOpenTime = 0,
 }
@@ -124,6 +125,8 @@ function AutoClam:IsEnvironmentSafe()
         or IsFrameShown(TradeFrame)
         or IsFrameShown(GuildBankFrame)
         or IsFrameShown(GossipFrame)
+        or IsFrameShown(TradeSkillFrame)
+        or IsFrameShown(CraftFrame)
     then
         return false, "blocking_window"
     end
@@ -224,6 +227,10 @@ function AutoClam:ScanAndOpenNext(forceManual)
     end
 
     local now = GetNowSec()
+    if self.openingClamActive and (now - self.lastOpenTime) > 2.0 then
+        self.openingClamActive = false
+        self.lootProcessedForCurrentClam = false
+    end
     if not forceManual and (now - self.lastOpenTime) < 0.20 then
         self:ScheduleScan(0.25)
         return false
@@ -244,6 +251,7 @@ function AutoClam:ScanAndOpenNext(forceManual)
             local itemID, isLocked, itemLink = GetSlotInfo(bag, slot)
             if itemID and whitelist[itemID] and not isLocked then
                 self.openingClamActive = true
+                self.lootProcessedForCurrentClam = false
                 self.lastOpenedClamID = itemID
                 self.lastOpenTime = now
 
@@ -270,9 +278,10 @@ function AutoClam:ScanAndOpenNext(forceManual)
 end
 
 function AutoClam:OnLootReady()
-    if not self.openingClamActive then
+    if not self.openingClamActive or self.lootProcessedForCurrentClam then
         return
     end
+    self.lootProcessedForCurrentClam = true
     local cfg = ForeverAHProfitDB and ForeverAHProfitDB.config
     if not cfg then
         return
@@ -309,6 +318,7 @@ function AutoClam:OnLootReady()
 end
 
 function AutoClam:OnLootClosed()
+    self.lootProcessedForCurrentClam = false
     if self.openingClamActive then
         self.openingClamActive = false
         self.lastOpenedClamID = nil

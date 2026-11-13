@@ -7,6 +7,7 @@ import { createStaticServer } from '../server.mjs';
 import {
   getLocale,
   getSupportedLocales,
+  localizeScanAgeBadge,
   localizeVerdict,
   registerLocale,
   setLocale,
@@ -143,7 +144,25 @@ test('extensible DE/EN localization works in both Lua Locales.lua and web/js/i18
   assert.equal(t('simParamsTitle'), 'Parámetros de Lote y Riesgo');
   assert.equal(t('tabCatalog'), 'NPC Vendor Catalog');
 
+  setLocale('de');
+  assert.equal(localizeVerdict('LOSS / OVERPRICED'), 'VERLUST / ÜBERTEUERT');
+  assert.equal(localizeScanAgeBadge({ status: 'FRESH', ageSeconds: 300 }), '🟢 Frisch (5m)');
+
   setLocale('en');
+});
+
+test('audit fixes: TOC DE metadata, AutoClam duplicate-loot guard, Calculator LOSS parity', () => {
+  const toc = fs.readFileSync(path.join(ADDON_DIR, 'ForeverAHProfit.toc'), 'utf8');
+  assert.match(toc, /##\s*Title-deDE:/);
+  assert.match(toc, /##\s*Notes-deDE:/);
+
+  const autoClam = fs.readFileSync(path.join(ADDON_DIR, 'AutoClam.lua'), 'utf8');
+  assert.match(autoClam, /lootProcessedForCurrentClam/);
+  assert.match(autoClam, /lastOpenTime/);
+
+  const calc = fs.readFileSync(path.join(ADDON_DIR, 'Calculator.lua'), 'utf8');
+  assert.match(calc, /"LOSS \/ OVERPRICED"/);
+  assert.match(calc, /out\.netBatch1/);
 });
 
 test('web static server serves index.html and ES modules with 200 OK', async () => {

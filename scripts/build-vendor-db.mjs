@@ -531,10 +531,12 @@ function VendorData:OnMerchantShow()
                 local spread = netAfterCut - unitObservedPrice
                 if spread > 0 and (isLimited or spread >= floor(unitObservedPrice * 0.25)) then
                     local roi = unitObservedPrice > 0 and (spread / unitObservedPrice) * 100 or 0
-                    Addon:Print(format(
-                        "|cff38bdf8[%s]|r %s: Buy %s -> AH %s (Net +%s, %.1f%% ROI)",
-                        isLimited and "LIMITED ARBITRAGE" or "NPC ARBITRAGE",
-                        name or ("Item #" .. itemID),
+                    local localizedName = (Addon.IsGerman and Addon:IsGerman() and static and static.nameDE) or name or ("Item #" .. itemID)
+                    local tag = isLimited and Addon:L("ARB_TAG_LIMITED") or Addon:L("ARB_TAG_NPC")
+                    Addon:Print(Addon:L(
+                        "MSG_VENDOR_ARBITRAGE",
+                        tag,
+                        localizedName,
                         Addon:FormatCopper(unitObservedPrice),
                         Addon:FormatCopper(ahData.minBuyout),
                         Addon:FormatCopper(spread),
