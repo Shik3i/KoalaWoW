@@ -154,9 +154,9 @@ const RAW_VENDOR_ITEMS = [
   [7678, 'Recipe: Thistle Tea', 'Rezept: Disteltee', 200, 50, 1, 100, true, 'Limited Recipe', 'Smudge Thunderwood (Alterac — Ravenholdt) — Limited'],
 
   // ======================== LIMITED MATERIALS (22) ========================
-  [2447, 'Peacebloom', 'Friedensblume', 25, 10, 20, 15, true, 'Limited Material', 'Herbalism & Alchemy Vendors (Starting Zones — Limited)'],
-  [765, 'Silverleaf', 'Silberblatt', 25, 10, 20, 15, true, 'Limited Material', 'Herbalism & Alchemy Vendors (Starting Zones — Limited)'],
-  [2449, 'Earthroot', 'Erdwurzel', 50, 20, 20, 20, true, 'Limited Material', 'Algernon (Undercity) / Soolie Berryfizz (IF) — Limited'],
+  [2447, 'Peacebloom', 'Friedensblume', 25, 6, 20, 15, true, 'Limited Material', 'Herbalism & Alchemy Vendors (Starting Zones — Limited)'],
+  [765, 'Silverleaf', 'Silberblatt', 25, 6, 20, 15, true, 'Limited Material', 'Herbalism & Alchemy Vendors (Starting Zones — Limited)'],
+  [2449, 'Earthroot', 'Erdwurzel', 50, 12, 20, 20, true, 'Limited Material', 'Algernon (Undercity) / Soolie Berryfizz (IF) — Limited'],
   [785, 'Mageroyal', 'Maguskönigskraut', 80, 20, 20, 20, true, 'Limited Material', 'Dalria (Ashenvale) / Hula (Wetlands) — Limited'],
   [2450, 'Briarthorn', 'Wilddornrose', 100, 25, 20, 25, true, 'Limited Material', 'Alchemy Vendors (Duskwood, Barrens, Hillsbrad — Limited)'],
   [3820, 'Stranglekelp', 'Würgetang', 400, 100, 20, 40, true, 'Limited Material', 'Booty Bay / Ratchet / Menethil Alchemy Vendors — Limited'],
@@ -197,13 +197,44 @@ const RAW_VENDOR_ITEMS = [
   [2894, 'Rhapsody Malt', 'Rhapsodiemalz', 20, 5, 20, 10, false, 'Consumable', 'Tavern Vendors (Dun Morogh, Loch Modan)'],
   [2686, 'Thunder Ale', 'Donnerbräu', 40, 10, 20, 15, false, 'Consumable', 'Tavern Vendors (Kharanos, Ironforge)'],
   [1942, 'Jungle Remedy', 'Dschungelarznei', 500, 125, 20, 30, false, 'Consumable', 'Trade Vendors (Stranglethorn Vale)'],
-  [2515, 'Sharp Arrow', 'Scharfer Pfeil', 50, 12, 200, 10, false, 'Consumable', 'Bowyer & Ammo Vendors (All Major Cities)'],
-  [3030, 'Razor Arrow', 'Schneidpfeil', 150, 37, 200, 15, false, 'Consumable', 'Bowyer & Ammo Vendors (Lv 25+ Towns)'],
-  [11285, 'Jagged Arrow', 'Gezackter Pfeil', 500, 125, 200, 25, false, 'Consumable', 'Bowyer & Ammo Vendors (Lv 40+ Towns & Everlook)'],
-  [11284, 'Accurate Slugs', 'Präzisionsschrot', 500, 125, 200, 25, false, 'Consumable', 'Gunsmith & Ammo Vendors (Lv 40+ Towns & Everlook)'],
+  [11362, 'Medium Quiver', 'Mittlerer Köcher', 1000, 250, 1, 100, false, 'Crafting Supply', 'Bowyer & Gunsmith Vendors (All Major Cities)'],
+  [11363, 'Small Shot Pouch', 'Kleiner Schrotbeutel', 1000, 250, 1, 100, false, 'Crafting Supply', 'Gunsmith & Bowyer Vendors (All Major Cities)'],
+  [4498, 'Brown Leather Satchel', 'Braune Ledertasche', 2500, 625, 1, 100, false, 'Crafting Supply', 'Bag & Trade Supply Vendors (All Major Cities)'],
+  [4497, 'Heavy Brown Bag', 'Schwere braune Tasche', 20000, 5000, 1, 200, false, 'Crafting Supply', 'Bag & Trade Supply Vendors (All Major Cities)'],
 ];
 
-// Deduplicate by itemID cleanly while validating schema
+// Items sold in standard 5-unit NPC batches where GetMerchantItemInfo returns total price for 5 units.
+const VENDOR_BATCH_5_IDS = new Set([
+  159, 1179, 1205, 1708, 1645, 8766,
+  3371, 3372, 8925, 18256,
+  2678, 2692, 3713,
+  4536, 4544, 4601, 4599, 8952, 8950, 3927, 8932,
+]);
+
+function assertVendorInvariants(item) {
+  if (!Number.isInteger(item.itemID) || item.itemID <= 0) {
+    throw new Error(`Invalid itemID: ${item.itemID}`);
+  }
+  if (!item.name || !item.nameDE || !item.category || !item.vendors) {
+    throw new Error(`Missing metadata on item #${item.itemID}`);
+  }
+  if (!Number.isInteger(item.baseCost) || item.baseCost <= 0) {
+    throw new Error(`Invalid baseCost on #${item.itemID}: ${item.baseCost}`);
+  }
+  if (!Number.isInteger(item.vendorSell) || item.vendorSell < 0 || item.vendorSell >= item.baseCost) {
+    throw new Error(
+      `Vendor invariant violation on #${item.itemID} (${item.name}): vendorSell (${item.vendorSell}) must satisfy 0 <= vendorSell < baseCost (${item.baseCost})`,
+    );
+  }
+  if (!Number.isInteger(item.maxStackSize) || item.maxStackSize < 1) {
+    throw new Error(`Invalid maxStackSize on #${item.itemID}: ${item.maxStackSize}`);
+  }
+  if (!Number.isInteger(item.vendorBatchSize) || item.vendorBatchSize < 1) {
+    throw new Error(`Invalid vendorBatchSize on #${item.itemID}: ${item.vendorBatchSize}`);
+  }
+}
+
+// Deduplicate by itemID cleanly while validating schema & financial invariants
 const itemsById = new Map();
 for (const tuple of RAW_VENDOR_ITEMS) {
   const [
@@ -219,7 +250,12 @@ for (const tuple of RAW_VENDOR_ITEMS) {
     vendors,
   ] = tuple;
 
-  itemsById.set(itemID, {
+  if (itemsById.has(itemID)) {
+    throw new Error(`Duplicate itemID in RAW_VENDOR_ITEMS: ${itemID}`);
+  }
+
+  const vendorBatchSize = VENDOR_BATCH_5_IDS.has(itemID) ? 5 : 1;
+  const entry = {
     itemID,
     name,
     nameDE,
@@ -227,10 +263,17 @@ for (const tuple of RAW_VENDOR_ITEMS) {
     vendorSell,
     maxStackSize,
     depositUnitCost,
+    vendorBatchSize,
+    vendorBatchCost: baseCost * vendorBatchSize,
     isLimited,
     category,
     vendors,
-  });
+    verifiedLive: false,
+    trustTier: 'STATIC_DB',
+  };
+
+  assertVendorInvariants(entry);
+  itemsById.set(itemID, entry);
 }
 
 const items = [...itemsById.values()].sort((a, b) => a.itemID - b.itemID);
@@ -262,6 +305,33 @@ for (let i = 0; i < VENDOR_DATABASE.length; i += 1) {
  */
 export function getVendorItemById(itemID) {
   return VENDOR_BY_ID[Number(itemID)] || null;
+}
+
+/**
+ * Normalizes a merchant batch price (e.g., 25c for a 5-stack of Refreshing Spring Water)
+ * into strictly per-1-unit integer copper and neutral base cost before rep discount.
+ * Matches VendorData:OnMerchantShow() in Lua.
+ * @param {number} listedPriceCopper
+ * @param {number} quantity
+ * @param {number} [observedDiscountPct=0]
+ */
+export function normalizeMerchantItemPrice(listedPriceCopper, quantity = 1, observedDiscountPct = 0) {
+  const price = Math.max(0, Math.trunc(Number(listedPriceCopper) || 0));
+  const batchQty = Math.max(1, Math.trunc(Number(quantity) || 1));
+  const rep = Math.max(0, Math.min(20, Math.trunc(Number(observedDiscountPct) || 0)));
+
+  const unitObservedPrice = price > 0 ? Math.max(1, Math.floor(price / batchQty + 0.5)) : 0;
+  const factor = 100 - rep;
+  const normalizedBaseCost =
+    unitObservedPrice > 0 && factor > 0
+      ? Math.floor((unitObservedPrice * 100 + Math.floor(factor / 2)) / factor)
+      : unitObservedPrice;
+
+  return {
+    batchQty,
+    unitObservedPrice,
+    normalizedBaseCost,
+  };
 }
 
 /**
@@ -309,7 +379,9 @@ function generateLuaModule(vendorItems) {
       `vendorSell = ${item.vendorSell}, ` +
       `maxStackSize = ${item.maxStackSize}, ` +
       `depositUnit = ${item.depositUnitCost}, ` +
+      `vendorBatchSize = ${item.vendorBatchSize}, ` +
       `isLimited = ${item.isLimited ? 'true' : 'false'}, ` +
+      `verifiedLive = false, ` +
       `category = "${escapeLuaString(item.category)}", ` +
       `vendors = "${escapeLuaString(item.vendors)}" ` +
       `},`
@@ -319,12 +391,13 @@ function generateLuaModule(vendorItems) {
   return `-- AUTO-GENERATED StaticVendorDB by scripts/build-vendor-db.mjs (${vendorItems.length} items).
 local _, Addon = ...
 
-local floor, max, pairs, format = math.floor, math.max, pairs, string.format
+local floor, max, pairs, format, tonumber = math.floor, math.max, pairs, string.format, tonumber
+local time = time
 
 local VendorData = {}
 Addon.VendorData = VendorData
 
--- Comprehensive WoW Classic / Forever vendor database (EN + DE, base copper before rep discount).
+-- Comprehensive WoW Classic / Forever vendor database (EN + DE, per-1-unit base copper before rep discount).
 Addon.StaticVendorDB = {
 ${luaLines.join('\n')}
 }
@@ -358,13 +431,14 @@ function VendorData:GetVendorInfo(itemID)
             live.vendors = static.vendors
             live.category = live.category or static.category
             live.nameDE = live.nameDE or static.nameDE
+            live.vendorBatchSize = live.vendorBatchSize or static.vendorBatchSize
         end
         return live
     end
     return static
 end
 
--- Live Delta Learner: keeps custom WoW: Forever server prices & custom items up-to-date
+-- Live Delta Learner: divides NPC batch prices by quantity & records live-verified timestamps
 function VendorData:OnMerchantShow()
     if not GetMerchantNumItems or not GetMerchantItemInfo then
         return
@@ -380,6 +454,7 @@ function VendorData:OnMerchantShow()
     local dbItems = ForeverAHProfitDB.items
     local ahCutPct = ForeverAHProfitDB.config.ahCutPct or 5
     local learnedCount = 0
+    local nowTs = time()
 
     for i = 1, numItems do
         local name, _, price, quantity, numAvailable, _, _, extendedCost = GetMerchantItemInfo(i)
@@ -393,8 +468,8 @@ function VendorData:OnMerchantShow()
         end
 
         if itemID and price and price > 0 and not extendedCost and altCostCount == 0 then
-            local qty = (quantity and quantity > 0) and quantity or 1
-            local unitObservedPrice = floor(price / qty)
+            local batchQty = max(1, tonumber(quantity) or 1)
+            local unitObservedPrice = max(1, floor((price / batchQty) + 0.5))
             local factor = 100 - observedDiscountPct
             local normalizedBase = (factor > 0)
                 and floor((unitObservedPrice * 100 + floor(factor / 2)) / factor)
@@ -423,16 +498,20 @@ function VendorData:OnMerchantShow()
                     vendorSell = sellPrice or (static and static.vendorSell) or 0,
                     maxStackSize = itemStackCount or (static and static.maxStackSize) or 1,
                     depositUnit = (static and static.depositUnit) or max(15, floor((sellPrice or 0) * 0.15)),
+                    vendorBatchSize = batchQty,
                     isLimited = isLimited,
                     category = (static and static.category) or "Merchant",
                     vendors = (static and static.vendors) or (npcName and (npcName .. " (Live Observed)") or "Live Merchant"),
                     verifiedLive = true,
+                    lastVerifiedTimestamp = nowTs,
                 }
                 learnedCount = learnedCount + 1
             else
                 existing.baseCost = normalizedBase
+                existing.vendorBatchSize = batchQty
                 existing.isLimited = existing.isLimited or isLimited
                 existing.verifiedLive = true
+                existing.lastVerifiedTimestamp = nowTs
                 if sellPrice and sellPrice > 0 then
                     existing.vendorSell = sellPrice
                 end

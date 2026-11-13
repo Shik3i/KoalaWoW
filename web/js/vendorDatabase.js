@@ -12,21 +12,29 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1,
     "maxStackSize": 20,
     "depositUnitCost": 5,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 25,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Drink Vendors (All Zones)"
+    "vendors": "Innkeepers & Drink Vendors (All Zones)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 765,
     "name": "Silverleaf",
     "nameDE": "Silberblatt",
     "baseCost": 25,
-    "vendorSell": 10,
+    "vendorSell": 6,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 25,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Herbalism & Alchemy Vendors (Starting Zones — Limited)"
+    "vendors": "Herbalism & Alchemy Vendors (Starting Zones — Limited)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 785,
@@ -36,9 +44,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 20,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 80,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Dalria (Ashenvale) / Hula (Wetlands) — Limited"
+    "vendors": "Dalria (Ashenvale) / Hula (Wetlands) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 1179,
@@ -48,9 +60,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 31,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 625,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Drink Vendors (All Major Cities)"
+    "vendors": "Innkeepers & Drink Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 1205,
@@ -60,9 +76,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Drink Vendors (Lv 25+ Zones)"
+    "vendors": "Innkeepers & Drink Vendors (Lv 25+ Zones)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 1645,
@@ -72,9 +92,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Drink Vendors (Lv 45+ Zones)"
+    "vendors": "Innkeepers & Drink Vendors (Lv 45+ Zones)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 1708,
@@ -84,9 +108,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 5000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Drink Vendors (Lv 35+ Zones)"
+    "vendors": "Innkeepers & Drink Vendors (Lv 35+ Zones)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 1942,
@@ -96,9 +124,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 30,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Trade Vendors (Stranglethorn Vale)"
+    "vendors": "Trade Vendors (Stranglethorn Vale)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2320,
@@ -108,9 +140,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2,
     "maxStackSize": 20,
     "depositUnitCost": 5,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring & Leatherworking Vendors (All Cities)"
+    "vendors": "Tailoring & Leatherworking Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2321,
@@ -120,9 +156,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring & Leatherworking Vendors (All Cities)"
+    "vendors": "Tailoring & Leatherworking Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2324,
@@ -132,9 +172,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 6,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 25,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2325,
@@ -144,33 +188,45 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2447,
     "name": "Peacebloom",
     "nameDE": "Friedensblume",
     "baseCost": 25,
-    "vendorSell": 10,
+    "vendorSell": 6,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 25,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Herbalism & Alchemy Vendors (Starting Zones — Limited)"
+    "vendors": "Herbalism & Alchemy Vendors (Starting Zones — Limited)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2449,
     "name": "Earthroot",
     "nameDE": "Erdwurzel",
     "baseCost": 50,
-    "vendorSell": 20,
+    "vendorSell": 12,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 50,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Algernon (Undercity) / Soolie Berryfizz (IF) — Limited"
+    "vendors": "Algernon (Undercity) / Soolie Berryfizz (IF) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2450,
@@ -180,9 +236,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Alchemy Vendors (Duskwood, Barrens, Hillsbrad — Limited)"
+    "vendors": "Alchemy Vendors (Duskwood, Barrens, Hillsbrad — Limited)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2453,
@@ -192,21 +252,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 30,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 120,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Hillsbrad / Stonetalon Alchemy Vendors — Limited"
-  },
-  {
-    "itemID": 2515,
-    "name": "Sharp Arrow",
-    "nameDE": "Scharfer Pfeil",
-    "baseCost": 50,
-    "vendorSell": 12,
-    "maxStackSize": 200,
-    "depositUnitCost": 10,
-    "isLimited": false,
-    "category": "Consumable",
-    "vendors": "Bowyer & Ammo Vendors (All Major Cities)"
+    "vendors": "Hillsbrad / Stonetalon Alchemy Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2596,
@@ -216,9 +268,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Tavern Vendors (Kharanos, Ironforge)"
+    "vendors": "Tavern Vendors (Kharanos, Ironforge)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2604,
@@ -228,9 +284,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 12,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 50,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring & Trade Supply Vendors (All Cities)"
+    "vendors": "Tailoring & Trade Supply Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2605,
@@ -240,9 +300,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2678,
@@ -252,9 +316,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2,
     "maxStackSize": 20,
     "depositUnitCost": 5,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 50,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Cooking & Trade Supply Vendors (All Cities)"
+    "vendors": "Cooking & Trade Supply Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2686,
@@ -264,9 +332,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 10,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 40,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Tavern Vendors (Kharanos, Ironforge)"
+    "vendors": "Tavern Vendors (Kharanos, Ironforge)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2692,
@@ -276,9 +348,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 10,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 200,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Cooking & Trade Supply Vendors (All Cities)"
+    "vendors": "Cooking & Trade Supply Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2723,
@@ -288,9 +364,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Wine & Tavern Vendors (Stormwind, Goldshire)"
+    "vendors": "Wine & Tavern Vendors (Stormwind, Goldshire)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2880,
@@ -300,9 +380,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Blacksmithing Vendors (All Major Cities & Towns)"
+    "vendors": "Blacksmithing Vendors (All Major Cities & Towns)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2894,
@@ -312,9 +396,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Tavern Vendors (Dun Morogh, Loch Modan)"
+    "vendors": "Tavern Vendors (Dun Morogh, Loch Modan)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2928,
@@ -324,9 +412,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 37,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 150,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Poison Supplies Vendors (All Major Cities)"
+    "vendors": "Poison Supplies Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 2930,
@@ -336,21 +428,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 50,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Poison Supplies Vendors (All Major Cities)"
-  },
-  {
-    "itemID": 3030,
-    "name": "Razor Arrow",
-    "nameDE": "Schneidpfeil",
-    "baseCost": 150,
-    "vendorSell": 37,
-    "maxStackSize": 200,
-    "depositUnitCost": 15,
-    "isLimited": false,
-    "category": "Consumable",
-    "vendors": "Bowyer & Ammo Vendors (Lv 25+ Towns)"
+    "vendors": "Poison Supplies Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3355,
@@ -360,9 +444,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 75,
     "maxStackSize": 20,
     "depositUnitCost": 35,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 300,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Stranglethorn / Arathi Alchemy Vendors — Limited"
+    "vendors": "Stranglethorn / Arathi Alchemy Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3356,
@@ -372,9 +460,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 100,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 400,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Desolace / Swamp of Sorrows Vendors — Limited"
+    "vendors": "Desolace / Swamp of Sorrows Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3357,
@@ -384,9 +476,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 112,
     "maxStackSize": 20,
     "depositUnitCost": 45,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 450,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Dustwallow / Feralas Vendors — Limited"
+    "vendors": "Dustwallow / Feralas Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3358,
@@ -396,9 +492,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 200,
     "maxStackSize": 20,
     "depositUnitCost": 65,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 800,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Feralas / Azshara Vendors — Limited"
+    "vendors": "Feralas / Azshara Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3371,
@@ -408,9 +508,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1,
     "maxStackSize": 20,
     "depositUnitCost": 5,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 25,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Alchemy & Trade Supply Vendors (All Major Cities)"
+    "vendors": "Alchemy & Trade Supply Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3372,
@@ -420,9 +524,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 10,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 200,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Alchemy & Trade Supply Vendors (All Major Cities)"
+    "vendors": "Alchemy & Trade Supply Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3466,
@@ -432,9 +540,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 75,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Blacksmithing Vendors (All Major Cities)"
+    "vendors": "Blacksmithing Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3713,
@@ -444,9 +556,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 40,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 800,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Cooking Vendors (Stormwind, Orgrimmar, Booty Bay)"
+    "vendors": "Cooking Vendors (Stormwind, Orgrimmar, Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3818,
@@ -456,9 +572,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 175,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 700,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Blasted Lands / Tanaris Vendors — Limited"
+    "vendors": "Blasted Lands / Tanaris Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3820,
@@ -468,9 +588,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 100,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 400,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Booty Bay / Ratchet / Menethil Alchemy Vendors — Limited"
+    "vendors": "Booty Bay / Ratchet / Menethil Alchemy Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3821,
@@ -480,9 +604,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 175,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 700,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Hinterlands / Badlands Vendors — Limited"
+    "vendors": "Hinterlands / Badlands Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3857,
@@ -492,9 +620,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Blacksmithing & Mining Vendors (All Cities)"
+    "vendors": "Blacksmithing & Mining Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 3927,
@@ -504,9 +636,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Cheese & Innkeeper Vendors (Stormwind, Booty Bay)"
+    "vendors": "Cheese & Innkeeper Vendors (Stormwind, Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4289,
@@ -516,9 +652,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 12,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 50,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Leatherworking & Trade Supply Vendors (All Cities)"
+    "vendors": "Leatherworking & Trade Supply Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4291,
@@ -528,9 +668,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 30,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring & Leatherworking Vendors (All Cities)"
+    "vendors": "Tailoring & Leatherworking Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4340,
@@ -540,9 +684,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 87,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 350,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4341,
@@ -552,9 +700,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4342,
@@ -564,9 +716,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 625,
     "maxStackSize": 20,
     "depositUnitCost": 80,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4361,
@@ -576,9 +732,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 37,
     "maxStackSize": 10,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 150,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Engineering Vendors (Limited Respawn — Ironforge / Orgrimmar)"
+    "vendors": "Engineering Vendors (Limited Respawn — Ironforge / Orgrimmar)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4371,
@@ -588,9 +748,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 200,
     "maxStackSize": 10,
     "depositUnitCost": 50,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 800,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Engineering Vendors (Limited Respawn — Ironforge / Orgrimmar)"
+    "vendors": "Engineering Vendors (Limited Respawn — Ironforge / Orgrimmar)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4375,
@@ -600,9 +764,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 100,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 400,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Engineering Vendors (Gadgetzan, Booty Bay — Limited)"
+    "vendors": "Engineering Vendors (Gadgetzan, Booty Bay — Limited)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4382,
@@ -612,9 +780,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 600,
     "maxStackSize": 10,
     "depositUnitCost": 80,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2400,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Engineering Vendors (Limited Respawn — Gadgetzan / Booty Bay)"
+    "vendors": "Engineering Vendors (Limited Respawn — Gadgetzan / Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4389,
@@ -624,9 +796,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 75,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 300,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Engineering Vendors (Ironforge, Orgrimmar, Booty Bay) — Limited"
+    "vendors": "Engineering Vendors (Ironforge, Orgrimmar, Booty Bay) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4399,
@@ -636,9 +812,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 50,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 200,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Engineering Vendors (All Major Cities)"
+    "vendors": "Engineering Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4400,
@@ -648,9 +828,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 75,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Engineering Vendors (Ironforge, Orgrimmar, Gadgetzan)"
+    "vendors": "Engineering Vendors (Ironforge, Orgrimmar, Gadgetzan)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4404,
@@ -660,9 +844,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Engineering Vendors (All Major Cities — Limited)"
+    "vendors": "Engineering Vendors (All Major Cities — Limited)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4470,
@@ -672,9 +860,45 @@ export const VENDOR_DATABASE = [
     "vendorSell": 9,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 38,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Trade Supply Vendors (All Major Cities)"
+    "vendors": "Trade Supply Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
+  },
+  {
+    "itemID": 4497,
+    "name": "Heavy Brown Bag",
+    "nameDE": "Schwere braune Tasche",
+    "baseCost": 20000,
+    "vendorSell": 5000,
+    "maxStackSize": 1,
+    "depositUnitCost": 200,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20000,
+    "isLimited": false,
+    "category": "Crafting Supply",
+    "vendors": "Bag & Trade Supply Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
+  },
+  {
+    "itemID": 4498,
+    "name": "Brown Leather Satchel",
+    "nameDE": "Braune Ledertasche",
+    "baseCost": 2500,
+    "vendorSell": 625,
+    "maxStackSize": 1,
+    "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
+    "isLimited": false,
+    "category": "Crafting Supply",
+    "vendors": "Bag & Trade Supply Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4536,
@@ -684,9 +908,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1,
     "maxStackSize": 20,
     "depositUnitCost": 5,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 25,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Food Vendors (All Starting Zones)"
+    "vendors": "Food Vendors (All Starting Zones)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4544,
@@ -696,9 +924,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Thunder Bluff / Horde Innkeepers"
+    "vendors": "Thunder Bluff / Horde Innkeepers",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4599,
@@ -708,9 +940,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 5000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Meat Vendors (Lv 35+ Towns)"
+    "vendors": "Innkeepers & Meat Vendors (Lv 35+ Towns)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 4601,
@@ -720,9 +956,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Booty Bay / Ratchet Food Vendors"
+    "vendors": "Booty Bay / Ratchet Food Vendors",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5140,
@@ -732,9 +972,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 50,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 200,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Rogue & Poison Vendors (All Major Cities)"
+    "vendors": "Rogue & Poison Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5141,
@@ -744,9 +988,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 62,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 250,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Poison Supplies Vendors (All Major Cities)"
+    "vendors": "Poison Supplies Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5173,
@@ -756,9 +1004,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Poison Supplies Vendors (All Major Cities)"
+    "vendors": "Poison Supplies Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5530,
@@ -768,9 +1020,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 100,
     "maxStackSize": 20,
     "depositUnitCost": 30,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 400,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Rogue & Poison Vendors (All Major Cities)"
+    "vendors": "Rogue & Poison Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5565,
@@ -780,9 +1036,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1250,
     "maxStackSize": 5,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 5000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent & Demonology Vendors (All Major Cities)"
+    "vendors": "Reagent & Demonology Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5637,
@@ -792,9 +1052,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 450,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1800,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Hula (Wetlands) / Khorgan (Durotar) / Limited Vendor"
+    "vendors": "Hula (Wetlands) / Khorgan (Durotar) / Limited Vendor",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5640,
@@ -804,9 +1068,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Xandar Goodbeard (Loch Modan) / Hagrus (Orgrimmar) — Limited"
+    "vendors": "Xandar Goodbeard (Loch Modan) / Hagrus (Orgrimmar) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5642,
@@ -816,9 +1084,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 450,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1800,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Soolie Berryfizz (Ironforge) / Algernon (Undercity) — Limited"
+    "vendors": "Soolie Berryfizz (Ironforge) / Algernon (Undercity) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 5643,
@@ -828,9 +1100,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Hagrus (Orgrimmar) / Defias Profiteer (Westfall) — Limited"
+    "vendors": "Hagrus (Orgrimmar) / Defias Profiteer (Westfall) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6053,
@@ -840,9 +1116,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Dalria (Ashenvale) / Hula (Wetlands) — Limited"
+    "vendors": "Dalria (Ashenvale) / Hula (Wetlands) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6054,
@@ -852,9 +1132,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 325,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1300,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Chrislon (Hillsbrad) / Christoph Jeffcoat (Hillsbrad) — Limited"
+    "vendors": "Chrislon (Hillsbrad) / Christoph Jeffcoat (Hillsbrad) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6055,
@@ -864,9 +1148,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 375,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1500,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Nandar Branson (Hillsbrad) / Jeeda (Stonetalon) — Limited"
+    "vendors": "Nandar Branson (Hillsbrad) / Jeeda (Stonetalon) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6056,
@@ -876,9 +1164,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 625,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Montarr (Thousand Needles) / Bliztik (Duskwood) — Limited"
+    "vendors": "Montarr (Thousand Needles) / Bliztik (Duskwood) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6057,
@@ -888,9 +1180,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Bronk (Feralas) / Logannas (Feralas) — Limited"
+    "vendors": "Bronk (Feralas) / Logannas (Feralas) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6217,
@@ -900,9 +1196,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 31,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 124,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Enchanting Vendors (All Major Cities)"
+    "vendors": "Enchanting Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6260,
@@ -912,9 +1212,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 12,
     "maxStackSize": 20,
     "depositUnitCost": 10,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 50,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring & Trade Supply Vendors (All Cities)"
+    "vendors": "Tailoring & Trade Supply Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6261,
@@ -924,9 +1228,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (All Major Cities)"
+    "vendors": "Tailoring Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6349,
@@ -936,9 +1244,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Leo Sarn (Silverpine) / Jessara Cordell (Stormwind) — Limited"
+    "vendors": "Leo Sarn (Silverpine) / Jessara Cordell (Stormwind) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 6375,
@@ -948,9 +1260,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Kulwia (Stonetalon) / Dalria (Ashenvale) — Limited"
+    "vendors": "Kulwia (Stonetalon) / Dalria (Ashenvale) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 7678,
@@ -960,9 +1276,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 50,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 200,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Smudge Thunderwood (Alterac — Ravenholdt) — Limited"
+    "vendors": "Smudge Thunderwood (Alterac — Ravenholdt) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8343,
@@ -972,9 +1292,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 75,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring & Leatherworking Vendors (All Cities)"
+    "vendors": "Tailoring & Leatherworking Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8766,
@@ -984,9 +1308,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 600,
     "maxStackSize": 20,
     "depositUnitCost": 75,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 12000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Drink Vendors (Everlook, Gadgetzan, Silithus)"
+    "vendors": "Innkeepers & Drink Vendors (Everlook, Gadgetzan, Silithus)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8831,
@@ -996,9 +1324,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 300,
     "maxStackSize": 20,
     "depositUnitCost": 80,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1200,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Evie Whirlbrew (Everlook) / Azshara Vendors — Limited"
+    "vendors": "Evie Whirlbrew (Everlook) / Azshara Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8836,
@@ -1008,9 +1340,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 350,
     "maxStackSize": 20,
     "depositUnitCost": 85,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1400,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Western Plaguelands / Felwood Vendors — Limited"
+    "vendors": "Western Plaguelands / Felwood Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8838,
@@ -1020,9 +1356,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 375,
     "maxStackSize": 20,
     "depositUnitCost": 85,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1500,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Un'Goro / Felwood / Azshara Vendors — Limited"
+    "vendors": "Un'Goro / Felwood / Azshara Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8839,
@@ -1032,9 +1372,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 400,
     "maxStackSize": 20,
     "depositUnitCost": 90,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1600,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Swamp of Sorrows / Un'Goro Vendors — Limited"
+    "vendors": "Swamp of Sorrows / Un'Goro Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8845,
@@ -1044,9 +1388,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Hinterlands / Felwood Vendors — Limited"
+    "vendors": "Hinterlands / Felwood Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8846,
@@ -1056,9 +1404,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 600,
     "maxStackSize": 20,
     "depositUnitCost": 110,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2400,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Blasted Lands / Felwood Vendors — Limited"
+    "vendors": "Blasted Lands / Felwood Vendors — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8923,
@@ -1068,9 +1420,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 100,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 400,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Poison Supplies Vendors (All Major Cities)"
+    "vendors": "Poison Supplies Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8924,
@@ -1080,9 +1436,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 30,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 500,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Poison Supplies Vendors (All Major Cities)"
+    "vendors": "Poison Supplies Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8925,
@@ -1092,9 +1452,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 125,
     "maxStackSize": 20,
     "depositUnitCost": 50,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Alchemy & Trade Supply Vendors (All Major Cities)"
+    "vendors": "Alchemy & Trade Supply Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8932,
@@ -1104,9 +1468,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Cheese & Innkeeper Vendors (Southshore, Stormwind, Gadgetzan)"
+    "vendors": "Cheese & Innkeeper Vendors (Southshore, Stormwind, Gadgetzan)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8950,
@@ -1116,9 +1484,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Bakers (Lv 45+ Towns)"
+    "vendors": "Innkeepers & Bakers (Lv 45+ Towns)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 8952,
@@ -1128,9 +1500,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Consumable",
-    "vendors": "Innkeepers & Meat Vendors (Lv 45+ Towns)"
+    "vendors": "Innkeepers & Meat Vendors (Lv 45+ Towns)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 9300,
@@ -1140,9 +1516,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Rartar (Swamp of Sorrows) / Nina Lightbrew (Blasted Lands) — Limited"
+    "vendors": "Rartar (Swamp of Sorrows) / Nina Lightbrew (Blasted Lands) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 9301,
@@ -1152,9 +1532,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Maria Lumere (Stormwind) / Algernon (Undercity) — Limited"
+    "vendors": "Maria Lumere (Stormwind) / Algernon (Undercity) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 9302,
@@ -1164,9 +1548,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2250,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 9000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Bronk (Feralas) / Logannas (Feralas) — Limited"
+    "vendors": "Bronk (Feralas) / Logannas (Feralas) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 9303,
@@ -1176,9 +1564,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 8000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Alchemist Pestlezugg (Gadgetzan — Tanaris)"
+    "vendors": "Alchemist Pestlezugg (Gadgetzan — Tanaris)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 10290,
@@ -1188,9 +1580,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 625,
     "maxStackSize": 20,
     "depositUnitCost": 80,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (Darnassus, Ironforge, Undercity)"
+    "vendors": "Tailoring Vendors (Darnassus, Ironforge, Undercity)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 10647,
@@ -1200,9 +1596,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 75,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Engineering Vendors (Ironforge, Orgrimmar, Booty Bay)"
+    "vendors": "Engineering Vendors (Ironforge, Orgrimmar, Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 10648,
@@ -1212,9 +1612,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 31,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 125,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Engineering & Trade Supply Vendors (All Cities)"
+    "vendors": "Engineering & Trade Supply Vendors (All Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 10858,
@@ -1224,9 +1628,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 750,
     "maxStackSize": 1,
     "depositUnitCost": 120,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 3000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Muuran (Desolace) / Hahrana Ironhide (Feralas) — Limited"
+    "vendors": "Muuran (Desolace) / Hahrana Ironhide (Feralas) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 11101,
@@ -1236,9 +1644,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 625,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Lilly (Silverpine) / Dalria (Ashenvale) — Limited"
+    "vendors": "Lilly (Silverpine) / Dalria (Ashenvale) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 11207,
@@ -1248,33 +1660,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 12000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Blackrock Depths (Pyromancer Loregrain — Drop/Vendor Alt)"
-  },
-  {
-    "itemID": 11284,
-    "name": "Accurate Slugs",
-    "nameDE": "Präzisionsschrot",
-    "baseCost": 500,
-    "vendorSell": 125,
-    "maxStackSize": 200,
-    "depositUnitCost": 25,
-    "isLimited": false,
-    "category": "Consumable",
-    "vendors": "Gunsmith & Ammo Vendors (Lv 40+ Towns & Everlook)"
-  },
-  {
-    "itemID": 11285,
-    "name": "Jagged Arrow",
-    "nameDE": "Gezackter Pfeil",
-    "baseCost": 500,
-    "vendorSell": 125,
-    "maxStackSize": 200,
-    "depositUnitCost": 25,
-    "isLimited": false,
-    "category": "Consumable",
-    "vendors": "Bowyer & Ammo Vendors (Lv 40+ Towns & Everlook)"
+    "vendors": "Blackrock Depths (Pyromancer Loregrain — Drop/Vendor Alt)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 11291,
@@ -1284,9 +1676,45 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1125,
     "maxStackSize": 20,
     "depositUnitCost": 125,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 4500,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Enchanting Vendors (Major Cities, Moonglade)"
+    "vendors": "Enchanting Vendors (Major Cities, Moonglade)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
+  },
+  {
+    "itemID": 11362,
+    "name": "Medium Quiver",
+    "nameDE": "Mittlerer Köcher",
+    "baseCost": 1000,
+    "vendorSell": 250,
+    "maxStackSize": 1,
+    "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
+    "isLimited": false,
+    "category": "Crafting Supply",
+    "vendors": "Bowyer & Gunsmith Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
+  },
+  {
+    "itemID": 11363,
+    "name": "Small Shot Pouch",
+    "nameDE": "Kleiner Schrotbeutel",
+    "baseCost": 1000,
+    "vendorSell": 250,
+    "maxStackSize": 1,
+    "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
+    "isLimited": false,
+    "category": "Crafting Supply",
+    "vendors": "Gunsmith & Bowyer Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12162,
@@ -1296,9 +1724,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 750,
     "maxStackSize": 1,
     "depositUnitCost": 120,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 3000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Jutak (Booty Bay) — Limited Respawn"
+    "vendors": "Jutak (Booty Bay) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12163,
@@ -1308,9 +1740,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1100,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 4400,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Zarena Cromwind (Booty Bay) — Limited Respawn"
+    "vendors": "Zarena Cromwind (Booty Bay) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12164,
@@ -1320,9 +1756,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1100,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 4400,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Jaquilina Dramet (Stranglethorn) — Limited Respawn"
+    "vendors": "Jaquilina Dramet (Stranglethorn) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12229,
@@ -1332,9 +1772,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 550,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2200,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Drakk Stonehand (The Hinterlands) / Ogg'marr (Dustwallow)"
+    "vendors": "Drakk Stonehand (The Hinterlands) / Ogg'marr (Dustwallow)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12233,
@@ -1344,9 +1788,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 750,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 3000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Super-Seller 680 (Desolace) / Keena (Arathi)"
+    "vendors": "Super-Seller 680 (Desolace) / Keena (Arathi)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12240,
@@ -1356,9 +1804,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1750,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 7000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Sheendra Tallgrass (Feralas) / Nerrist (Stranglethorn)"
+    "vendors": "Sheendra Tallgrass (Feralas) / Nerrist (Stranglethorn)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 12958,
@@ -1368,9 +1820,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 12500,
     "maxStackSize": 1,
     "depositUnitCost": 300,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 50000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Alchemist Pestlezugg (Gadgetzan — Tanaris)"
+    "vendors": "Alchemist Pestlezugg (Gadgetzan — Tanaris)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13478,
@@ -1380,9 +1836,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3250,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 13000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Kor'geld (Orgrimmar) / Ulthir (Darnassus) — Limited"
+    "vendors": "Kor'geld (Orgrimmar) / Ulthir (Darnassus) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13479,
@@ -1392,9 +1852,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Algernon (Undercity) / Maria Lumere (Stormwind) — Limited"
+    "vendors": "Algernon (Undercity) / Maria Lumere (Stormwind) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13480,
@@ -1404,9 +1868,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3750,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 15000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Evie Whirlbrew (Winterspring — Everlook) — Limited"
+    "vendors": "Evie Whirlbrew (Winterspring — Everlook) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13482,
@@ -1416,9 +1884,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3750,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 15000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Thorium Brotherhood / Argent Dawn Quartermasters"
+    "vendors": "Thorium Brotherhood / Argent Dawn Quartermasters",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13483,
@@ -1428,9 +1900,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3750,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 15000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Plugger Spazzring (Blackrock Depths)"
+    "vendors": "Plugger Spazzring (Blackrock Depths)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13484,
@@ -1440,9 +1916,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3750,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 15000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Timbermaw Hold (Meilosh — Felwood)"
+    "vendors": "Timbermaw Hold (Meilosh — Felwood)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13485,
@@ -1452,9 +1932,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3750,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 15000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Magnus Frostwake (Western Plaguelands — Caer Darrow)"
+    "vendors": "Magnus Frostwake (Western Plaguelands — Caer Darrow)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13940,
@@ -1464,9 +1948,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Gikkix (Tanaris — Steamwheedle Port)"
+    "vendors": "Gikkix (Tanaris — Steamwheedle Port)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13941,
@@ -1476,9 +1964,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Kelsey Yance (Booty Bay)"
+    "vendors": "Kelsey Yance (Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13942,
@@ -1488,9 +1980,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Kelsey Yance (Booty Bay)"
+    "vendors": "Kelsey Yance (Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13943,
@@ -1500,9 +1996,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Kelsey Yance (Booty Bay)"
+    "vendors": "Kelsey Yance (Booty Bay)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13945,
@@ -1512,9 +2012,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5000,
     "maxStackSize": 1,
     "depositUnitCost": 200,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Gikkix (Tanaris — Steamwheedle Port)"
+    "vendors": "Gikkix (Tanaris — Steamwheedle Port)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 13946,
@@ -1524,9 +2028,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5000,
     "maxStackSize": 1,
     "depositUnitCost": 200,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Gikkix (Tanaris — Steamwheedle Port)"
+    "vendors": "Gikkix (Tanaris — Steamwheedle Port)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14341,
@@ -1536,9 +2044,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1250,
     "maxStackSize": 20,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 5000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Tailoring Vendors (Major Cities, Winterspring, Silithus)"
+    "vendors": "Tailoring Vendors (Major Cities, Winterspring, Silithus)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14468,
@@ -1548,9 +2060,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 12000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn"
+    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14469,
@@ -1560,9 +2076,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Malygen (Felwood) / Borya (Orgrimmar)"
+    "vendors": "Malygen (Felwood) / Borya (Orgrimmar)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14481,
@@ -1572,9 +2092,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 12000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn"
+    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14483,
@@ -1584,9 +2108,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Borya (Orgrimmar) / Alexandra Bolero (Stormwind) — Limited"
+    "vendors": "Borya (Orgrimmar) / Alexandra Bolero (Stormwind) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14526,
@@ -1596,9 +2124,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5000,
     "maxStackSize": 1,
     "depositUnitCost": 200,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Qia (Winterspring — Everlook)"
+    "vendors": "Qia (Winterspring — Everlook)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 14634,
@@ -1608,9 +2140,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 625,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Brokin (Alterac Mountains) — Limited Respawn"
+    "vendors": "Brokin (Alterac Mountains) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 15734,
@@ -1620,9 +2156,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Jannos Lighthammer (Feralas) — Limited"
+    "vendors": "Jannos Lighthammer (Feralas) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 15740,
@@ -1632,9 +2172,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn"
+    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 15756,
@@ -1644,9 +2188,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4500,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 18000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Leonard Porter (Western Plaguelands — Chillwind)"
+    "vendors": "Leonard Porter (Western Plaguelands — Chillwind)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16041,
@@ -1656,9 +2204,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 12000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited"
+    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16042,
@@ -1668,9 +2220,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 12000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited"
+    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16046,
@@ -1680,9 +2236,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited"
+    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16047,
@@ -1692,9 +2252,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited"
+    "vendors": "Xizzer Fizzbolt (Winterspring — Everlook) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16072,
@@ -1704,9 +2268,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 250,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Shandrina (Ashenvale) / Wulan (Desolace)"
+    "vendors": "Shandrina (Ashenvale) / Wulan (Desolace)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16083,
@@ -1716,9 +2284,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 250,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Old Man Heming (Booty Bay — Stranglethorn Vale)"
+    "vendors": "Old Man Heming (Booty Bay — Stranglethorn Vale)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16084,
@@ -1728,9 +2300,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 250,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Deneb Walker (Arathi Highlands) / Balai Lok'Wein (Dustwallow)"
+    "vendors": "Deneb Walker (Arathi Highlands) / Balai Lok'Wein (Dustwallow)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16112,
@@ -1740,9 +2316,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 550,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2200,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Deneb Walker (Arathi Highlands) / Balai Lok'Wein (Dustwallow)"
+    "vendors": "Deneb Walker (Arathi Highlands) / Balai Lok'Wein (Dustwallow)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16113,
@@ -1752,9 +2332,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1250,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 5000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Deneb Walker (Arathi Highlands) / Balai Lok'Wein (Dustwallow)"
+    "vendors": "Deneb Walker (Arathi Highlands) / Balai Lok'Wein (Dustwallow)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16217,
@@ -1764,9 +2348,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 12000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Mythrin'dir (Darnassus) / Daniel Bartlett (Undercity) — Limited"
+    "vendors": "Mythrin'dir (Darnassus) / Daniel Bartlett (Undercity) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16221,
@@ -1776,9 +2364,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 4000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 16000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn"
+    "vendors": "Qia (Winterspring — Everlook) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16224,
@@ -1788,9 +2380,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5000,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 20000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Lorelae Wintersong (Moonglade) — Limited Respawn"
+    "vendors": "Lorelae Wintersong (Moonglade) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16243,
@@ -1800,9 +2396,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 5500,
     "maxStackSize": 1,
     "depositUnitCost": 200,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 22000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Lorelae Wintersong (Moonglade) — Limited Respawn"
+    "vendors": "Lorelae Wintersong (Moonglade) — Limited Respawn",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16583,
@@ -1812,9 +2412,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 1250,
     "maxStackSize": 5,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 5000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent & Demonology Vendors (All Major Cities)"
+    "vendors": "Reagent & Demonology Vendors (All Major Cities)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 16767,
@@ -1824,9 +2428,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 750,
     "maxStackSize": 1,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 3000,
     "isLimited": false,
     "category": "Limited Recipe",
-    "vendors": "Jabbey (Tanaris — Steamwheedle Port)"
+    "vendors": "Jabbey (Tanaris — Steamwheedle Port)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17020,
@@ -1836,9 +2444,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 50,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)"
+    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17021,
@@ -1848,9 +2460,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 175,
     "maxStackSize": 20,
     "depositUnitCost": 40,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 700,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Stormwind, Thunder Bluff)"
+    "vendors": "Reagent Vendors (Darnassus, Stormwind, Thunder Bluff)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17026,
@@ -1860,9 +2476,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 50,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Moonglade, Thunder Bluff)"
+    "vendors": "Reagent Vendors (Darnassus, Moonglade, Thunder Bluff)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17028,
@@ -1872,9 +2492,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 87,
     "maxStackSize": 20,
     "depositUnitCost": 25,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 350,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)"
+    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17029,
@@ -1884,9 +2508,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 250,
     "maxStackSize": 20,
     "depositUnitCost": 50,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)"
+    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17030,
@@ -1896,9 +2524,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 5,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Orgrimmar, Thunder Bluff, Undercity)"
+    "vendors": "Reagent Vendors (Orgrimmar, Thunder Bluff, Undercity)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17031,
@@ -1908,9 +2540,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 25,
     "maxStackSize": 10,
     "depositUnitCost": 50,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 100,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)"
+    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17032,
@@ -1920,9 +2556,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 10,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)"
+    "vendors": "Reagent Vendors (All Major Cities — Horde & Alliance)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17033,
@@ -1932,9 +2572,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 5,
     "depositUnitCost": 100,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Stormwind, Ironforge, Darnassus)"
+    "vendors": "Reagent Vendors (Stormwind, Ironforge, Darnassus)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17034,
@@ -1944,9 +2588,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 50,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 200,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)"
+    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17035,
@@ -1956,9 +2604,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 100,
     "maxStackSize": 20,
     "depositUnitCost": 30,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 400,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)"
+    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17036,
@@ -1968,9 +2620,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 200,
     "maxStackSize": 20,
     "depositUnitCost": 45,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 800,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)"
+    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17037,
@@ -1980,9 +2636,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 350,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1400,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)"
+    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17038,
@@ -1992,9 +2652,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 80,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2000,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)"
+    "vendors": "Reagent Vendors (Darnassus, Thunder Bluff, Moonglade)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17056,
@@ -2004,9 +2668,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 12,
     "maxStackSize": 20,
     "depositUnitCost": 15,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 50,
     "isLimited": true,
     "category": "Limited Material",
-    "vendors": "Outfitter & Reagent Vendors (Limited Respawn)"
+    "vendors": "Outfitter & Reagent Vendors (Limited Respawn)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17057,
@@ -2016,9 +2684,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 30,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 120,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Fishing & Reagent Vendors (Booty Bay, Menethil, Ratchet)"
+    "vendors": "Fishing & Reagent Vendors (Booty Bay, Menethil, Ratchet)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 17058,
@@ -2028,9 +2700,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 30,
     "maxStackSize": 20,
     "depositUnitCost": 20,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 120,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Fishing & Reagent Vendors (Booty Bay, Menethil, Ratchet)"
+    "vendors": "Fishing & Reagent Vendors (Booty Bay, Menethil, Ratchet)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 18256,
@@ -2040,9 +2716,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 500,
     "maxStackSize": 20,
     "depositUnitCost": 80,
+    "vendorBatchSize": 5,
+    "vendorBatchCost": 10000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Alchemy Vendors (Major Cities, Gadgetzan, Winterspring)"
+    "vendors": "Alchemy Vendors (Major Cities, Gadgetzan, Winterspring)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 18567,
@@ -2052,9 +2732,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 3750,
     "maxStackSize": 20,
     "depositUnitCost": 300,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 15000,
     "isLimited": false,
     "category": "Crafting Supply",
-    "vendors": "Master Blacksmithing & Thorium Brotherhood Vendors"
+    "vendors": "Master Blacksmithing & Thorium Brotherhood Vendors",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 18649,
@@ -2064,9 +2748,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 2500,
     "maxStackSize": 1,
     "depositUnitCost": 150,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 10000,
     "isLimited": true,
     "category": "Limited Recipe",
-    "vendors": "Daggle Churnspinner (Ratchet) / Gearcutter Cogspinner (IF) — Limited"
+    "vendors": "Daggle Churnspinner (Ratchet) / Gearcutter Cogspinner (IF) — Limited",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 21177,
@@ -2076,9 +2764,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 375,
     "maxStackSize": 20,
     "depositUnitCost": 75,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1500,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Stormwind, Ironforge, Darnassus)"
+    "vendors": "Reagent Vendors (Stormwind, Ironforge, Darnassus)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 22147,
@@ -2088,9 +2780,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 625,
     "maxStackSize": 20,
     "depositUnitCost": 90,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 2500,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Moonglade, Thunder Bluff)"
+    "vendors": "Reagent Vendors (Darnassus, Moonglade, Thunder Bluff)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   },
   {
     "itemID": 22148,
@@ -2100,9 +2796,13 @@ export const VENDOR_DATABASE = [
     "vendorSell": 300,
     "maxStackSize": 20,
     "depositUnitCost": 60,
+    "vendorBatchSize": 1,
+    "vendorBatchCost": 1200,
     "isLimited": false,
     "category": "Reagent",
-    "vendors": "Reagent Vendors (Darnassus, Moonglade, Thunder Bluff)"
+    "vendors": "Reagent Vendors (Darnassus, Moonglade, Thunder Bluff)",
+    "verifiedLive": false,
+    "trustTier": "STATIC_DB"
   }
 ];
 
@@ -2119,6 +2819,33 @@ for (let i = 0; i < VENDOR_DATABASE.length; i += 1) {
  */
 export function getVendorItemById(itemID) {
   return VENDOR_BY_ID[Number(itemID)] || null;
+}
+
+/**
+ * Normalizes a merchant batch price (e.g., 25c for a 5-stack of Refreshing Spring Water)
+ * into strictly per-1-unit integer copper and neutral base cost before rep discount.
+ * Matches VendorData:OnMerchantShow() in Lua.
+ * @param {number} listedPriceCopper
+ * @param {number} quantity
+ * @param {number} [observedDiscountPct=0]
+ */
+export function normalizeMerchantItemPrice(listedPriceCopper, quantity = 1, observedDiscountPct = 0) {
+  const price = Math.max(0, Math.trunc(Number(listedPriceCopper) || 0));
+  const batchQty = Math.max(1, Math.trunc(Number(quantity) || 1));
+  const rep = Math.max(0, Math.min(20, Math.trunc(Number(observedDiscountPct) || 0)));
+
+  const unitObservedPrice = price > 0 ? Math.max(1, Math.floor(price / batchQty + 0.5)) : 0;
+  const factor = 100 - rep;
+  const normalizedBaseCost =
+    unitObservedPrice > 0 && factor > 0
+      ? Math.floor((unitObservedPrice * 100 + Math.floor(factor / 2)) / factor)
+      : unitObservedPrice;
+
+  return {
+    batchQty,
+    unitObservedPrice,
+    normalizedBaseCost,
+  };
 }
 
 /**

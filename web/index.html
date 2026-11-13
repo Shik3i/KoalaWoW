@@ -35,7 +35,7 @@
         </div>
 
         <div class="vendor-search-wrap">
-          <label for="vendorSearchInput" class="field-hint">Quick-Fill from Pre-Built EN/DE NPC Vendor Catalog (175+ Items)</label>
+          <label for="vendorSearchInput" class="field-hint">Quick-Fill EN/DE NPC Vendor Catalog (Press / to search, ↑/↓/Enter)</label>
           <input
             id="vendorSearchInput"
             type="text"
@@ -113,6 +113,25 @@
             <input id="postingSizeInput" type="number" min="1" step="1" value="10" />
           </div>
 
+          <div class="field field-full">
+            <label>
+              Deposit Calculation Mode
+              <span id="depositModePreview" class="field-hint"></span>
+            </label>
+            <div class="segmented" id="depositModeGroup" role="group" aria-label="Deposit Calculation Mode">
+              <button type="button" class="seg-btn active" data-mode="manual">Manual / Server Rule</button>
+              <button type="button" class="seg-btn" data-mode="classic_formula">Classic Formula (15% VendorSell)</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="vendorSellInput">
+              Vendor Sell (c)
+              <span id="vendorSellPreview" class="field-hint"></span>
+            </label>
+            <input id="vendorSellInput" type="number" min="0" step="1" value="25" />
+          </div>
+
           <div class="field">
             <label for="depositUnitInput">
               Deposit / Unit (c)
@@ -170,6 +189,7 @@
             <p class="panel-subtitle" id="summaryHeadline"></p>
           </div>
           <div class="alert-actions">
+            <button type="button" class="btn btn-sm" id="pinActiveItemBtn" title="Pin current item to Watchlist">☆ Pin Item</button>
             <button type="button" class="btn btn-sm" id="test61Btn">Test 61x Remainder Floor Trap</button>
             <button type="button" class="btn btn-sm" id="reset62Btn">Reset 62x Benchmark</button>
           </div>
@@ -298,6 +318,11 @@
         </div>
         <div id="parseStatus" class="preset-desc" style="margin-top: 8px;"></div>
         <div id="parseErrorBanner" class="error-banner hidden" role="alert"></div>
+      </div>
+
+      <div id="watchlistBar" class="watchlist-bar">
+        <span class="watchlist-label">★ Pinned Watchlist:</span>
+        <div id="watchlistItems" class="watchlist-items"></div>
       </div>
 
       <div class="cockpit-toolbar">

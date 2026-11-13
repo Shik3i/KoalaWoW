@@ -40,6 +40,11 @@ function Calculator:GetEffectiveUnitCost(baseCostCopper, repDiscountPct)
     return floor((base * (100 - rep)) / 100)
 end
 
+function Calculator:DeriveClassicDepositUnit(vendorSellCopper)
+    local sell = ClampInt(vendorSellCopper, 0, MAX_COPPER, 0)
+    return max(1, floor((sell * 15) / 100))
+end
+
 function Calculator:CalculateStackSplit(totalQty, postingSize, depositUnitCost, minDeposit, durationMult)
     local qty = ClampInt(totalQty, 1, MAX_QUANTITY, 1)
     local stackSize = ClampInt(postingSize, 1, MAX_QUANTITY, 1)
@@ -104,7 +109,11 @@ function Calculator:CalculateBatch(params)
     local unitBuyout = ClampInt(params.unitBuyoutPrice, 0, MAX_COPPER, 0)
     local ahCutPct = (params.ahCutPct == 15) and 15 or 5
     local keepPct = 100 - ahCutPct
-    local depositUnitCost = ClampInt(params.depositUnitCost, 0, MAX_COPPER, 0)
+    local depositMode = (params.depositMode == "classic_formula") and "classic_formula" or "manual"
+    local vendorSell = ClampInt(params.vendorSell or 0, 0, MAX_COPPER, 0)
+    local depositUnitCost = (depositMode == "classic_formula")
+        and self:DeriveClassicDepositUnit(vendorSell)
+        or ClampInt(params.depositUnitCost, 0, MAX_COPPER, 0)
     local minDeposit = ClampInt(params.minAuctionDeposit ~= nil and params.minAuctionDeposit or 100, 0, MAX_COPPER, 100)
     local durationMult = ClampInt(params.durationMultiplier, 1, 4, 1)
     local riskPeriods = ClampInt(params.riskPeriods, 0, 10, 1)
@@ -178,9 +187,12 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
 
     local qty = max(1, ClampInt(stackCount, 1, MAX_QUANTITY, 1))
     local mStack = max(1, ClampInt(maxStack or (vendorInfo and vendorInfo.maxStackSize) or 1, 1, MAX_QUANTITY, 1))
-    local depUnit = (ahData and ahData.depositUnit)
-        or (vendorInfo and vendorInfo.depositUnit)
-        or max(15, floor((vendorSell or 0) * 0.15))
+    local useClassic = (cfg.depositMode == "classic_formula")
+    local depUnit = useClassic
+        and self:DeriveClassicDepositUnit(vendorSell or (vendorInfo and vendorInfo.vendorSell) or 0)
+        or ((ahData and ahData.depositUnit)
+            or (vendorInfo and vendorInfo.depositUnit)
+            or self:DeriveClassicDepositUnit(vendorSell or (vendorInfo and vendorInfo.vendorSell) or 0))
 
     local ahCutPct = (cfg.ahCutPct == 15) and 15 or 5
     local minSlot = cfg.minAuctionDeposit or 100
@@ -229,6 +241,16 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
         end
     end
 
+    local lastSeenTs = (ahData and ahData.lastSeenTimestamp) or 0
+    local ageSec = (lastSeenTs > 0 and time) and max(0, time() - lastSeenTs) or 0
+    local isStale = (lastSeenTs > 0 and ageSec > 7200)
+    local numListings = (ahData and ahData.numListings) or 0
+    local secondMin = (ahData and ahData.secondMinBuyout) or 0
+    local refPrice = (secondMin > 0) and secondMin or ((ahData and ahData.medianPrice) or 0)
+    local baitPct = (refPrice > ahMin and ahMin > 0) and floor(((refPrice - ahMin) * 100) / refPrice + 0.5) or 0
+    local isLowLiquidity = (numListings == 1 and ahMin > 0)
+    local isBaitPrice = (baitPct > 35)
+
     out.itemID = itemID
     out.isZeroCost = (effectiveCost == 0)
     out.vendorSell = (vendorSell and vendorSell > 0) and vendorSell or (vendorInfo and vendorInfo.vendorSell or 0)
@@ -236,8 +258,17 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     out.effectiveVendorBuy = effectiveBuy
     out.vendorSource = vendorInfo and vendorInfo.vendors or nil
     out.isLimitedVendor = vendorInfo and vendorInfo.isLimited or false
-    out.verifiedLive = vendorInfo and vendorInfo.verifiedLive or false
+    out.verifiedLive = (vendorInfo and vendorInfo.verifiedLive) or (ahData and ahData.verifiedLive) or false
     out.ahMinBuyout = ahMin
+    out.secondMinBuyout = secondMin
+    out.numListings = numListings
+    out.totalVolume = (ahData and ahData.totalVolume) or 0
+    out.lastSeenTimestamp = lastSeenTs
+    out.ageSeconds = ageSec
+    out.isStale = isStale
+    out.isLowLiquidity = isLowLiquidity
+    out.isBaitPrice = isBaitPrice
+    out.baitDiscountPct = baitPct
     out.netProfitUnit0 = netUnit0
     out.roiPct0 = roiPct0
     out.unitBreakEven1 = unitBreakEven1

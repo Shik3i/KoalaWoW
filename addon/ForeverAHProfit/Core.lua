@@ -11,6 +11,7 @@ Addon.pendingItemInfo = {}
 local DEFAULT_CONFIG = {
     repDiscountPct = 10,
     ahCutPct = 5,
+    depositMode = "manual",
     minAuctionDeposit = 100,
     durationMultiplier = 1,
     riskPeriods = 1,
@@ -187,6 +188,7 @@ eventFrame:RegisterEvent("MERCHANT_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 eventFrame:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+eventFrame:RegisterEvent("NEW_AUCTION_UPDATE")
 eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 if C_AuctionHouse then
     eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
@@ -264,6 +266,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         if Addon.Scanner and Addon.Scanner.OnAuctionListUpdate then
             Addon.Scanner:OnAuctionListUpdate()
+        end
+    elseif event == "NEW_AUCTION_UPDATE" then
+        if Addon.TooltipAndUI and Addon.TooltipAndUI.OnNewAuctionUpdate then
+            Addon.TooltipAndUI:OnNewAuctionUpdate()
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         if Addon.Scanner and Addon.Scanner.OnReplicateListUpdate then

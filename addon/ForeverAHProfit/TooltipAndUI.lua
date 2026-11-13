@@ -1,6 +1,8 @@
 local _, Addon = ...
 
-local floor, format = math.floor, string.format
+local floor, max, format, strlower = math.floor, math.max, string.format, string.lower
+local pairs = pairs
+local time = time
 
 local TooltipAndUI = {
     cache = {},
@@ -58,6 +60,12 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         cached.isLimitedVendor = scratchEval.isLimitedVendor
         cached.verifiedLive = scratchEval.verifiedLive
         cached.ahMinBuyout = scratchEval.ahMinBuyout
+        cached.numListings = scratchEval.numListings
+        cached.isStale = scratchEval.isStale
+        cached.ageSeconds = scratchEval.ageSeconds
+        cached.isLowLiquidity = scratchEval.isLowLiquidity
+        cached.isBaitPrice = scratchEval.isBaitPrice
+        cached.baitDiscountPct = scratchEval.baitDiscountPct
         cached.netProfitUnit0 = scratchEval.netProfitUnit0
         cached.roiPct0 = scratchEval.roiPct0
         cached.unitBreakEven1 = scratchEval.unitBreakEven1
@@ -88,15 +96,21 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
         )
         if cached.vendorSource then
             local supplyLabel = cached.isLimitedVendor and "LIMITED SUPPLY" or "Unlimited"
-            local liveTag = cached.verifiedLive and " [Verified Live]" or ""
+            local trustTag = cached.verifiedLive and "|cff10b981[LIVE VERIFIED]|r" or "|cfff5c542[STATIC DB]|r"
             tooltip:AddLine(
-                format("|cff94a3b8Source:|r [%s — %s]%s", supplyLabel, cached.vendorSource, liveTag),
+                format("|cff94a3b8Source:|r [%s — %s] %s", supplyLabel, cached.vendorSource, trustTag),
                 0.75, 0.85, 0.95, true
             )
         end
     end
     if cached.ahMinBuyout > 0 then
-        tooltip:AddDoubleLine("AH Min Buyout:", Addon:FormatCopper(cached.ahMinBuyout), 0.75, 0.78, 0.85, 1, 1, 1)
+        local ahLabel = "AH Min Buyout:"
+        if cached.isStale then
+            ahLabel = "AH Min Buyout |cfff43f5e[STALE >2h]|r:"
+        elseif cached.ageSeconds and cached.ageSeconds > 1800 then
+            ahLabel = "AH Min Buyout |cfff59e0b[Aging]|r:"
+        end
+        tooltip:AddDoubleLine(ahLabel, Addon:FormatCopper(cached.ahMinBuyout), 0.75, 0.78, 0.85, 1, 1, 1)
         local pr, pg, pb = 0.06, 0.73, 0.51
         if cached.netProfitUnit0 < 0 then
             pr, pg, pb = 0.96, 0.25, 0.37
@@ -116,6 +130,15 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
                 Addon:FormatCopper(cached.unitBreakEven1),
                 0.75, 0.78, 0.85,
                 0.96, 0.62, 0.04
+            )
+        end
+        if cached.isLowLiquidity then
+            tooltip:AddLine("|cfff59e0b[LOW LIQUIDITY: Only 1 listing!]|r", 0.96, 0.62, 0.04)
+        end
+        if cached.isBaitPrice then
+            tooltip:AddLine(
+                format("|cfff43f5e[SNIPE / BAIT ALERT: -%d%% vs 2nd/Med]|r", cached.baitDiscountPct),
+                0.96, 0.25, 0.37
             )
         end
     end
@@ -180,6 +203,109 @@ function TooltipAndUI:OnAuctionHouseClosed()
     end
 end
 
+local function ResolveSellSlotItemID(itemName)
+    if not itemName or itemName == "" then
+        return nil
+    end
+    if GetItemInfo then
+        local _, link = GetItemInfo(itemName)
+        local id = Addon:GetItemIDFromLink(link)
+        if id then
+            return id
+        end
+    end
+    local needle = strlower(itemName)
+    if Addon.StaticVendorDB then
+        for id, v in pairs(Addon.StaticVendorDB) do
+            if (v.name and strlower(v.name) == needle) or (v.nameDE and strlower(v.nameDE) == needle) then
+                return id
+            end
+        end
+    end
+    return nil
+end
+
+-- Exact In-Game Deposit Hook (NEW_AUCTION_UPDATE): captures server deposit via CalculateAuctionDeposit()
+-- and updates the non-intrusive Live Sell Advisor strip on the AH window.
+function TooltipAndUI:OnNewAuctionUpdate()
+    if not GetAuctionSellItemInfo then
+        return
+    end
+
+    local name, _, count, _, _, _, _, _, _, buyoutPrice, itemID = GetAuctionSellItemInfo()
+    if not name or name == "" then
+        if self.sellAdvisorText then
+            self.sellAdvisorText:SetText("Place an item in the Auction sell slot for live deposit & break-even advice.")
+        end
+        return
+    end
+
+    local stackQty = max(1, count or 1)
+    local runTime = (AuctionFrameAuctions and AuctionFrameAuctions.duration) or 1
+    local exactDeposit = 0
+    if CalculateAuctionDeposit then
+        exactDeposit = CalculateAuctionDeposit(runTime, stackQty) or 0
+    end
+    local observedUnitDeposit = (exactDeposit > 0) and floor(exactDeposit / stackQty) or 0
+
+    local resolvedID = itemID or ResolveSellSlotItemID(name)
+    local vendorInfo = resolvedID and Addon.VendorData and Addon.VendorData:GetVendorInfo(resolvedID) or nil
+    local baseCost = vendorInfo and vendorInfo.baseCost or 0
+
+    if resolvedID and ForeverAHProfitDB and ForeverAHProfitDB.items and exactDeposit > 0 then
+        local ahEntry = ForeverAHProfitDB.items[resolvedID]
+        if not ahEntry then
+            ahEntry = {
+                name = name,
+                minBuyout = 0,
+                medianPrice = 0,
+                numListings = 0,
+                lastSeenTimestamp = 0,
+                vendorSell = vendorInfo and vendorInfo.vendorSell or 0,
+                maxStackSize = vendorInfo and vendorInfo.maxStackSize or stackQty,
+            }
+            ForeverAHProfitDB.items[resolvedID] = ahEntry
+        end
+        ahEntry.observedStackDeposit = exactDeposit
+        ahEntry.depositUnit = max(1, observedUnitDeposit)
+        ahEntry.verifiedLive = true
+        self:InvalidateCache()
+    end
+
+    local cfg = (ForeverAHProfitDB and ForeverAHProfitDB.config) or {}
+    local ahData = (resolvedID and ForeverAHProfitDB and ForeverAHProfitDB.items) and ForeverAHProfitDB.items[resolvedID] or nil
+    local refUnitPrice = (buyoutPrice and buyoutPrice > 0)
+        and floor(buyoutPrice / stackQty)
+        or (ahData and ahData.minBuyout or 0)
+
+    local batch = Addon.Calculator:CalculateBatch({
+        baseCost = baseCost,
+        vendorSell = vendorInfo and vendorInfo.vendorSell or (ahData and ahData.vendorSell or 0),
+        repDiscountPct = baseCost > 0 and (cfg.repDiscountPct or 10) or 0,
+        totalQuantity = stackQty,
+        maxStackSize = stackQty,
+        targetPostingSize = stackQty,
+        unitBuyoutPrice = refUnitPrice,
+        ahCutPct = cfg.ahCutPct or 5,
+        depositUnitCost = observedUnitDeposit > 0 and observedUnitDeposit or (cfg.minAuctionDeposit or 100),
+        minAuctionDeposit = max(exactDeposit, cfg.minAuctionDeposit or 100),
+        durationMultiplier = 1,
+        riskPeriods = 1,
+    })
+
+    if self.sellAdvisorText then
+        self.sellAdvisorText:SetText(format(
+            "Sell Slot (%dx): Exact Deposit %s | Floor (0x): %s | Safe (1x): %s | Net: %s (%.1f%% ROI)",
+            stackQty,
+            Addon:FormatCopper(exactDeposit > 0 and exactDeposit or batch.upfrontDeposit),
+            Addon:FormatCopper(batch.unitBreakEven0),
+            Addon:FormatCopper(batch.unitBreakEvenR),
+            Addon:FormatCopper(batch.netProfit0),
+            batch.roiPct0
+        ))
+    end
+end
+
 function TooltipAndUI:AttachAuctionBar()
     if self.ahBar then
         self.ahBar:Show()
@@ -189,6 +315,7 @@ function TooltipAndUI:AttachAuctionBar()
         else
             self.ahBar.statusText:SetText("Ready (ToS-Safe Coroutine Scanner)")
         end
+        self:OnNewAuctionUpdate()
         return
     end
 
@@ -198,12 +325,12 @@ function TooltipAndUI:AttachAuctionBar()
     end
 
     local bar = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    bar:SetSize(360, 32)
+    bar:SetSize(520, 48)
     bar:SetPoint("BOTTOMRIGHT", parent, "TOPRIGHT", 0, 4)
 
     local scanBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
-    scanBtn:SetSize(110, 24)
-    scanBtn:SetPoint("LEFT", bar, "LEFT", 6, 0)
+    scanBtn:SetSize(110, 22)
+    scanBtn:SetPoint("TOPLEFT", bar, "TOPLEFT", 6, -4)
     scanBtn:SetText("Full AH Scan")
     -- Strictly hardware-event driven (OnClick) for Blizzard ToS compliance
     scanBtn:SetScript("OnClick", function()
@@ -216,7 +343,13 @@ function TooltipAndUI:AttachAuctionBar()
     statusText:SetPoint("LEFT", scanBtn, "RIGHT", 10, 0)
     statusText:SetText("Ready (ToS-Safe Coroutine Scanner)")
 
+    local sellAdvisorText = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sellAdvisorText:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
+    sellAdvisorText:SetText("Place an item in the Auction sell slot for live deposit & break-even advice.")
+
     bar.scanBtn = scanBtn
     bar.statusText = statusText
+    bar.sellAdvisorText = sellAdvisorText
+    self.sellAdvisorText = sellAdvisorText
     self.ahBar = bar
 end

@@ -16,10 +16,32 @@ Addon.Scanner = Scanner
 
 -- Pre-allocated recycled buffer tables for zero GC spikes during 40k-auction scans
 local scratchMinPrice = {}
+local scratchSecondMinPrice = {}
+local scratchTotalVolume = {}
 local scratchCount = {}
 local scratchName = {}
 local scratchVendorSell = {}
 local scratchMaxStack = {}
+
+local function RecordScannedPrice(itemID, unitPrice, qty, name)
+    local curMin = scratchMinPrice[itemID]
+    if not curMin then
+        scratchMinPrice[itemID] = unitPrice
+    elseif unitPrice < curMin then
+        scratchSecondMinPrice[itemID] = curMin
+        scratchMinPrice[itemID] = unitPrice
+    else
+        local curSecond = scratchSecondMinPrice[itemID]
+        if not curSecond or unitPrice < curSecond then
+            scratchSecondMinPrice[itemID] = unitPrice
+        end
+    end
+    scratchCount[itemID] = (scratchCount[itemID] or 0) + 1
+    scratchTotalVolume[itemID] = (scratchTotalVolume[itemID] or 0) + qty
+    if name and not scratchName[itemID] then
+        scratchName[itemID] = name
+    end
+end
 
 local function GetNowMs()
     if debugprofilestop then
@@ -111,6 +133,8 @@ function Scanner:OnAuctionHouseClosed()
         end
         self.activeCoroutine = nil
         wipe(scratchMinPrice)
+        wipe(scratchSecondMinPrice)
+        wipe(scratchTotalVolume)
         wipe(scratchCount)
         wipe(scratchName)
         wipe(scratchVendorSell)
@@ -122,27 +146,33 @@ function Scanner:OnAuctionHouseClosed()
     end
 end
 
-local function CommitItemAggregate(itemID, minBuyout, numListings, name, vendorSell, maxStack)
+local function CommitItemAggregate(itemID, minBuyout, secondMinBuyout, numListings, totalVolume, name, vendorSell, maxStack)
     if not itemID or not minBuyout or minBuyout <= 0 then
         return
     end
     local itemsDB = ForeverAHProfitDB.items
     local entry = itemsDB[itemID]
     local nowTs = time()
+    local refSecond = (secondMinBuyout and secondMinBuyout > 0) and secondMinBuyout or minBuyout
     if not entry then
         itemsDB[itemID] = {
             name = name or ("Item #" .. itemID),
             minBuyout = minBuyout,
-            medianPrice = minBuyout,
+            secondMinBuyout = refSecond,
+            medianPrice = refSecond,
             numListings = numListings,
+            totalVolume = totalVolume or numListings,
             lastSeenTimestamp = nowTs,
             vendorSell = vendorSell or 0,
             maxStackSize = maxStack or 1,
-            depositUnit = max(15, floor((vendorSell or 0) * 0.15)),
+            depositUnit = max(1, floor(((vendorSell or 0) * 15) / 100)),
         }
     else
         entry.minBuyout = minBuyout
+        entry.secondMinBuyout = refSecond
+        entry.medianPrice = refSecond
         entry.numListings = numListings
+        entry.totalVolume = totalVolume or numListings
         entry.lastSeenTimestamp = nowTs
         if name and name ~= "" then
             entry.name = name
@@ -180,6 +210,8 @@ function Scanner:StartCoroutineScan(totalItems, mode)
     end
 
     wipe(scratchMinPrice)
+    wipe(scratchSecondMinPrice)
+    wipe(scratchTotalVolume)
     wipe(scratchCount)
     wipe(scratchName)
     wipe(scratchVendorSell)
@@ -221,14 +253,7 @@ function Scanner:StartCoroutineScan(totalItems, mode)
                 local qty = (count and count > 0) and count or 1
                 local unitPrice = floor(buyoutPrice / qty)
                 if unitPrice > 0 then
-                    local curMin = scratchMinPrice[itemID]
-                    if not curMin or unitPrice < curMin then
-                        scratchMinPrice[itemID] = unitPrice
-                    end
-                    scratchCount[itemID] = (scratchCount[itemID] or 0) + 1
-                    if name and not scratchName[itemID] then
-                        scratchName[itemID] = name
-                    end
+                    RecordScannedPrice(itemID, unitPrice, qty, name)
                     if not scratchMaxStack[itemID] and GetItemInfo then
                         local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemLink or itemID)
                         if infoName then
@@ -256,7 +281,9 @@ function Scanner:StartCoroutineScan(totalItems, mode)
             CommitItemAggregate(
                 itemID,
                 minPrice,
+                scratchSecondMinPrice[itemID],
                 scratchCount[itemID] or 1,
+                scratchTotalVolume[itemID] or 1,
                 scratchName[itemID],
                 scratchVendorSell[itemID],
                 scratchMaxStack[itemID]
@@ -302,6 +329,8 @@ function Scanner:OnAuctionListUpdate()
     end
 
     wipe(scratchMinPrice)
+    wipe(scratchSecondMinPrice)
+    wipe(scratchTotalVolume)
     wipe(scratchCount)
     wipe(scratchName)
 
@@ -312,12 +341,7 @@ function Scanner:OnAuctionListUpdate()
             local qty = (count and count > 0) and count or 1
             local unitPrice = floor(buyoutPrice / qty)
             if unitPrice > 0 then
-                local cur = scratchMinPrice[itemID]
-                if not cur or unitPrice < cur then
-                    scratchMinPrice[itemID] = unitPrice
-                end
-                scratchCount[itemID] = (scratchCount[itemID] or 0) + 1
-                scratchName[itemID] = name
+                RecordScannedPrice(itemID, unitPrice, qty, name)
             end
         end
     end
@@ -333,7 +357,16 @@ function Scanner:OnAuctionListUpdate()
                 Addon.pendingItemInfo[itemID] = true
             end
         end
-        CommitItemAggregate(itemID, minPrice, scratchCount[itemID] or 1, scratchName[itemID], linkInfoSell, linkInfoMaxStack)
+        CommitItemAggregate(
+            itemID,
+            minPrice,
+            scratchSecondMinPrice[itemID],
+            scratchCount[itemID] or 1,
+            scratchTotalVolume[itemID] or 1,
+            scratchName[itemID],
+            linkInfoSell,
+            linkInfoMaxStack
+        )
     end
 
     if Addon.TooltipAndUI then

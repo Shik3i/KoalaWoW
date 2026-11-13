@@ -1,10 +1,17 @@
 import { formatCopperHTML, formatCopperText, gscToCopper, splitCopper } from './currency.js';
-import { analyzeMarketDatabase, calculateBatchSimulation, calculateEffectiveUnitCost } from './engine.js';
+import {
+  analyzeMarketDatabase,
+  calculateBatchSimulation,
+  calculateEffectiveUnitCost,
+  deriveClassicDepositUnitCost,
+  evaluateScanAge,
+} from './engine.js';
 import { DEMO_SAVED_VARIABLES_LUA, parseSavedVariablesLua } from './luaParser.js';
 import { SIMULATOR_PRESETS } from './presets.js';
 import { VENDOR_BY_ID, VENDOR_DATABASE, searchVendorDatabase } from './vendorDatabase.js';
 
 const STORAGE_KEY = 'forever_ah_profit_state_v1';
+const WATCHLIST_STORAGE_KEY = 'forever_ah_profit_watchlist_v1';
 const PAGE_SIZE = 100;
 
 function escapeHTML(str) {
@@ -38,6 +45,10 @@ const els = {
   totalQtyInput: document.getElementById('totalQtyInput'),
   maxStackInput: document.getElementById('maxStackInput'),
   postingSizeInput: document.getElementById('postingSizeInput'),
+  depositModeGroup: document.getElementById('depositModeGroup'),
+  depositModePreview: document.getElementById('depositModePreview'),
+  vendorSellInput: document.getElementById('vendorSellInput'),
+  vendorSellPreview: document.getElementById('vendorSellPreview'),
   depositUnitInput: document.getElementById('depositUnitInput'),
   depositUnitPreview: document.getElementById('depositUnitPreview'),
   minDepositInput: document.getElementById('minDepositInput'),
@@ -50,6 +61,7 @@ const els = {
 
   activeItemTitle: document.getElementById('activeItemTitle'),
   summaryHeadline: document.getElementById('summaryHeadline'),
+  pinActiveItemBtn: document.getElementById('pinActiveItemBtn'),
   test61Btn: document.getElementById('test61Btn'),
   reset62Btn: document.getElementById('reset62Btn'),
 
@@ -92,6 +104,7 @@ const els = {
   parseStatus: document.getElementById('parseStatus'),
   parseErrorBanner: document.getElementById('parseErrorBanner'),
   cockpitTabs: document.getElementById('cockpitTabs'),
+  watchlistItems: document.getElementById('watchlistItems'),
   countArbitrage: document.getElementById('countArbitrage'),
   countShuffle: document.getElementById('countShuffle'),
   countExplorer: document.getElementById('countExplorer'),
@@ -105,6 +118,31 @@ const els = {
   nextPageBtn: document.getElementById('nextPageBtn'),
 };
 
+const DEFAULT_WATCHLIST = [17031, 5637, 12958];
+
+function loadWatchlistFromStorage() {
+  try {
+    if (typeof localStorage === 'undefined') return [...DEFAULT_WATCHLIST];
+    const raw = localStorage.getItem(WATCHLIST_STORAGE_KEY);
+    if (raw === null) return [...DEFAULT_WATCHLIST];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_WATCHLIST];
+    return parsed.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+  } catch {
+    return [...DEFAULT_WATCHLIST];
+  }
+}
+
+function saveWatchlistToStorage() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(cockpitState.watchlistIds));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const cockpitState = {
   parsedDB: null,
   analyzedItems: [],
@@ -115,6 +153,8 @@ const cockpitState = {
   sortKey: 'roiPct0',
   sortDir: 'desc',
   currentPage: 1,
+  watchlistIds: loadWatchlistFromStorage(),
+  highlightedAutocompleteIdx: -1,
 };
 
 const state = {
@@ -149,7 +189,7 @@ function loadStateFromStorage() {
 function setSegmentedActive(container, attr, value) {
   const buttons = container.querySelectorAll('.seg-btn');
   for (const btn of buttons) {
-    btn.classList.toggle('active', Number(btn.dataset[attr]) === Number(value));
+    btn.classList.toggle('active', String(btn.dataset[attr]) === String(value));
   }
 }
 
@@ -169,11 +209,17 @@ function syncInputsFromState() {
   els.totalQtyInput.value = state.totalQuantity;
   els.maxStackInput.value = state.maxStackSize;
   els.postingSizeInput.value = state.targetPostingSize;
-  els.depositUnitInput.value = state.depositUnitCost;
+  els.vendorSellInput.value = state.vendorSell ?? 0;
+  els.depositUnitInput.value =
+    state.depositMode === 'classic_formula'
+      ? deriveClassicDepositUnitCost(state.vendorSell ?? 0)
+      : state.depositUnitCost;
+  els.depositUnitInput.readOnly = state.depositMode === 'classic_formula';
   els.minDepositInput.value = state.minAuctionDeposit;
   els.targetRoiInput.value = state.targetRoiPct;
   els.riskPeriodsInput.value = state.riskPeriods;
 
+  setSegmentedActive(els.depositModeGroup, 'mode', state.depositMode || 'manual');
   setSegmentedActive(els.repDiscountGroup, 'rep', state.repDiscountPct);
   setSegmentedActive(els.ahCutGroup, 'cut', state.ahCutPct);
   setSegmentedActive(els.durationGroup, 'dur', state.durationMultiplier);
@@ -202,15 +248,75 @@ function renderVendorSourceBadge() {
     return;
   }
 
+  const scanned = cockpitState.parsedDB?.items?.find((x) => x.itemID === vendor.itemID);
+  const isLive = Boolean(scanned?.verifiedLive);
+  const trustBadge = isLive
+    ? '<span class="badge badge-profit">🟢 Live Verified</span>'
+    : '<span class="badge badge-vendor">🟡 Static DB</span>';
   const supplyBadge = vendor.isLimited
     ? '<span class="badge badge-risk">LIMITED RESPAWN</span>'
     : '<span class="badge badge-profit">UNLIMITED</span>';
+  const batchNote =
+    vendor.vendorBatchSize > 1
+      ? `<span class="field-hint">Sold in ${vendor.vendorBatchSize}x NPC stacks (${formatCopperText(vendor.vendorBatchCost)})</span>`
+      : '';
 
   els.vendorSourceBadge.classList.remove('hidden');
   els.vendorSourceBadge.innerHTML =
-    `${supplyBadge}` +
+    `${trustBadge}${supplyBadge}` +
     `<span><strong>Where to Buy:</strong> ${escapeHTML(vendor.vendors)}</span>` +
-    `<span class="field-hint">(${escapeHTML(vendor.nameDE)} · #${vendor.itemID})</span>`;
+    `<span class="field-hint">(${escapeHTML(vendor.nameDE)} · #${vendor.itemID})</span>` +
+    batchNote;
+}
+
+function updatePinActiveButton() {
+  const matched = findMatchedVendorItem();
+  const activeId = state.activeVendorItemId || (matched ? matched.itemID : null);
+  const isPinned = Boolean(activeId && cockpitState.watchlistIds.includes(activeId));
+  els.pinActiveItemBtn.disabled = !activeId;
+  els.pinActiveItemBtn.classList.toggle('btn-primary', isPinned);
+  els.pinActiveItemBtn.textContent = isPinned ? '★ Pinned' : '☆ Pin Item';
+}
+
+function toggleWatchlistItem(itemID) {
+  const id = Number(itemID);
+  if (!Number.isInteger(id) || id <= 0) return;
+  const idx = cockpitState.watchlistIds.indexOf(id);
+  if (idx >= 0) cockpitState.watchlistIds.splice(idx, 1);
+  else cockpitState.watchlistIds.push(id);
+  saveWatchlistToStorage();
+  updatePinActiveButton();
+  renderCockpit();
+}
+
+function renderWatchlistBar() {
+  if (!els.watchlistItems) return;
+  if (cockpitState.watchlistIds.length === 0) {
+    els.watchlistItems.innerHTML = '<span class="field-hint">Click ☆ on any item to pin it here.</span>';
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const id of cockpitState.watchlistIds) {
+    const analyzed = cockpitState.analyzedItems.find((x) => x.itemID === id);
+    const vendor = VENDOR_BY_ID[id];
+    const label = analyzed?.name || vendor?.name || `Item #${id}`;
+    const priceInfo =
+      analyzed && analyzed.minBuyout > 0
+        ? formatCopperHTML(analyzed.minBuyout, { compact: true })
+        : vendor
+          ? formatCopperHTML(vendor.baseCost, { compact: true })
+          : `#${id}`;
+
+    const chip = document.createElement('span');
+    chip.className = 'watchlist-chip';
+    chip.innerHTML = `
+      <button type="button" class="watchlist-chip-btn" data-watch-load="${id}" title="Load into Simulator">${escapeHTML(label)} · ${priceInfo}</button>
+      <button type="button" class="watchlist-remove-btn" data-watch-remove="${id}" title="Unpin from Watchlist" aria-label="Unpin">×</button>
+    `;
+    frag.appendChild(chip);
+  }
+  els.watchlistItems.replaceChildren(frag);
 }
 
 function selectVendorItem(vendor) {
@@ -218,6 +324,7 @@ function selectVendorItem(vendor) {
   state.activeVendorItemId = vendor.itemID;
   state.itemName = vendor.name;
   state.baseCost = vendor.baseCost;
+  state.vendorSell = vendor.vendorSell;
   state.maxStackSize = vendor.maxStackSize;
   state.targetPostingSize = vendor.maxStackSize;
   state.totalQuantity = vendor.maxStackSize;
@@ -238,7 +345,7 @@ function selectVendorItem(vendor) {
 function applyPreset(presetId) {
   const preset = SIMULATOR_PRESETS.find((p) => p.id === presetId) || SIMULATOR_PRESETS[0];
   Object.assign(state, preset.params);
-  state.activeVendorItemId = null;
+  state.activeVendorItemId = presetId.startsWith('rune_teleportation') ? 17031 : null;
   els.presetSelect.value = preset.id;
   els.presetDesc.textContent = preset.description;
   syncInputsFromState();
@@ -249,6 +356,7 @@ function applyPreset(presetId) {
 function render() {
   saveStateToStorage();
   renderVendorSourceBadge();
+  updatePinActiveButton();
   const sim = calculateBatchSimulation(state);
   const { inputs, effectiveUnitCost, stackSplit, capital, profit, pricing, riskMatrix } = sim;
 
@@ -256,7 +364,15 @@ function render() {
   els.baseCostPreview.textContent = formatCopperText(inputs.baseCost);
   els.unitBuyoutPreview.textContent = formatCopperText(inputs.unitBuyoutPrice);
   els.effectiveCostPreview.textContent = `Effective: ${formatCopperText(effectiveUnitCost)} / unit`;
+  els.vendorSellPreview.textContent = formatCopperText(inputs.vendorSell);
+  els.depositModePreview.textContent =
+    inputs.depositMode === 'classic_formula'
+      ? `Auto: 15% of ${formatCopperText(inputs.vendorSell)} = ${formatCopperText(inputs.depositUnitCost)}/u`
+      : 'Custom unit rate';
   els.depositUnitPreview.textContent = formatCopperText(inputs.depositUnitCost);
+  if (inputs.depositMode === 'classic_formula') {
+    els.depositUnitInput.value = inputs.depositUnitCost;
+  }
   els.minDepositPreview.textContent = formatCopperText(inputs.minAuctionDeposit);
   els.riskPeriodsLabel.textContent = String(inputs.riskPeriods);
 
@@ -397,16 +513,40 @@ function ensureAnalyzedItems() {
     cockpitState.analysisSig = '';
     return;
   }
-  const sig = `${state.repDiscountPct}|${state.ahCutPct}|${state.minAuctionDeposit}|${state.durationMultiplier}`;
+  const depMode = state.depositMode || 'manual';
+  const sig = `${state.repDiscountPct}|${state.ahCutPct}|${state.minAuctionDeposit}|${state.durationMultiplier}|${depMode}`;
   if (cockpitState.analysisSig !== sig) {
     cockpitState.analyzedItems = analyzeMarketDatabase(cockpitState.parsedDB.items, {
       repDiscountPct: state.repDiscountPct,
       ahCutPct: state.ahCutPct,
+      depositMode: depMode,
       minAuctionDeposit: state.minAuctionDeposit,
       durationMultiplier: state.durationMultiplier,
     });
     cockpitState.analysisSig = sig;
   }
+}
+
+function buildItemStatusTagsHtml(item) {
+  const tags = [];
+  if (item.verifiedLive) {
+    tags.push('<span class="mini-tag mini-tag-live">🟢 Live Verified</span>');
+  } else {
+    tags.push('<span class="mini-tag mini-tag-static">🟡 Static DB</span>');
+  }
+
+  if (item.minBuyout > 0 && item.lastSeenTimestamp > 0) {
+    const age = evaluateScanAge(item.lastSeenTimestamp);
+    const cls = age.status === 'STALE' ? 'mini-tag-stale' : age.status === 'AGING' ? 'mini-tag-warn' : 'mini-tag-live';
+    tags.push(`<span class="mini-tag ${cls}">${escapeHTML(age.badge)}</span>`);
+  }
+  if (item.isLowLiquidity) {
+    tags.push('<span class="mini-tag mini-tag-warn">LOW LIQUIDITY (1 listing)</span>');
+  }
+  if (item.isBaitPrice) {
+    tags.push(`<span class="mini-tag mini-tag-stale">SNIPE / BAIT (-${item.baitDiscountPct}%)</span>`);
+  }
+  return `<div class="row-tags">${tags.join('')}</div>`;
 }
 
 function renderCatalogTab() {
@@ -429,6 +569,11 @@ function renderCatalogTab() {
     return {
       ...v,
       effectiveVendorBuy,
+      verifiedLive: Boolean(ah?.verifiedLive),
+      lastSeenTimestamp: ah ? ah.lastSeenTimestamp : 0,
+      isLowLiquidity: ah ? ah.isLowLiquidity : false,
+      isBaitPrice: ah ? ah.isBaitPrice : false,
+      baitDiscountPct: ah ? ah.baitDiscountPct : 0,
       minBuyout: ah ? ah.minBuyout : 0,
       unitNetProfit0: ah ? ah.unitNetProfit0 : 0,
       roiPct0: ah ? ah.roiPct0 : 0,
@@ -460,12 +605,14 @@ function renderCatalogTab() {
     const profitHtml = item.minBuyout > 0
       ? formatCopperHTML(item.unitNetProfit0, { showPlus: true })
       : '—';
+    const isPinned = cockpitState.watchlistIds.includes(item.itemID);
 
     tr.innerHTML = `
       <td>
         <strong>${escapeHTML(item.name)}</strong>
-        <div class="field-hint">${escapeHTML(item.nameDE)} · #${item.itemID} · Stack ${item.maxStackSize}</div>
+        <div class="field-hint">${escapeHTML(item.nameDE)} · #${item.itemID} · Stack ${item.maxStackSize}${item.vendorBatchSize > 1 ? ` · NPC Batch ${item.vendorBatchSize}x` : ''}</div>
         <div class="field-hint">${supplyTag}: ${escapeHTML(item.vendors)}</div>
+        ${buildItemStatusTagsHtml(item)}
       </td>
       <td class="num">${formatCopperHTML(item.effectiveVendorBuy)}</td>
       <td class="num">${formatCopperHTML(item.vendorSell)}</td>
@@ -475,9 +622,12 @@ function renderCatalogTab() {
       <td class="num">${item.unitBreakEven1 > 0 ? formatCopperHTML(item.unitBreakEven1) : '—'}</td>
       <td><span class="badge ${badgeCls}">${escapeHTML(item.verdict)}</span></td>
       <td>
-        <button type="button" class="btn btn-sm simulate-vendor-btn" data-item-id="${item.itemID}">
-          Simulate
-        </button>
+        <div class="action-cell">
+          <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${item.itemID}" title="Pin to Watchlist">${isPinned ? '★' : '☆'}</button>
+          <button type="button" class="btn btn-sm simulate-vendor-btn" data-item-id="${item.itemID}">
+            Simulate
+          </button>
+        </div>
       </td>
     `;
     frag.appendChild(tr);
@@ -497,6 +647,7 @@ function renderCatalogTab() {
 
 function renderCockpit() {
   els.countCatalog.textContent = String(VENDOR_DATABASE.length);
+  renderWatchlistBar();
 
   if (!cockpitState.parsedDB) {
     els.countArbitrage.textContent = '0';
@@ -513,6 +664,7 @@ function renderCockpit() {
   }
 
   ensureAnalyzedItems();
+  renderWatchlistBar();
   const analyzed = cockpitState.analyzedItems;
   const arbitrageItems = analyzed.filter((x) => x.isNpcArbitrage);
   const shuffleItems = analyzed.filter((x) => x.isVendorShuffle);
@@ -582,6 +734,7 @@ function renderCockpit() {
     const vendorLine = item.vendors
       ? `<div class="field-hint">${item.isLimited ? 'LIMITED' : 'Unlimited'}: ${escapeHTML(item.vendors)}</div>`
       : '';
+    const isPinned = cockpitState.watchlistIds.includes(item.itemID);
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -589,6 +742,7 @@ function renderCockpit() {
         <strong>${escapeHTML(item.name)}</strong>
         <div class="field-hint">#${item.itemID} · Stack ${item.maxStackSize}${item.isLimited ? ' · Limited' : ''}</div>
         ${vendorLine}
+        ${buildItemStatusTagsHtml(item)}
       </td>
       <td class="num">${costDisplay}</td>
       <td class="num">${formatCopperHTML(item.vendorSell)}</td>
@@ -598,9 +752,12 @@ function renderCockpit() {
       <td class="num">${formatCopperHTML(item.unitBreakEven1)}</td>
       <td><span class="badge ${getVerdictBadgeClass(item.verdict)}">${escapeHTML(item.verdict)}</span></td>
       <td>
-        <button type="button" class="btn btn-sm simulate-item-btn" data-item-id="${item.itemID}">
-          Simulate
-        </button>
+        <div class="action-cell">
+          <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${item.itemID}" title="Pin to Watchlist">${isPinned ? '★' : '☆'}</button>
+          <button type="button" class="btn btn-sm simulate-item-btn" data-item-id="${item.itemID}">
+            Simulate
+          </button>
+        </div>
       </td>
     `;
     frag.appendChild(tr);
@@ -700,10 +857,65 @@ function initEvents() {
   bindNum(els.totalQtyInput, 'totalQuantity', 1);
   bindNum(els.maxStackInput, 'maxStackSize', 1);
   bindNum(els.postingSizeInput, 'targetPostingSize', 1);
+  bindNum(els.vendorSellInput, 'vendorSell', 0, () => {
+    if (state.depositMode === 'classic_formula') {
+      state.depositUnitCost = deriveClassicDepositUnitCost(state.vendorSell);
+      els.depositUnitInput.value = state.depositUnitCost;
+    }
+  });
   bindNum(els.depositUnitInput, 'depositUnitCost', 0);
   bindNum(els.minDepositInput, 'minAuctionDeposit', 0);
   bindNum(els.targetRoiInput, 'targetRoiPct', 0);
   bindNum(els.riskPeriodsInput, 'riskPeriods', 0);
+
+  els.depositModeGroup.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    state.depositMode = btn.dataset.mode === 'classic_formula' ? 'classic_formula' : 'manual';
+    if (state.depositMode === 'classic_formula') {
+      state.depositUnitCost = deriveClassicDepositUnitCost(state.vendorSell ?? 0);
+    }
+    setSegmentedActive(els.depositModeGroup, 'mode', state.depositMode);
+    els.depositUnitInput.readOnly = state.depositMode === 'classic_formula';
+    els.depositUnitInput.value = state.depositUnitCost;
+    render();
+  });
+
+  els.pinActiveItemBtn.addEventListener('click', () => {
+    const matched = findMatchedVendorItem();
+    const id = state.activeVendorItemId || (matched ? matched.itemID : null);
+    if (id) toggleWatchlistItem(id);
+  });
+
+  els.watchlistItems.addEventListener('click', (e) => {
+    const removeBtn = e.target.closest('[data-watch-remove]');
+    if (removeBtn) {
+      toggleWatchlistItem(Number(removeBtn.dataset.watchRemove));
+      return;
+    }
+    const loadBtn = e.target.closest('[data-watch-load]');
+    if (!loadBtn) return;
+    const id = Number(loadBtn.dataset.watchLoad);
+    const scanned = cockpitState.parsedDB?.items?.find((x) => x.itemID === id);
+    const vendor = VENDOR_BY_ID[id];
+    if (scanned) {
+      state.activeVendorItemId = scanned.vendorBuy > 0 ? scanned.itemID : null;
+      state.itemName = scanned.name;
+      state.baseCost = scanned.vendorBuy > 0 ? scanned.vendorBuy : scanned.vendorSell;
+      state.vendorSell = scanned.vendorSell;
+      state.unitBuyoutPrice = scanned.minBuyout;
+      state.maxStackSize = scanned.maxStackSize;
+      state.targetPostingSize = scanned.maxStackSize;
+      state.totalQuantity = scanned.maxStackSize;
+      state.depositUnitCost = scanned.depositUnitCost;
+      syncInputsFromState();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (vendor) {
+      selectVendorItem(vendor);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  });
 
   els.repDiscountGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
@@ -819,6 +1031,12 @@ function initEvents() {
   });
 
   els.cockpitTableBody.addEventListener('click', (e) => {
+    const pinBtn = e.target.closest('.pin-btn');
+    if (pinBtn) {
+      toggleWatchlistItem(Number(pinBtn.dataset.pinId));
+      return;
+    }
+
     const vendorBtn = e.target.closest('.simulate-vendor-btn');
     if (vendorBtn) {
       const vItem = VENDOR_BY_ID[Number(vendorBtn.dataset.itemId)];
@@ -838,6 +1056,7 @@ function initEvents() {
     state.activeVendorItemId = item.vendorBuy > 0 ? item.itemID : null;
     state.itemName = item.name;
     state.baseCost = item.vendorBuy > 0 ? item.vendorBuy : item.vendorSell;
+    state.vendorSell = item.vendorSell;
     state.unitBuyoutPrice = item.minBuyout;
     state.maxStackSize = item.maxStackSize;
     state.targetPostingSize = item.maxStackSize;
@@ -848,9 +1067,17 @@ function initEvents() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  // Quick-search NPC vendor autocomplete
+  // Quick-search NPC vendor autocomplete + keyboard ergonomics (/, ArrowDown, ArrowUp, Enter, Escape)
+  const updateAutocompleteHighlight = () => {
+    const options = els.vendorAutocomplete.querySelectorAll('.vendor-option[data-item-id]');
+    options.forEach((opt, idx) => {
+      opt.classList.toggle('highlighted', idx === cockpitState.highlightedAutocompleteIdx);
+    });
+  };
+
   const renderVendorDropdown = () => {
     const q = els.vendorSearchInput.value.trim();
+    cockpitState.highlightedAutocompleteIdx = -1;
     if (!q) {
       els.vendorAutocomplete.classList.add('hidden');
       els.vendorAutocomplete.innerHTML = '';
@@ -865,10 +1092,10 @@ function initEvents() {
     }
 
     const frag = document.createDocumentFragment();
-    for (const v of hits) {
+    hits.forEach((v, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'vendor-option';
+      btn.className = idx === 0 ? 'vendor-option highlighted' : 'vendor-option';
       btn.dataset.itemId = String(v.itemID);
       btn.innerHTML = `
         <div>
@@ -878,7 +1105,8 @@ function initEvents() {
         <div class="num">${formatCopperHTML(v.baseCost)}</div>
       `;
       frag.appendChild(btn);
-    }
+    });
+    cockpitState.highlightedAutocompleteIdx = 0;
     els.vendorAutocomplete.replaceChildren(frag);
     els.vendorAutocomplete.classList.remove('hidden');
   };
@@ -887,10 +1115,45 @@ function initEvents() {
   els.vendorSearchInput.addEventListener('focus', () => {
     if (els.vendorSearchInput.value.trim()) renderVendorDropdown();
   });
+  els.vendorSearchInput.addEventListener('keydown', (e) => {
+    const options = els.vendorAutocomplete.querySelectorAll('.vendor-option[data-item-id]');
+    if (e.key === 'Escape') {
+      els.vendorAutocomplete.classList.add('hidden');
+      return;
+    }
+    if (options.length === 0 || els.vendorAutocomplete.classList.contains('hidden')) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      cockpitState.highlightedAutocompleteIdx = (cockpitState.highlightedAutocompleteIdx + 1) % options.length;
+      updateAutocompleteHighlight();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      cockpitState.highlightedAutocompleteIdx =
+        cockpitState.highlightedAutocompleteIdx <= 0
+          ? options.length - 1
+          : cockpitState.highlightedAutocompleteIdx - 1;
+      updateAutocompleteHighlight();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = options[Math.max(0, cockpitState.highlightedAutocompleteIdx)] || options[0];
+      if (target?.dataset?.itemId) {
+        selectVendorItem(VENDOR_BY_ID[Number(target.dataset.itemId)]);
+      }
+    }
+  });
   els.vendorAutocomplete.addEventListener('click', (e) => {
     const opt = e.target.closest('.vendor-option');
     if (!opt || !opt.dataset.itemId) return;
     selectVendorItem(VENDOR_BY_ID[Number(opt.dataset.itemId)]);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/') return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    e.preventDefault();
+    els.vendorSearchInput.focus();
+    els.vendorSearchInput.select();
   });
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.vendor-search-wrap')) {

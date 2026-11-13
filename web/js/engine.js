@@ -10,6 +10,93 @@ import { VENDOR_BY_ID } from './vendorDatabase.js';
 export const MAX_QUANTITY = 1_000_000;
 
 /**
+ * Derives Classic/Forever 12h base unit deposit cost from an item's NPC vendor sell price (15%).
+ * Scales by durationMultiplier (1x / 2x / 4x for 12h / 24h / 48h) with per-slot min floor applied in split.
+ * @param {number} vendorSellCopper
+ * @returns {number}
+ */
+export function deriveClassicDepositUnitCost(vendorSellCopper) {
+  const sell = toSafeInt(vendorSellCopper, { min: 0, max: MAX_COPPER, fallback: 0 });
+  return Math.max(1, Math.floor((sell * 15) / 100));
+}
+
+/**
+ * Evaluates how stale an AH market scan snapshot is relative to current Unix epoch seconds.
+ * @param {number} lastSeenTimestamp
+ * @param {number} [nowEpochSec]
+ */
+export function evaluateScanAge(lastSeenTimestamp, nowEpochSec = Math.floor(Date.now() / 1000)) {
+  const ts = Math.trunc(Number(lastSeenTimestamp) || 0);
+  if (ts <= 0) {
+    return {
+      status: 'UNKNOWN',
+      badge: '⚪ Unscanned',
+      label: 'No Timestamp',
+      ageSeconds: null,
+      isStale: false,
+    };
+  }
+  const now = Math.trunc(Number(nowEpochSec) || Math.floor(Date.now() / 1000));
+  const ageSeconds = Math.max(0, now - ts);
+  if (ageSeconds < 1800) {
+    const mins = Math.max(1, Math.floor(ageSeconds / 60));
+    return {
+      status: 'FRESH',
+      badge: `🟢 Fresh (${mins}m)`,
+      label: 'Fresh (<30m)',
+      ageSeconds,
+      isStale: false,
+    };
+  }
+  if (ageSeconds <= 7200) {
+    const mins = Math.floor(ageSeconds / 60);
+    return {
+      status: 'AGING',
+      badge: `🟡 Aging (${mins}m)`,
+      label: 'Aging (30m–2h)',
+      ageSeconds,
+      isStale: false,
+    };
+  }
+  const hours = Math.max(2, Math.floor(ageSeconds / 3600));
+  return {
+    status: 'STALE',
+    badge: `🔴 Stale (${hours}h+)`,
+    label: 'Stale (>2h — Verify Live!)',
+    ageSeconds,
+    isStale: true,
+  };
+}
+
+/**
+ * Detects low-liquidity single-listing markets and outlier/bait undercuts (>35% below 2nd min/median).
+ * @param {{ minBuyout?: number, secondMinBuyout?: number, medianPrice?: number, numListings?: number }} item
+ */
+export function evaluateMarketAnomaly(item) {
+  const minBuyout = Math.trunc(Number(item?.minBuyout) || 0);
+  const secondMinBuyout = Math.trunc(Number(item?.secondMinBuyout) || 0);
+  const medianPrice = Math.trunc(Number(item?.medianPrice) || 0);
+  const numListings = Math.trunc(Number(item?.numListings) || 0);
+
+  const isLowLiquidity = numListings === 1 && minBuyout > 0;
+  const refPrice = secondMinBuyout > 0 ? secondMinBuyout : medianPrice > 0 ? medianPrice : 0;
+  const baitDiscountPct =
+    refPrice > minBuyout && minBuyout > 0
+      ? Math.round(((refPrice - minBuyout) * 100) / refPrice)
+      : 0;
+  const isBaitPrice = baitDiscountPct > 35;
+
+  return {
+    isLowLiquidity,
+    isBaitPrice,
+    baitDiscountPct,
+    refPrice,
+    liquidityWarning: isLowLiquidity ? '[LOW LIQUIDITY: Only 1 listing!]' : '',
+    baitWarning: isBaitPrice ? `[SNIPE / BAIT ALERT: -${baitDiscountPct}% vs 2nd/Med]` : '',
+  };
+}
+
+/**
  * Pure integer half-up percentage rounding: floor((amount * pct + 50) / 100).
  * Matches WoW's integer copper AH cut rounding without floating-point drift.
  * @param {number} amountCopper
@@ -173,7 +260,12 @@ export function calculateBatchSimulation(params, options = {}) {
   const unitBuyoutPrice = toSafeInt(params.unitBuyoutPrice, { min: 0, max: MAX_COPPER, fallback: 0 });
   const ahCutPct = Number(params.ahCutPct) === 15 ? 15 : 5;
   const keepPct = 100 - ahCutPct;
-  const depositUnitCost = toSafeInt(params.depositUnitCost, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const depositMode = params.depositMode === 'classic_formula' ? 'classic_formula' : 'manual';
+  const vendorSell = toSafeInt(params.vendorSell ?? 0, { min: 0, max: MAX_COPPER, fallback: 0 });
+  const depositUnitCost =
+    depositMode === 'classic_formula'
+      ? deriveClassicDepositUnitCost(vendorSell)
+      : toSafeInt(params.depositUnitCost, { min: 0, max: MAX_COPPER, fallback: 0 });
   const minAuctionDeposit = toSafeInt(params.minAuctionDeposit ?? 100, {
     min: 0,
     max: MAX_COPPER,
@@ -285,12 +377,14 @@ export function calculateBatchSimulation(params, options = {}) {
   return {
     inputs: {
       baseCost,
+      vendorSell,
       repDiscountPct,
       totalQuantity,
       maxStackSize,
       targetPostingSize,
       unitBuyoutPrice,
       ahCutPct,
+      depositMode,
       depositUnitCost,
       minAuctionDeposit,
       durationMultiplier,
@@ -350,6 +444,7 @@ export function analyzeMarketDatabase(items, options = {}) {
   const repDiscountPct = toSafeInt(options.repDiscountPct ?? 10, { min: 0, max: 20, fallback: 10 });
   const ahCutPct = Number(options.ahCutPct) === 15 ? 15 : 5;
   const keepPct = 100 - ahCutPct;
+  const depositMode = options.depositMode === 'classic_formula' ? 'classic_formula' : 'manual';
   const minAuctionDeposit = toSafeInt(options.minAuctionDeposit ?? 100, {
     min: 0,
     max: MAX_COPPER,
@@ -358,6 +453,7 @@ export function analyzeMarketDatabase(items, options = {}) {
   const durationMultiplier = [1, 2, 4].includes(Number(options.durationMultiplier))
     ? Number(options.durationMultiplier)
     : 1;
+  const nowEpochSec = Math.trunc(Number(options.nowEpochSec) || Math.floor(Date.now() / 1000));
 
   const results = new Array(items.length);
   for (let i = 0; i < items.length; i += 1) {
@@ -367,9 +463,11 @@ export function analyzeMarketDatabase(items, options = {}) {
     const vendorSell = rawItem.vendorSell > 0 ? rawItem.vendorSell : (builtin ? builtin.vendorSell : 0);
     const maxStackSize = Math.max(1, rawItem.maxStackSize || (builtin ? builtin.maxStackSize : 1));
     const depositUnitCost =
-      rawItem.depositUnitCost > 0
-        ? rawItem.depositUnitCost
-        : (builtin ? builtin.depositUnitCost : Math.max(15, Math.floor(vendorSell * 0.15)));
+      depositMode === 'classic_formula'
+        ? Math.max(1, Math.floor((vendorSell * 15) / 100))
+        : rawItem.depositUnitCost > 0
+          ? rawItem.depositUnitCost
+          : (builtin ? builtin.depositUnitCost : Math.max(1, Math.floor((vendorSell * 15) / 100)));
     const vendors = rawItem.vendors || (builtin ? builtin.vendors : '');
     const nameDE = rawItem.nameDE || (builtin ? builtin.nameDE : '');
     const category = rawItem.category || (builtin ? builtin.category : '');
@@ -401,7 +499,7 @@ export function analyzeMarketDatabase(items, options = {}) {
     const totalMaterialCost = stackSize * effectiveCost;
     const stackDeposit = Math.max(
       minAuctionDeposit,
-      stackSize * Math.max(0, Math.trunc(Number(item.depositUnitCost) || 0)) * durationMultiplier,
+      stackSize * Math.max(0, Math.trunc(Number(depositUnitCost) || 0)) * durationMultiplier,
     );
     const grossRevenue = stackSize * item.minBuyout;
     const ahCut = roundPctCopper(grossRevenue, ahCutPct);
@@ -429,6 +527,33 @@ export function analyzeMarketDatabase(items, options = {}) {
 
     const unitNetProfit0 = Math.round(stackNetProfit0 / stackSize);
     const unitNetProfit1 = Math.round(stackNetProfit1 / stackSize);
+
+    // Inline staleness & bait/liquidity checks (fast path for 15k+ items)
+    const ts = Math.trunc(Number(rawItem.lastSeenTimestamp) || 0);
+    let scanAgeStatus = 'UNKNOWN';
+    let scanAgeSeconds = null;
+    let isStale = false;
+    if (ts > 0) {
+      const age = Math.max(0, nowEpochSec - ts);
+      scanAgeSeconds = age;
+      if (age < 1800) scanAgeStatus = 'FRESH';
+      else if (age <= 7200) scanAgeStatus = 'AGING';
+      else {
+        scanAgeStatus = 'STALE';
+        isStale = true;
+      }
+    }
+
+    const numListings = Math.trunc(Number(rawItem.numListings) || 0);
+    const secondMinBuyout = Math.trunc(Number(rawItem.secondMinBuyout) || 0);
+    const medianPrice = Math.trunc(Number(rawItem.medianPrice) || 0);
+    const refPrice = secondMinBuyout > 0 ? secondMinBuyout : medianPrice;
+    const baitDiscountPct =
+      refPrice > item.minBuyout && item.minBuyout > 0
+        ? Math.round(((refPrice - item.minBuyout) * 100) / refPrice)
+        : 0;
+    const isLowLiquidity = numListings === 1 && hasAHPrice;
+    const isBaitPrice = baitDiscountPct > 35;
 
     let verdict = 'AH PROFIT';
     if (vendorShuffleUnitProfit > 0) {
@@ -460,6 +585,12 @@ export function analyzeMarketDatabase(items, options = {}) {
       roiLabel0,
       unitBreakEven1,
       recoveryRatio: stackNetProfit0 > 0 ? stackDeposit / stackNetProfit0 : Infinity,
+      scanAgeStatus,
+      scanAgeSeconds,
+      isStale,
+      isLowLiquidity,
+      isBaitPrice,
+      baitDiscountPct,
       verdict,
     };
   }

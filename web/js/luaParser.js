@@ -358,6 +358,10 @@ export function parseSavedVariablesLua(luaText) {
 
     const minBuyout = Math.max(0, Math.round(Number(ahEntry.minBuyout) || 0));
     const medianPrice = Math.max(minBuyout, Math.round(Number(ahEntry.medianPrice) || minBuyout));
+    const secondMinBuyout = Math.max(0, Math.round(Number(ahEntry.secondMinBuyout) || 0));
+    const totalVolume = Math.max(0, Math.floor(Number(ahEntry.totalVolume) || 0));
+    const verifiedLive = Boolean(vendorEntry.verifiedLive || ahEntry.verifiedLive);
+    const trustTier = verifiedLive ? 'LIVE_VERIFIED' : 'STATIC_DB';
     const vendorBuy = Math.max(
       0,
       Math.round(Number(vendorEntry.baseCost ?? ahEntry.vendorBuy ?? builtin.baseCost) || 0),
@@ -387,7 +391,9 @@ export function parseSavedVariablesLua(luaText) {
       name: String(ahEntry.name || vendorEntry.name || builtin.name || `Item #${itemID}`),
       nameDE: String(vendorEntry.nameDE || builtin.nameDE || ''),
       minBuyout,
+      secondMinBuyout,
       medianPrice,
+      totalVolume,
       numListings: Math.max(0, Math.floor(Number(ahEntry.numListings) || 0)),
       lastSeenTimestamp: Number(ahEntry.lastSeenTimestamp) || 0,
       vendorBuy,
@@ -395,6 +401,8 @@ export function parseSavedVariablesLua(luaText) {
       maxStackSize,
       depositUnitCost,
       isLimited: Boolean(vendorEntry.isLimited ?? builtin.isLimited),
+      verifiedLive,
+      trustTier,
       category: String(vendorEntry.category || builtin.category || ''),
       vendors: String(vendorEntry.vendors || builtin.vendors || ''),
     });
@@ -410,12 +418,17 @@ export function parseSavedVariablesLua(luaText) {
   };
 }
 
+const DEMO_NOW = Math.floor(Date.now() / 1000);
+const DEMO_FRESH_TS = DEMO_NOW - 300;   // 5 minutes ago
+const DEMO_AGING_TS = DEMO_NOW - 3300;  // 55 minutes ago
+const DEMO_STALE_TS = DEMO_NOW - 14400; // 4 hours ago
+
 export const DEMO_SAVED_VARIABLES_LUA = `-- ForeverAHProfit SavedVariables Demo Export (WoW: Forever)
 ForeverAHProfitDB = {
   ["meta"] = {
     ["realm"] = "WoW: Forever - EU",
     ["faction"] = "Alliance",
-    ["lastFullScan"] = 1762980000,
+    ["lastFullScan"] = ${DEMO_FRESH_TS},
     ["totalAuctionsScanned"] = 38420,
     ["version"] = "1.0.0",
   },
@@ -425,39 +438,39 @@ ForeverAHProfitDB = {
     ["minAuctionDeposit"] = 100,
   },
   ["vendorBuy"] = {
-    [17031] = { ["name"] = "Rune of Teleportation", ["baseCost"] = 100, ["vendorSell"] = 25, ["maxStackSize"] = 10, ["depositUnit"] = 50, ["isLimited"] = false },
-    [17032] = { ["name"] = "Rune of Portals", ["baseCost"] = 2000, ["vendorSell"] = 500, ["maxStackSize"] = 10, ["depositUnit"] = 100, ["isLimited"] = false },
-    [5637]  = { ["name"] = "Recipe: Free Action Potion", ["baseCost"] = 1800, ["vendorSell"] = 450, ["maxStackSize"] = 1, ["depositUnit"] = 100, ["isLimited"] = true },
-    [8925]  = { ["name"] = "Crystal Vial", ["baseCost"] = 500, ["vendorSell"] = 125, ["maxStackSize"] = 20, ["depositUnit"] = 50, ["isLimited"] = false },
-    [3713]  = { ["name"] = "Soothing Spices", ["baseCost"] = 160, ["vendorSell"] = 40, ["maxStackSize"] = 20, ["depositUnit"] = 20, ["isLimited"] = false },
-    [14341] = { ["name"] = "Rune Thread", ["baseCost"] = 5000, ["vendorSell"] = 1250, ["maxStackSize"] = 20, ["depositUnit"] = 150, ["isLimited"] = false },
-    [16072] = { ["name"] = "Expert Cookbook", ["baseCost"] = 10000, ["vendorSell"] = 2500, ["maxStackSize"] = 1, ["depositUnit"] = 250, ["isLimited"] = false },
-    [1179]  = { ["name"] = "Ice Cold Milk", ["baseCost"] = 125, ["vendorSell"] = 31, ["maxStackSize"] = 20, ["depositUnit"] = 15, ["isLimited"] = false },
+    [17031] = { ["name"] = "Rune of Teleportation", ["baseCost"] = 100, ["vendorSell"] = 25, ["maxStackSize"] = 10, ["depositUnit"] = 50, ["isLimited"] = false, ["verifiedLive"] = true },
+    [17032] = { ["name"] = "Rune of Portals", ["baseCost"] = 2000, ["vendorSell"] = 500, ["maxStackSize"] = 10, ["depositUnit"] = 100, ["isLimited"] = false, ["verifiedLive"] = true },
+    [5637]  = { ["name"] = "Recipe: Free Action Potion", ["baseCost"] = 1800, ["vendorSell"] = 450, ["maxStackSize"] = 1, ["depositUnit"] = 100, ["isLimited"] = true, ["verifiedLive"] = false },
+    [8925]  = { ["name"] = "Crystal Vial", ["baseCost"] = 500, ["vendorSell"] = 125, ["maxStackSize"] = 20, ["depositUnit"] = 50, ["isLimited"] = false, ["verifiedLive"] = true },
+    [3713]  = { ["name"] = "Soothing Spices", ["baseCost"] = 160, ["vendorSell"] = 40, ["maxStackSize"] = 20, ["depositUnit"] = 20, ["isLimited"] = false, ["verifiedLive"] = false },
+    [14341] = { ["name"] = "Rune Thread", ["baseCost"] = 5000, ["vendorSell"] = 1250, ["maxStackSize"] = 20, ["depositUnit"] = 150, ["isLimited"] = false, ["verifiedLive"] = true },
+    [16072] = { ["name"] = "Expert Cookbook", ["baseCost"] = 10000, ["vendorSell"] = 2500, ["maxStackSize"] = 1, ["depositUnit"] = 250, ["isLimited"] = false, ["verifiedLive"] = false },
+    [1179]  = { ["name"] = "Ice Cold Milk", ["baseCost"] = 125, ["vendorSell"] = 31, ["maxStackSize"] = 20, ["depositUnit"] = 15, ["isLimited"] = false, ["verifiedLive"] = true },
   },
   ["items"] = {
     -- NPC-to-AH Arbitrage Opportunities
-    [17031] = { ["name"] = "Rune of Teleportation", ["minBuyout"] = 110, ["medianPrice"] = 125, ["numListings"] = 44, ["vendorSell"] = 25, ["maxStackSize"] = 10, ["depositUnit"] = 50 },
-    [17032] = { ["name"] = "Rune of Portals", ["minBuyout"] = 2350, ["medianPrice"] = 2500, ["numListings"] = 28, ["vendorSell"] = 500, ["maxStackSize"] = 10, ["depositUnit"] = 100 },
-    [5637]  = { ["name"] = "Recipe: Free Action Potion", ["minBuyout"] = 14500, ["medianPrice"] = 18000, ["numListings"] = 2, ["vendorSell"] = 450, ["maxStackSize"] = 1, ["depositUnit"] = 100 },
-    [8925]  = { ["name"] = "Crystal Vial", ["minBuyout"] = 680, ["medianPrice"] = 750, ["numListings"] = 60, ["vendorSell"] = 125, ["maxStackSize"] = 20, ["depositUnit"] = 50 },
-    [3713]  = { ["name"] = "Soothing Spices", ["minBuyout"] = 240, ["medianPrice"] = 280, ["numListings"] = 35, ["vendorSell"] = 40, ["maxStackSize"] = 20, ["depositUnit"] = 20 },
-    [14341] = { ["name"] = "Rune Thread", ["minBuyout"] = 5800, ["medianPrice"] = 6200, ["numListings"] = 18, ["vendorSell"] = 1250, ["maxStackSize"] = 20, ["depositUnit"] = 150 },
-    [16072] = { ["name"] = "Expert Cookbook", ["minBuyout"] = 16500, ["medianPrice"] = 19500, ["numListings"] = 4, ["vendorSell"] = 2500, ["maxStackSize"] = 1, ["depositUnit"] = 250 },
-    [1179]  = { ["name"] = "Ice Cold Milk", ["minBuyout"] = 95, ["medianPrice"] = 110, ["numListings"] = 15, ["vendorSell"] = 31, ["maxStackSize"] = 20, ["depositUnit"] = 15 },
+    [17031] = { ["name"] = "Rune of Teleportation", ["minBuyout"] = 110, ["secondMinBuyout"] = 115, ["medianPrice"] = 125, ["numListings"] = 44, ["totalVolume"] = 380, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 25, ["maxStackSize"] = 10, ["depositUnit"] = 50 },
+    [17032] = { ["name"] = "Rune of Portals", ["minBuyout"] = 2350, ["secondMinBuyout"] = 2400, ["medianPrice"] = 2500, ["numListings"] = 28, ["totalVolume"] = 190, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 500, ["maxStackSize"] = 10, ["depositUnit"] = 100 },
+    [5637]  = { ["name"] = "Recipe: Free Action Potion", ["minBuyout"] = 14500, ["secondMinBuyout"] = 26000, ["medianPrice"] = 26000, ["numListings"] = 1, ["totalVolume"] = 1, ["lastSeenTimestamp"] = ${DEMO_AGING_TS}, ["vendorSell"] = 450, ["maxStackSize"] = 1, ["depositUnit"] = 100 },
+    [8925]  = { ["name"] = "Crystal Vial", ["minBuyout"] = 680, ["secondMinBuyout"] = 700, ["medianPrice"] = 750, ["numListings"] = 60, ["totalVolume"] = 920, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 125, ["maxStackSize"] = 20, ["depositUnit"] = 50 },
+    [3713]  = { ["name"] = "Soothing Spices", ["minBuyout"] = 240, ["secondMinBuyout"] = 250, ["medianPrice"] = 280, ["numListings"] = 35, ["totalVolume"] = 420, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 40, ["maxStackSize"] = 20, ["depositUnit"] = 20 },
+    [14341] = { ["name"] = "Rune Thread", ["minBuyout"] = 5800, ["secondMinBuyout"] = 5950, ["medianPrice"] = 6200, ["numListings"] = 18, ["totalVolume"] = 240, ["lastSeenTimestamp"] = ${DEMO_AGING_TS}, ["vendorSell"] = 1250, ["maxStackSize"] = 20, ["depositUnit"] = 150 },
+    [16072] = { ["name"] = "Expert Cookbook", ["minBuyout"] = 16500, ["secondMinBuyout"] = 18000, ["medianPrice"] = 19500, ["numListings"] = 4, ["totalVolume"] = 4, ["lastSeenTimestamp"] = ${DEMO_STALE_TS}, ["vendorSell"] = 2500, ["maxStackSize"] = 1, ["depositUnit"] = 250 },
+    [1179]  = { ["name"] = "Ice Cold Milk", ["minBuyout"] = 95, ["secondMinBuyout"] = 105, ["medianPrice"] = 110, ["numListings"] = 15, ["totalVolume"] = 210, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 31, ["maxStackSize"] = 20, ["depositUnit"] = 15 },
 
     -- Vendor Shuffle (Zero-Risk Gold: AH MinBuyout < VendorSell)
-    [4304]  = { ["name"] = "Thick Leather", ["minBuyout"] = 260, ["medianPrice"] = 450, ["numListings"] = 85, ["vendorSell"] = 300, ["maxStackSize"] = 20, ["depositUnit"] = 45 },
-    [8146]  = { ["name"] = "Wicked Claw", ["minBuyout"] = 410, ["medianPrice"] = 600, ["numListings"] = 22, ["vendorSell"] = 550, ["maxStackSize"] = 20, ["depositUnit"] = 80 },
-    [14047] = { ["name"] = "Runecloth", ["minBuyout"] = 365, ["medianPrice"] = 480, ["numListings"] = 140, ["vendorSell"] = 400, ["maxStackSize"] = 20, ["depositUnit"] = 60 },
-    [8170]  = { ["name"] = "Rugged Leather", ["minBuyout"] = 445, ["medianPrice"] = 620, ["numListings"] = 64, ["vendorSell"] = 500, ["maxStackSize"] = 20, ["depositUnit"] = 75 },
+    [4304]  = { ["name"] = "Thick Leather", ["minBuyout"] = 260, ["secondMinBuyout"] = 440, ["medianPrice"] = 450, ["numListings"] = 85, ["totalVolume"] = 1240, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 300, ["maxStackSize"] = 20, ["depositUnit"] = 45 },
+    [8146]  = { ["name"] = "Wicked Claw", ["minBuyout"] = 410, ["secondMinBuyout"] = 580, ["medianPrice"] = 600, ["numListings"] = 22, ["totalVolume"] = 310, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 550, ["maxStackSize"] = 20, ["depositUnit"] = 80 },
+    [14047] = { ["name"] = "Runecloth", ["minBuyout"] = 365, ["secondMinBuyout"] = 450, ["medianPrice"] = 480, ["numListings"] = 140, ["totalVolume"] = 2600, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 400, ["maxStackSize"] = 20, ["depositUnit"] = 60 },
+    [8170]  = { ["name"] = "Rugged Leather", ["minBuyout"] = 445, ["secondMinBuyout"] = 600, ["medianPrice"] = 620, ["numListings"] = 64, ["totalVolume"] = 980, ["lastSeenTimestamp"] = ${DEMO_AGING_TS}, ["vendorSell"] = 500, ["maxStackSize"] = 20, ["depositUnit"] = 75 },
 
     -- General Market & High Deposit Risk Materials
-    [10620] = { ["name"] = "Thorium Ore", ["minBuyout"] = 2900, ["medianPrice"] = 3200, ["numListings"] = 120, ["vendorSell"] = 150, ["maxStackSize"] = 20, ["depositUnit"] = 90 },
-    [13463] = { ["name"] = "Dreamfoil", ["minBuyout"] = 4200, ["medianPrice"] = 4500, ["numListings"] = 76, ["vendorSell"] = 500, ["maxStackSize"] = 20, ["depositUnit"] = 75 },
-    [13465] = { ["name"] = "Mountain Silversage", ["minBuyout"] = 6400, ["medianPrice"] = 6900, ["numListings"] = 42, ["vendorSell"] = 550, ["maxStackSize"] = 20, ["depositUnit"] = 85 },
-    [12360] = { ["name"] = "Arcanite Bar", ["minBuyout"] = 285000, ["medianPrice"] = 298000, ["numListings"] = 14, ["vendorSell"] = 2500, ["maxStackSize"] = 20, ["depositUnit"] = 375 },
-    [13468] = { ["name"] = "Black Lotus", ["minBuyout"] = 940000, ["medianPrice"] = 995000, ["numListings"] = 5, ["vendorSell"] = 5000, ["maxStackSize"] = 10, ["depositUnit"] = 750 },
-    [7068]  = { ["name"] = "Elemental Fire", ["minBuyout"] = 34500, ["medianPrice"] = 37000, ["numListings"] = 31, ["vendorSell"] = 400, ["maxStackSize"] = 10, ["depositUnit"] = 60 },
+    [10620] = { ["name"] = "Thorium Ore", ["minBuyout"] = 2900, ["secondMinBuyout"] = 3100, ["medianPrice"] = 3200, ["numListings"] = 120, ["totalVolume"] = 2100, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 150, ["maxStackSize"] = 20, ["depositUnit"] = 90 },
+    [13463] = { ["name"] = "Dreamfoil", ["minBuyout"] = 4200, ["secondMinBuyout"] = 4400, ["medianPrice"] = 4500, ["numListings"] = 76, ["totalVolume"] = 1120, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 500, ["maxStackSize"] = 20, ["depositUnit"] = 75 },
+    [13465] = { ["name"] = "Mountain Silversage", ["minBuyout"] = 6400, ["secondMinBuyout"] = 6700, ["medianPrice"] = 6900, ["numListings"] = 42, ["totalVolume"] = 640, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 550, ["maxStackSize"] = 20, ["depositUnit"] = 85 },
+    [12360] = { ["name"] = "Arcanite Bar", ["minBuyout"] = 285000, ["secondMinBuyout"] = 292000, ["medianPrice"] = 298000, ["numListings"] = 14, ["totalVolume"] = 28, ["lastSeenTimestamp"] = ${DEMO_AGING_TS}, ["vendorSell"] = 2500, ["maxStackSize"] = 20, ["depositUnit"] = 375 },
+    [13468] = { ["name"] = "Black Lotus", ["minBuyout"] = 940000, ["secondMinBuyout"] = 980000, ["medianPrice"] = 995000, ["numListings"] = 5, ["totalVolume"] = 6, ["lastSeenTimestamp"] = ${DEMO_STALE_TS}, ["vendorSell"] = 5000, ["maxStackSize"] = 10, ["depositUnit"] = 750 },
+    [7068]  = { ["name"] = "Elemental Fire", ["minBuyout"] = 34500, ["secondMinBuyout"] = 36500, ["medianPrice"] = 37000, ["numListings"] = 31, ["totalVolume"] = 210, ["lastSeenTimestamp"] = ${DEMO_FRESH_TS}, ["vendorSell"] = 400, ["maxStackSize"] = 10, ["depositUnit"] = 60 },
   },
 }
 `;
