@@ -11,16 +11,21 @@
     <header class="top-header">
       <div>
         <h1 class="brand-title">
-          <span class="accent">WoW: Forever</span> AH Profit &amp; Deposit Risk Suite
+          <span class="accent">WoW: Forever</span>
+          <span data-i18n="brandTitleSuffix">AH Profit &amp; Deposit Risk Suite</span>
         </h1>
-        <p class="brand-subtitle">
+        <p class="brand-subtitle" data-i18n="brandSubtitle">
           Integer-copper precision, stack-split deposit risk modeling, and break-even pricing.
         </p>
       </div>
       <div class="trust-pills">
-        <span class="pill pill-emerald">100% Local &amp; Zero-Telemetry</span>
-        <span class="pill pill-gold">Integer-Copper Engine</span>
-        <span class="pill">Blizzard ToS Compliant</span>
+        <div class="segmented lang-switch" id="langSwitchGroup" role="group" aria-label="Language / Sprache">
+          <button type="button" class="seg-btn" data-lang="de">DE · Deutsch</button>
+          <button type="button" class="seg-btn active" data-lang="en">EN · English</button>
+        </div>
+        <span class="pill pill-emerald" data-i18n="pillLocalPrivacy">100% Local &amp; Zero-Telemetry</span>
+        <span class="pill pill-gold" data-i18n="pillIntegerEngine">Integer-Copper Engine</span>
+        <span class="pill" data-i18n="pillTosCompliant">Blizzard ToS Compliant</span>
       </div>
     </header>
 
@@ -29,17 +34,18 @@
       <aside class="panel">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">Batch &amp; Risk Parameters</h2>
-            <p class="panel-subtitle">All copper values calculate in &lt; 1ms locally</p>
+            <h2 class="panel-title" data-i18n="simParamsTitle">Batch &amp; Risk Parameters</h2>
+            <p class="panel-subtitle" data-i18n="simParamsSubtitle">All copper values calculate in &lt; 1ms locally</p>
           </div>
         </div>
 
         <div class="vendor-search-wrap">
-          <label for="vendorSearchInput" class="field-hint">Quick-Fill EN/DE NPC Vendor Catalog (Press / to search, ↑/↓/Enter)</label>
+          <label for="vendorSearchInput" class="field-hint" data-i18n="vendorSearchLabel">Quick-Fill EN/DE NPC Vendor Catalog (Press / to search, ↑/↓/Enter)</label>
           <input
             id="vendorSearchInput"
             type="text"
             autocomplete="off"
+            data-i18n-placeholder="vendorSearchPlaceholder"
             placeholder="Search EN/DE (e.g. Teleportationsrune, Free Action, Crystal Vial)..."
           />
           <div id="vendorAutocomplete" class="vendor-dropdown hidden" role="listbox"></div>
@@ -48,20 +54,20 @@
         <div id="vendorSourceBadge" class="vendor-source-badge hidden"></div>
 
         <div class="preset-bar">
-          <label for="presetSelect" class="field-hint">Scenario Preset</label>
+          <label for="presetSelect" class="field-hint" data-i18n="presetLabel">Scenario Preset</label>
           <select id="presetSelect"></select>
           <p id="presetDesc" class="preset-desc"></p>
         </div>
 
         <div class="control-grid">
           <div class="field field-full">
-            <label for="itemNameInput">Item Name</label>
+            <label for="itemNameInput" data-i18n="itemNameLabel">Item Name</label>
             <input id="itemNameInput" type="text" value="Rune of Teleportation" />
           </div>
 
           <div class="field">
             <label for="baseCostInput">
-              Base Cost (c)
+              <span data-i18n="baseCostLabel">Base Cost (c)</span>
               <span id="baseCostPreview" class="field-hint"></span>
             </label>
             <input id="baseCostInput" type="number" min="0" step="1" value="100" />
@@ -74,7 +80,7 @@
 
           <div class="field">
             <label for="unitBuyoutInput">
-              AH Unit Buyout (c)
+              <span data-i18n="unitBuyoutLabel">AH Unit Buyout (c)</span>
               <span id="unitBuyoutPreview" class="field-hint"></span>
             </label>
             <input id="unitBuyoutInput" type="number" min="0" step="1" value="110" />
@@ -87,46 +93,46 @@
 
           <div class="field field-full">
             <label>
-              Faction Reputation Discount
+              <span data-i18n="repDiscountLabel">Faction Reputation Discount</span>
               <span id="effectiveCostPreview" class="field-hint"></span>
             </label>
             <div class="segmented" id="repDiscountGroup" role="group" aria-label="Reputation Discount">
-              <button type="button" class="seg-btn" data-rep="0">0% Neutral</button>
-              <button type="button" class="seg-btn active" data-rep="10">10% Honored</button>
-              <button type="button" class="seg-btn" data-rep="15">15% Revered</button>
-              <button type="button" class="seg-btn" data-rep="20">20% Exalted</button>
+              <button type="button" class="seg-btn" data-rep="0" data-i18n="rep0">0% Neutral</button>
+              <button type="button" class="seg-btn active" data-rep="10" data-i18n="rep10">10% Honored</button>
+              <button type="button" class="seg-btn" data-rep="15" data-i18n="rep15">15% Revered</button>
+              <button type="button" class="seg-btn" data-rep="20" data-i18n="rep20">20% Exalted</button>
             </div>
           </div>
 
           <div class="field">
-            <label for="totalQtyInput">Total Quantity</label>
+            <label for="totalQtyInput" data-i18n="totalQtyLabel">Total Quantity</label>
             <input id="totalQtyInput" type="number" min="1" step="1" value="62" />
           </div>
 
           <div class="field">
-            <label for="maxStackInput">Max Stack Size</label>
+            <label for="maxStackInput" data-i18n="maxStackLabel">Max Stack Size</label>
             <input id="maxStackInput" type="number" min="1" step="1" value="10" />
           </div>
 
           <div class="field">
-            <label for="postingSizeInput">Target Stack Size</label>
+            <label for="postingSizeInput" data-i18n="targetStackLabel">Target Stack Size</label>
             <input id="postingSizeInput" type="number" min="1" step="1" value="10" />
           </div>
 
           <div class="field field-full">
             <label>
-              Deposit Calculation Mode
+              <span data-i18n="depositModeLabel">Deposit Calculation Mode</span>
               <span id="depositModePreview" class="field-hint"></span>
             </label>
             <div class="segmented" id="depositModeGroup" role="group" aria-label="Deposit Calculation Mode">
-              <button type="button" class="seg-btn active" data-mode="manual">Manual / Server Rule</button>
-              <button type="button" class="seg-btn" data-mode="classic_formula">Classic Formula (15% VendorSell)</button>
+              <button type="button" class="seg-btn active" data-mode="manual" data-i18n="depModeManual">Manual / Server Rule</button>
+              <button type="button" class="seg-btn" data-mode="classic_formula" data-i18n="depModeClassic">Classic Formula (15% VendorSell)</button>
             </div>
           </div>
 
           <div class="field">
             <label for="vendorSellInput">
-              Vendor Sell (c)
+              <span data-i18n="vendorSellLabel">Vendor Sell (c)</span>
               <span id="vendorSellPreview" class="field-hint"></span>
             </label>
             <input id="vendorSellInput" type="number" min="0" step="1" value="25" />
@@ -134,7 +140,7 @@
 
           <div class="field">
             <label for="depositUnitInput">
-              Deposit / Unit (c)
+              <span data-i18n="depositUnitLabel">Deposit / Unit (c)</span>
               <span id="depositUnitPreview" class="field-hint"></span>
             </label>
             <input id="depositUnitInput" type="number" min="0" step="1" value="50" />
@@ -142,37 +148,37 @@
 
           <div class="field">
             <label for="minDepositInput">
-              Min Slot Deposit (c)
+              <span data-i18n="minDepositLabel">Min Slot Deposit (c)</span>
               <span id="minDepositPreview" class="field-hint"></span>
             </label>
             <input id="minDepositInput" type="number" min="0" step="1" value="100" />
           </div>
 
           <div class="field">
-            <label for="targetRoiInput">Target ROI (%)</label>
+            <label for="targetRoiInput" data-i18n="targetRoiLabelInput">Target ROI (%)</label>
             <input id="targetRoiInput" type="number" min="0" max="5000" step="1" value="25" />
           </div>
 
           <div class="field">
-            <label>Auction House Cut</label>
+            <label data-i18n="ahCutLabel">Auction House Cut</label>
             <div class="segmented" id="ahCutGroup" role="group" aria-label="AH Cut">
-              <button type="button" class="seg-btn active" data-cut="5">5% Faction</button>
-              <button type="button" class="seg-btn" data-cut="15">15% Neutral</button>
+              <button type="button" class="seg-btn active" data-cut="5" data-i18n="ahCut5">5% Faction</button>
+              <button type="button" class="seg-btn" data-cut="15" data-i18n="ahCut15">15% Neutral</button>
             </div>
           </div>
 
           <div class="field">
-            <label>Duration Multiplier</label>
+            <label data-i18n="durationLabel">Duration Multiplier</label>
             <div class="segmented" id="durationGroup" role="group" aria-label="Duration">
-              <button type="button" class="seg-btn active" data-dur="1">12h (1x)</button>
-              <button type="button" class="seg-btn" data-dur="2">24h (2x)</button>
-              <button type="button" class="seg-btn" data-dur="4">48h (4x)</button>
+              <button type="button" class="seg-btn active" data-dur="1" data-i18n="dur1">12h (1x)</button>
+              <button type="button" class="seg-btn" data-dur="2" data-i18n="dur2">24h (2x)</button>
+              <button type="button" class="seg-btn" data-dur="4" data-i18n="dur4">48h (4x)</button>
             </div>
           </div>
 
           <div class="field field-full">
             <label for="riskPeriodsInput">
-              Risk Periods — Expirations Before Sale (<span id="riskPeriodsLabel">1</span>x)
+              <span data-i18n="riskPeriodsLabelPrefix">Risk Periods — Expirations Before Sale</span> (<span id="riskPeriodsLabel">1</span>x)
             </label>
             <input id="riskPeriodsInput" type="range" min="0" max="5" step="1" value="1" />
           </div>
@@ -184,33 +190,33 @@
         <div class="panel-header">
           <div>
             <h2 class="panel-title">
-              Financial &amp; Risk Telemetry — <span id="activeItemTitle" class="text-sky">Rune of Teleportation</span>
+              <span data-i18n="telemetryTitlePrefix">Financial &amp; Risk Telemetry —</span> <span id="activeItemTitle" class="text-sky">Rune of Teleportation</span>
             </h2>
             <p class="panel-subtitle" id="summaryHeadline"></p>
           </div>
           <div class="alert-actions">
-            <button type="button" class="btn btn-sm" id="pinActiveItemBtn" title="Pin current item to Watchlist">☆ Pin Item</button>
-            <button type="button" class="btn btn-sm" id="test61Btn">Test 61x Remainder Floor Trap</button>
-            <button type="button" class="btn btn-sm" id="reset62Btn">Reset 62x Benchmark</button>
+            <button type="button" class="btn btn-sm" id="pinActiveItemBtn" data-i18n-title="pinItemTitle" title="Pin current item to Watchlist">☆ Pin Item</button>
+            <button type="button" class="btn btn-sm" id="test61Btn" data-i18n="test61Btn">Test 61x Remainder Floor Trap</button>
+            <button type="button" class="btn btn-sm" id="reset62Btn" data-i18n="reset62Btn">Reset 62x Benchmark</button>
           </div>
         </div>
 
         <!-- Capital & Profit KPIs -->
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Capital Breakdown</div>
+            <div class="kpi-label" data-i18n="kpiCapitalTitle">Capital Breakdown</div>
             <div class="kpi-value" id="kpiLockedCapital"></div>
             <div class="kpi-sub" id="kpiCapitalSub"></div>
           </div>
 
           <div class="kpi-card" id="kpiProfit0Card">
-            <div class="kpi-label">Net Profit (0 Expirations)</div>
+            <div class="kpi-label" data-i18n="kpiProfit0Title">Net Profit (0 Expirations)</div>
             <div class="kpi-value" id="kpiNetProfit0"></div>
             <div class="kpi-sub" id="kpiProfit0Sub"></div>
           </div>
 
           <div class="kpi-card" id="kpiProfitRCard">
-            <div class="kpi-label">Net Profit (<span id="kpiRiskCountLabel">1</span>x Expiration Risk)</div>
+            <div class="kpi-label"><span data-i18n="kpiProfitRTitlePrefix">Net Profit (</span><span id="kpiRiskCountLabel">1</span><span data-i18n="kpiProfitRTitleSuffix">x Expiration Risk)</span></div>
             <div class="kpi-value" id="kpiNetProfitR"></div>
             <div class="kpi-sub" id="kpiProfitRSub"></div>
           </div>
@@ -219,22 +225,22 @@
         <!-- Break-Even & Target Pricing Strip -->
         <div class="pricing-strip">
           <div class="mini-stat">
-            <div class="mini-stat-label">Break-Even Unit (0x Risk)</div>
+            <div class="mini-stat-label" data-i18n="statBe0Title">Break-Even Unit (0x Risk)</div>
             <div class="mini-stat-value" id="statBe0Unit"></div>
             <div class="mini-stat-sub" id="statBe0Stack"></div>
           </div>
           <div class="mini-stat">
-            <div class="mini-stat-label">Break-Even Unit (<span id="beRiskLabel">1</span>x Risk)</div>
+            <div class="mini-stat-label"><span data-i18n="statBeRTitlePrefix">Break-Even Unit (</span><span id="beRiskLabel">1</span><span data-i18n="statBeRTitleSuffix">x Risk)</span></div>
             <div class="mini-stat-value text-warn" id="statBeRUnit"></div>
             <div class="mini-stat-sub" id="statBeRStack"></div>
           </div>
           <div class="mini-stat">
-            <div class="mini-stat-label">Target <span id="targetRoiLabel">25</span>% ROI Price (<span id="targetRiskLabel">1</span>x)</div>
+            <div class="mini-stat-label"><span data-i18n="statTargetTitlePrefix">Target </span><span id="targetRoiLabel">25</span><span data-i18n="statTargetTitleMid">% ROI Price (</span><span id="targetRiskLabel">1</span><span data-i18n="statTargetTitleSuffix">x)</span></div>
             <div class="mini-stat-value text-sky" id="statTargetUnit"></div>
             <div class="mini-stat-sub" id="statTargetStack"></div>
           </div>
           <div class="mini-stat">
-            <div class="mini-stat-label">Recovery Ratio</div>
+            <div class="mini-stat-label" data-i18n="statRecoveryTitle">Recovery Ratio</div>
             <div class="mini-stat-value" id="statRecoveryRatio"></div>
             <div class="mini-stat-sub" id="statRecoverySub"></div>
           </div>
@@ -244,14 +250,14 @@
         <div class="split-grid">
           <div class="split-box">
             <div class="split-box-title">
-              <span>Full Stacks</span>
+              <span data-i18n="fullStacksTitle">Full Stacks</span>
               <span id="fullStackBadge" class="badge badge-profit"></span>
             </div>
             <div class="split-meta" id="fullStackMeta"></div>
           </div>
           <div class="split-box">
             <div class="split-box-title">
-              <span>Remainder Stack</span>
+              <span data-i18n="remainderStackTitle">Remainder Stack</span>
               <span id="remainderBadge" class="badge"></span>
             </div>
             <div class="split-meta" id="remainderMeta"></div>
@@ -269,21 +275,21 @@
         <!-- Multi-Period Risk Matrix -->
         <div class="panel-header" style="margin-bottom: 10px;">
           <div>
-            <h3 class="panel-title" style="font-size: 0.95rem;">Multi-Period Risk Matrix (0x – 5x Expirations)</h3>
-            <p class="panel-subtitle">Net profit, ROI, and required break-even buyout across repeated deposit forfeitures</p>
+            <h3 class="panel-title" style="font-size: 0.95rem;" data-i18n="matrixTitle">Multi-Period Risk Matrix (0x – 5x Expirations)</h3>
+            <p class="panel-subtitle" data-i18n="matrixSubtitle">Net profit, ROI, and required break-even buyout across repeated deposit forfeitures</p>
           </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Expirations</th>
-                <th class="num">Lost Deposit</th>
-                <th class="num">Net Profit</th>
-                <th class="num">ROI %</th>
-                <th class="num">Margin %</th>
-                <th class="num">Unit Break-Even</th>
-                <th class="num">Stack Break-Even</th>
+                <th data-i18n="thExpirations">Expirations</th>
+                <th class="num" data-i18n="thLostDeposit">Lost Deposit</th>
+                <th class="num" data-i18n="thNetProfit">Net Profit</th>
+                <th class="num" data-i18n="thRoi">ROI %</th>
+                <th class="num" data-i18n="thMargin">Margin %</th>
+                <th class="num" data-i18n="thUnitBe">Unit Break-Even</th>
+                <th class="num" data-i18n="thStackBe">Stack Break-Even</th>
               </tr>
             </thead>
             <tbody id="riskMatrixBody"></tbody>
@@ -296,23 +302,23 @@
     <section class="panel cockpit-section" aria-label="SavedVariables Arbitrage Cockpit">
       <div class="panel-header">
         <div>
-          <h2 class="panel-title">SavedVariables.lua Drag-and-Drop Arbitrage Cockpit</h2>
-          <p class="panel-subtitle">
+          <h2 class="panel-title" data-i18n="cockpitTitle">SavedVariables.lua Drag-and-Drop Arbitrage Cockpit</h2>
+          <p class="panel-subtitle" data-i18n="cockpitSubtitle">
             Parsed 100% in local browser memory via HTML5 FileReader — zero uploads, zero telemetry
           </p>
         </div>
-        <div id="dbMetaBadge" class="pill">No SavedVariables loaded</div>
+        <div id="dbMetaBadge" class="pill" data-i18n="noDbLoaded">No SavedVariables loaded</div>
       </div>
 
       <div id="luaDropzone" class="dropzone" tabindex="0">
         <div>
-          <strong>Drop <code>ForeverAHProfit.lua</code> here</strong> from
+          <strong data-i18n="dropTitle">Drop</strong> <code>ForeverAHProfit.lua</code> <span data-i18n="dropFrom">here from</span>
           <code>WTF/Account/&lt;ACCOUNT&gt;/SavedVariables/ForeverAHProfit.lua</code>
         </div>
         <div class="dropzone-actions">
-          <label class="btn" for="luaFileInput">Choose ForeverAHProfit.lua</label>
+          <label class="btn" for="luaFileInput" data-i18n="chooseFileBtn">Choose ForeverAHProfit.lua</label>
           <input id="luaFileInput" type="file" accept=".lua,.txt" hidden />
-          <button type="button" class="btn btn-primary" id="loadDemoDataBtn">
+          <button type="button" class="btn btn-primary" id="loadDemoDataBtn" data-i18n="loadDemoBtn">
             Load Realistic WoW: Forever Demo Data
           </button>
         </div>
@@ -321,36 +327,36 @@
       </div>
 
       <div id="watchlistBar" class="watchlist-bar">
-        <span class="watchlist-label">★ Pinned Watchlist:</span>
+        <span class="watchlist-label" data-i18n="watchlistLabel">★ Pinned Watchlist:</span>
         <div id="watchlistItems" class="watchlist-items"></div>
       </div>
 
       <div class="cockpit-toolbar">
         <div class="tabs" id="cockpitTabs" role="tablist">
           <button type="button" class="tab-btn active" data-tab="arbitrage">
-            NPC-to-AH Arbitrage (<span id="countArbitrage">0</span>)
+            <span data-i18n="tabArbitrage">NPC-to-AH Arbitrage</span> (<span id="countArbitrage">0</span>)
           </button>
           <button type="button" class="tab-btn" data-tab="shuffle">
-            Vendor Shuffle — Zero-Risk (<span id="countShuffle">0</span>)
+            <span data-i18n="tabShuffle">Vendor Shuffle — Zero-Risk</span> (<span id="countShuffle">0</span>)
           </button>
           <button type="button" class="tab-btn" data-tab="explorer">
-            Full Market Explorer (<span id="countExplorer">0</span>)
+            <span data-i18n="tabExplorer">Full Market Explorer</span> (<span id="countExplorer">0</span>)
           </button>
           <button type="button" class="tab-btn" data-tab="catalog">
-            NPC Vendor Catalog (<span id="countCatalog">0</span>)
+            <span data-i18n="tabCatalog">NPC Vendor Catalog</span> (<span id="countCatalog">0</span>)
           </button>
         </div>
         <div class="cockpit-filters">
           <select id="catalogCategorySelect" aria-label="Filter Vendor Category">
-            <option value="ALL">All Categories</option>
-            <option value="Reagent">Reagent</option>
-            <option value="Crafting Supply">Crafting Supply</option>
-            <option value="Limited Recipe">Limited Recipe</option>
-            <option value="Limited Material">Limited Material</option>
-            <option value="Consumable">Consumable</option>
+            <option value="ALL" data-i18n="catAll">All Categories</option>
+            <option value="Reagent" data-i18n="catReagent">Reagent</option>
+            <option value="Crafting Supply" data-i18n="catCraftingSupply">Crafting Supply</option>
+            <option value="Limited Recipe" data-i18n="catLimitedRecipe">Limited Recipe</option>
+            <option value="Limited Material" data-i18n="catLimitedMaterial">Limited Material</option>
+            <option value="Consumable" data-i18n="catConsumable">Consumable</option>
           </select>
           <div class="search-box">
-            <input id="marketSearchInput" type="text" placeholder="Filter by item EN/DE name, NPC, or ID..." />
+            <input id="marketSearchInput" type="text" data-i18n-placeholder="marketSearchPlaceholder" placeholder="Filter by item EN/DE name, NPC, or ID..." />
           </div>
         </div>
       </div>
@@ -359,15 +365,15 @@
         <table>
           <thead>
             <tr>
-              <th class="sortable" data-sort="name">Item</th>
-              <th class="num sortable" data-sort="effectiveVendorBuy">Cost / Vendor Buy</th>
-              <th class="num sortable" data-sort="vendorSell">Vendor Sell</th>
-              <th class="num sortable" data-sort="minBuyout">AH Min Buyout</th>
-              <th class="num sortable" data-sort="unitNetProfit0">Net Profit / Unit</th>
-              <th class="num sortable" data-sort="roiPct0">ROI % (0x)</th>
-              <th class="num sortable" data-sort="unitBreakEven1">1x-Risk Break-Even</th>
-              <th>Verdict</th>
-              <th>Action</th>
+              <th class="sortable" data-sort="name" data-i18n="thItem">Item</th>
+              <th class="num sortable" data-sort="effectiveVendorBuy" data-i18n="thCostBuy">Cost / Vendor Buy</th>
+              <th class="num sortable" data-sort="vendorSell" data-i18n="thVendorSell">Vendor Sell</th>
+              <th class="num sortable" data-sort="minBuyout" data-i18n="thAhMin">AH Min Buyout</th>
+              <th class="num sortable" data-sort="unitNetProfit0" data-i18n="thNetProfitUnit">Net Profit / Unit</th>
+              <th class="num sortable" data-sort="roiPct0" data-i18n="thRoi0x">ROI % (0x)</th>
+              <th class="num sortable" data-sort="unitBreakEven1" data-i18n="thBe1x">1x-Risk Break-Even</th>
+              <th data-i18n="thVerdict">Verdict</th>
+              <th data-i18n="thAction">Action</th>
             </tr>
           </thead>
           <tbody id="cockpitTableBody"></tbody>
@@ -376,8 +382,8 @@
       <div id="cockpitPagination" class="pagination-bar hidden">
         <span id="paginationInfo"></span>
         <div class="alert-actions">
-          <button type="button" class="btn btn-sm" id="prevPageBtn">Previous</button>
-          <button type="button" class="btn btn-sm" id="nextPageBtn">Next</button>
+          <button type="button" class="btn btn-sm" id="prevPageBtn" data-i18n="prevBtn">Previous</button>
+          <button type="button" class="btn btn-sm" id="nextPageBtn" data-i18n="nextBtn">Next</button>
         </div>
       </div>
     </section>

@@ -10,6 +10,9 @@ Addon.version = "1.1.0"
 Addon.pendingItemInfo = {}
 
 local DEFAULT_CONFIG = {
+    -- Localization ("AUTO", "enUS", "deDE")
+    locale = "AUTO",
+
     -- Financial & Risk Engine
     repDiscountPct = 10,
     ahCutPct = 5,
@@ -243,7 +246,7 @@ local function HandleClamSlash(rawArg)
         return
     end
 
-    Addon:Print("Auto-Clam Opener: " .. (cfg.autoOpenClams and "|cff10b981ENABLED|r" or "|cfff43f5eDISABLED|r"))
+    Addon:Print(cfg.autoOpenClams and Addon:L("MSG_CLAM_ENABLED") or Addon:L("MSG_CLAM_DISABLED"))
     if Addon.TooltipAndUI and Addon.TooltipAndUI.RefreshAuctionBarStyle then
         Addon.TooltipAndUI:RefreshAuctionBarStyle()
     end
@@ -253,6 +256,30 @@ local function HandleClamSlash(rawArg)
     if cfg.autoOpenClams and Addon.AutoClam then
         Addon.AutoClam:ScanAndOpenNext(true)
     end
+end
+
+local function HandleLangSlash(rawArg)
+    local cfg = ForeverAHProfitDB.config
+    local sub = strlower(strtrim and strtrim(rawArg or "") or (rawArg or ""))
+    if sub == "" or sub == "auto" then
+        cfg.locale = "AUTO"
+    elseif sub == "en" or sub == "enus" or sub == "english" then
+        cfg.locale = "enUS"
+    elseif sub == "de" or sub == "dede" or sub == "deutsch" or sub == "german" then
+        cfg.locale = "deDE"
+    else
+        Addon:Print(Addon:L("MSG_LANG_USAGE"))
+        return
+    end
+
+    if Addon.TooltipAndUI then
+        if Addon.TooltipAndUI.InvalidateCache then Addon.TooltipAndUI:InvalidateCache() end
+        if Addon.TooltipAndUI.RefreshAuctionBarStyle then Addon.TooltipAndUI:RefreshAuctionBarStyle() end
+    end
+    if Addon.ConfigUI and Addon.ConfigUI.Refresh then
+        Addon.ConfigUI:Refresh()
+    end
+    Addon:Print(Addon:L("MSG_LANG_SET", cfg.locale))
 end
 
 local function HandleTooltipSlash(rawArg)
@@ -343,6 +370,11 @@ local function HandleSlashCommand(rawMsg)
         return
     end
 
+    if cmd == "lang" or cmd == "locale" or cmd == "sprache" then
+        HandleLangSlash(arg)
+        return
+    end
+
     if cmd == "clam" or cmd == "clams" then
         HandleClamSlash(arg)
         return
@@ -430,7 +462,7 @@ local function HandleSlashCommand(rawMsg)
         return
     end
 
-    Addon:Print("Commands: /fah config | /fah clam [on|off|scan|stats] | /fah tooltip [compact|mod] | /fah bar [lock|unlock|scale] | /fah scan | /fah stats")
+    Addon:Print("Commands: /fah config | /fah lang [auto|en|de] | /fah clam [on|off|scan|stats] | /fah tooltip [compact|mod] | /fah bar [lock|unlock|scale] | /fah scan | /fah stats")
 end
 
 local function SafeRegisterEvent(frame, evt)
@@ -511,8 +543,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if Addon.AutoClam and Addon.AutoClam.Init then
             Addon.AutoClam:Init()
         end
-        Addon:Print("Loaded v" .. Addon.version .. " (ToS-compliant, Auto-Clam: " ..
-            (ForeverAHProfitDB.config.autoOpenClams and "ON" or "OFF") .. "). Type /fah config for UI.")
+        Addon:Print(Addon:L(
+            "MSG_LOADED",
+            Addon.version,
+            ForeverAHProfitDB.config.autoOpenClams and Addon:L("ON") or Addon:L("OFF"),
+            Addon.GetEffectiveLocale and Addon:GetEffectiveLocale() or "enUS"
+        ))
     elseif event == "MERCHANT_SHOW" then
         if Addon.VendorData and Addon.VendorData.OnMerchantShow then
             Addon.VendorData:OnMerchantShow()

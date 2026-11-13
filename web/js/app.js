@@ -9,6 +9,14 @@ import {
 import { DEMO_SAVED_VARIABLES_LUA, parseSavedVariablesLua } from './luaParser.js';
 import { SIMULATOR_PRESETS } from './presets.js';
 import { VENDOR_BY_ID, VENDOR_DATABASE, searchVendorDatabase } from './vendorDatabase.js';
+import {
+  getLocale,
+  localizeCategory,
+  localizePreset,
+  localizeVerdict,
+  setLocale,
+  t,
+} from './i18n.js';
 
 const STORAGE_KEY = 'forever_ah_profit_state_v1';
 const WATCHLIST_STORAGE_KEY = 'forever_ah_profit_watchlist_v1';
@@ -24,6 +32,7 @@ function escapeHTML(str) {
 }
 
 const els = {
+  langSwitchGroup: document.getElementById('langSwitchGroup'),
   vendorSearchInput: document.getElementById('vendorSearchInput'),
   vendorAutocomplete: document.getElementById('vendorAutocomplete'),
   vendorSourceBadge: document.getElementById('vendorSourceBadge'),
@@ -258,14 +267,17 @@ function renderVendorSourceBadge() {
     : '<span class="badge badge-profit">UNLIMITED</span>';
   const batchNote =
     vendor.vendorBatchSize > 1
-      ? `<span class="field-hint">Sold in ${vendor.vendorBatchSize}x NPC stacks (${formatCopperText(vendor.vendorBatchCost)})</span>`
+      ? `<span class="field-hint">${t('soldInNpcStacks', { size: vendor.vendorBatchSize, cost: formatCopperText(vendor.vendorBatchCost) })}</span>`
       : '';
+  const primaryName = getLocale() === 'de' ? vendor.nameDE : vendor.name;
+  const altName = getLocale() === 'de' ? vendor.name : vendor.nameDE;
 
   els.vendorSourceBadge.classList.remove('hidden');
   els.vendorSourceBadge.innerHTML =
-    `${trustBadge}${supplyBadge}` +
-    `<span><strong>Where to Buy:</strong> ${escapeHTML(vendor.vendors)}</span>` +
-    `<span class="field-hint">(${escapeHTML(vendor.nameDE)} · #${vendor.itemID})</span>` +
+    `${isLive ? `<span class="badge badge-profit">${t('badgeLiveVerified')}</span>` : `<span class="badge badge-vendor">${t('badgeStaticDb')}</span>`}` +
+    `${vendor.isLimited ? `<span class="badge badge-risk">${t('badgeLimitedRespawn')}</span>` : `<span class="badge badge-profit">${t('badgeUnlimited')}</span>`}` +
+    `<span><strong>${t('whereToBuy')}</strong> ${escapeHTML(vendor.vendors)}</span>` +
+    `<span class="field-hint">(${escapeHTML(altName)} · ${escapeHTML(primaryName)} · #${vendor.itemID})</span>` +
     batchNote;
 }
 
@@ -275,7 +287,7 @@ function updatePinActiveButton() {
   const isPinned = Boolean(activeId && cockpitState.watchlistIds.includes(activeId));
   els.pinActiveItemBtn.disabled = !activeId;
   els.pinActiveItemBtn.classList.toggle('btn-primary', isPinned);
-  els.pinActiveItemBtn.textContent = isPinned ? '★ Pinned' : '☆ Pin Item';
+  els.pinActiveItemBtn.textContent = isPinned ? t('pinnedItem') : t('pinItem');
 }
 
 function toggleWatchlistItem(itemID) {
@@ -292,7 +304,7 @@ function toggleWatchlistItem(itemID) {
 function renderWatchlistBar() {
   if (!els.watchlistItems) return;
   if (cockpitState.watchlistIds.length === 0) {
-    els.watchlistItems.innerHTML = '<span class="field-hint">Click ☆ on any item to pin it here.</span>';
+    els.watchlistItems.innerHTML = `<span class="field-hint">${escapeHTML(t('watchlistEmpty'))}</span>`;
     return;
   }
 
@@ -300,7 +312,9 @@ function renderWatchlistBar() {
   for (const id of cockpitState.watchlistIds) {
     const analyzed = cockpitState.analyzedItems.find((x) => x.itemID === id);
     const vendor = VENDOR_BY_ID[id];
-    const label = analyzed?.name || vendor?.name || `Item #${id}`;
+    const displayName =
+      getLocale() === 'de' && vendor?.nameDE ? vendor.nameDE : analyzed?.name || vendor?.name;
+    const label = displayName || `Item #${id}`;
     const priceInfo =
       analyzed && analyzed.minBuyout > 0
         ? formatCopperHTML(analyzed.minBuyout, { compact: true })
@@ -311,8 +325,8 @@ function renderWatchlistBar() {
     const chip = document.createElement('span');
     chip.className = 'watchlist-chip';
     chip.innerHTML = `
-      <button type="button" class="watchlist-chip-btn" data-watch-load="${id}" title="Load into Simulator">${escapeHTML(label)} · ${priceInfo}</button>
-      <button type="button" class="watchlist-remove-btn" data-watch-remove="${id}" title="Unpin from Watchlist" aria-label="Unpin">×</button>
+      <button type="button" class="watchlist-chip-btn" data-watch-load="${id}" title="${escapeHTML(t('loadWatchTitle'))}">${escapeHTML(label)} · ${priceInfo}</button>
+      <button type="button" class="watchlist-remove-btn" data-watch-remove="${id}" title="${escapeHTML(t('unpinTitle'))}" aria-label="${escapeHTML(t('unpinTitle'))}">×</button>
     `;
     frag.appendChild(chip);
   }
@@ -322,7 +336,8 @@ function renderWatchlistBar() {
 function selectVendorItem(vendor) {
   if (!vendor) return;
   state.activeVendorItemId = vendor.itemID;
-  state.itemName = vendor.name;
+  state.activePresetId = null;
+  state.itemName = getLocale() === 'de' && vendor.nameDE ? vendor.nameDE : vendor.name;
   state.baseCost = vendor.baseCost;
   state.vendorSell = vendor.vendorSell;
   state.maxStackSize = vendor.maxStackSize;
@@ -337,16 +352,18 @@ function selectVendorItem(vendor) {
 
   els.vendorAutocomplete.classList.add('hidden');
   els.vendorSearchInput.value = `${vendor.name} (${vendor.nameDE})`;
-  els.presetDesc.textContent = `Loaded from NPC Vendor Database (${vendor.category}).`;
+  els.presetDesc.textContent = t('loadedFromVendorDb', { category: localizeCategory(vendor.category) });
   syncInputsFromState();
   render();
 }
 
 function applyPreset(presetId) {
-  const preset = SIMULATOR_PRESETS.find((p) => p.id === presetId) || SIMULATOR_PRESETS[0];
-  Object.assign(state, preset.params);
+  const rawPreset = SIMULATOR_PRESETS.find((p) => p.id === presetId) || SIMULATOR_PRESETS[0];
+  const preset = localizePreset(rawPreset);
+  Object.assign(state, rawPreset.params);
+  state.activePresetId = rawPreset.id;
   state.activeVendorItemId = presetId.startsWith('rune_teleportation') ? 17031 : null;
-  els.presetSelect.value = preset.id;
+  els.presetSelect.value = rawPreset.id;
   els.presetDesc.textContent = preset.description;
   syncInputsFromState();
   saveStateToStorage();
@@ -363,12 +380,12 @@ function render() {
   // Input previews
   els.baseCostPreview.textContent = formatCopperText(inputs.baseCost);
   els.unitBuyoutPreview.textContent = formatCopperText(inputs.unitBuyoutPrice);
-  els.effectiveCostPreview.textContent = `Effective: ${formatCopperText(effectiveUnitCost)} / unit`;
+  els.effectiveCostPreview.textContent = t('effectiveUnitPrefix', { val: formatCopperText(effectiveUnitCost) });
   els.vendorSellPreview.textContent = formatCopperText(inputs.vendorSell);
   els.depositModePreview.textContent =
     inputs.depositMode === 'classic_formula'
-      ? `Auto: 15% of ${formatCopperText(inputs.vendorSell)} = ${formatCopperText(inputs.depositUnitCost)}/u`
-      : 'Custom unit rate';
+      ? t('depModeAutoPreview', { sell: formatCopperText(inputs.vendorSell), dep: formatCopperText(inputs.depositUnitCost) })
+      : t('depModeCustomPreview');
   els.depositUnitPreview.textContent = formatCopperText(inputs.depositUnitCost);
   if (inputs.depositMode === 'classic_formula') {
     els.depositUnitInput.value = inputs.depositUnitCost;
@@ -377,74 +394,86 @@ function render() {
   els.riskPeriodsLabel.textContent = String(inputs.riskPeriods);
 
   // Header
-  els.activeItemTitle.textContent = state.itemName || 'Custom Item';
-  els.summaryHeadline.textContent =
-    `${inputs.totalQuantity} units -> ${stackSplit.totalAuctionsCreated} auctions | ` +
-    `Gross ${formatCopperText(profit.grossRevenue)} - ${inputs.ahCutPct}% Per-Stack Cut (${formatCopperText(profit.ahCut)}) = ` +
-    `Net Payout ${formatCopperText(profit.netPayout0)}`;
+  els.activeItemTitle.textContent = state.itemName || t('customItem');
+  els.summaryHeadline.textContent = t('summaryHeadline', {
+    qty: inputs.totalQuantity,
+    auctions: stackSplit.totalAuctionsCreated,
+    gross: formatCopperText(profit.grossRevenue),
+    cutPct: inputs.ahCutPct,
+    cut: formatCopperText(profit.ahCut),
+    net: formatCopperText(profit.netPayout0),
+  });
 
   // KPIs
   els.kpiLockedCapital.innerHTML = formatCopperHTML(capital.totalLockedCapital);
   els.kpiCapitalSub.innerHTML =
-    `Cost: ${formatCopperHTML(capital.totalMaterialCost, { compact: true })} + ` +
-    `Deposit: ${formatCopperHTML(capital.upfrontDeposit, { compact: true })}`;
+    `${t('capitalCostPrefix')} ${formatCopperHTML(capital.totalMaterialCost, { compact: true })} + ` +
+    `${t('capitalDepositPrefix')} ${formatCopperHTML(capital.upfrontDeposit, { compact: true })}`;
 
   els.kpiNetProfit0.innerHTML = formatCopperHTML(profit.netProfit0, { showPlus: true });
   els.kpiNetProfit0.className = `kpi-value ${profit.netProfit0 >= 0 ? 'text-profit' : 'text-loss'}`;
   els.kpiProfit0Card.className = `kpi-card ${profit.netProfit0 >= 0 ? 'is-profit' : 'is-loss'}`;
-  els.kpiProfit0Sub.textContent =
-    `ROI: ${profit.roiLabel0} | Margin: ${profit.marginPct0.toFixed(2)}% | ` +
-    `${profit.unitNetProfit0 >= 0 ? '+' : ''}${profit.unitNetProfit0.toFixed(1)}c/unit`;
+  els.kpiProfit0Sub.textContent = t('profit0Sub', {
+    roi: profit.roiLabel0,
+    margin: profit.marginPct0.toFixed(2),
+    unit: `${profit.unitNetProfit0 >= 0 ? '+' : ''}${profit.unitNetProfit0.toFixed(1)}`,
+  });
 
   els.kpiRiskCountLabel.textContent = String(inputs.riskPeriods);
   els.kpiNetProfitR.innerHTML = formatCopperHTML(profit.netProfitR, { showPlus: true });
   els.kpiNetProfitR.className = `kpi-value ${profit.netProfitR >= 0 ? 'text-profit' : 'text-loss'}`;
   els.kpiProfitRCard.className = `kpi-card ${profit.netProfitR >= 0 ? 'is-profit' : 'is-loss'}`;
-  els.kpiProfitRSub.textContent =
-    `ROI: ${profit.roiLabelR} | Lost Deposits: ${formatCopperText(inputs.riskPeriods * capital.upfrontDeposit)}`;
+  els.kpiProfitRSub.textContent = t('profitRSub', {
+    roi: profit.roiLabelR,
+    lost: formatCopperText(inputs.riskPeriods * capital.upfrontDeposit),
+  });
 
   // Break-Even & Target Strip
+  const stackPrefix = t('stackLabel', { size: inputs.targetPostingSize });
   els.statBe0Unit.innerHTML = formatCopperHTML(pricing.unitBreakEven0);
-  els.statBe0Stack.innerHTML = `Stack (${inputs.targetPostingSize}x): ${formatCopperHTML(pricing.stackBreakEven0, { compact: true })}`;
+  els.statBe0Stack.innerHTML = `${stackPrefix} ${formatCopperHTML(pricing.stackBreakEven0, { compact: true })}`;
 
   els.beRiskLabel.textContent = String(inputs.riskPeriods);
   els.statBeRUnit.innerHTML = formatCopperHTML(pricing.unitBreakEvenR);
-  els.statBeRStack.innerHTML = `Stack (${inputs.targetPostingSize}x): ${formatCopperHTML(pricing.stackBreakEvenR, { compact: true })}`;
+  els.statBeRStack.innerHTML = `${stackPrefix} ${formatCopperHTML(pricing.stackBreakEvenR, { compact: true })}`;
 
   els.targetRoiLabel.textContent = String(inputs.targetRoiPct);
   els.targetRiskLabel.textContent = String(inputs.riskPeriods);
   els.statTargetUnit.innerHTML = formatCopperHTML(pricing.unitTargetPriceR);
-  els.statTargetStack.innerHTML = `Stack (${inputs.targetPostingSize}x): ${formatCopperHTML(pricing.stackTargetPriceR, { compact: true })}`;
+  els.statTargetStack.innerHTML = `${stackPrefix} ${formatCopperHTML(pricing.stackTargetPriceR, { compact: true })}`;
 
   if (Number.isFinite(pricing.recoveryRatio)) {
     els.statRecoveryRatio.textContent = `${pricing.recoveryRatio.toFixed(2)}x`;
     els.statRecoveryRatio.className = `mini-stat-value ${pricing.recoveryRatio > 2 ? 'text-warn' : 'text-profit'}`;
-    els.statRecoverySub.textContent = 'Successful batches to recover 1 expiration';
+    els.statRecoverySub.textContent = t('recoverySubOk');
   } else {
     els.statRecoveryRatio.textContent = 'N/A';
     els.statRecoveryRatio.className = 'mini-stat-value text-loss';
-    els.statRecoverySub.textContent = 'Unprofitable even at 0 expirations';
+    els.statRecoverySub.textContent = t('recoverySubBad');
   }
 
   // Visual Stack Split
-  els.fullStackBadge.textContent = `${stackSplit.fullStacksCount} x ${stackSplit.targetPostingSize} units`;
+  els.fullStackBadge.textContent = t('fullStackUnitsBadge', {
+    count: stackSplit.fullStacksCount,
+    size: stackSplit.targetPostingSize,
+  });
   els.fullStackMeta.innerHTML =
-    `<div class="split-meta-row"><span>Deposit per Full Stack</span><span>${formatCopperHTML(stackSplit.fullStackDeposit)}</span></div>` +
-    `<div class="split-meta-row"><span>Effective Deposit / Unit</span><span>${stackSplit.fullStackUnitDeposit.toFixed(1)}c</span></div>` +
-    `<div class="split-meta-row"><span>Subtotal Deposit</span><span>${formatCopperHTML(stackSplit.fullStacksCount * stackSplit.fullStackDeposit)}</span></div>`;
+    `<div class="split-meta-row"><span>${t('depositPerFullStack')}</span><span>${formatCopperHTML(stackSplit.fullStackDeposit)}</span></div>` +
+    `<div class="split-meta-row"><span>${t('effectiveDepositPerUnit')}</span><span>${stackSplit.fullStackUnitDeposit.toFixed(1)}c</span></div>` +
+    `<div class="split-meta-row"><span>${t('subtotalDeposit')}</span><span>${formatCopperHTML(stackSplit.fullStacksCount * stackSplit.fullStackDeposit)}</span></div>`;
 
   if (stackSplit.remainderCount > 0) {
-    els.remainderBadge.textContent = `1 x ${stackSplit.remainderCount} units`;
+    els.remainderBadge.textContent = t('remainderBadgeCount', { count: stackSplit.remainderCount });
     els.remainderBadge.className = `badge ${stackSplit.hitsRemainderMinFloor ? 'badge-risk' : 'badge-arbitrage'}`;
     els.remainderMeta.innerHTML =
-      `<div class="split-meta-row"><span>Remainder Deposit</span><span>${formatCopperHTML(stackSplit.remainderStackDeposit)}</span></div>` +
-      `<div class="split-meta-row"><span>Effective Deposit / Unit</span><span>${stackSplit.remainderUnitDeposit.toFixed(1)}c</span></div>` +
-      `<div class="split-meta-row"><span>Min Floor (${formatCopperText(stackSplit.minAuctionDeposit)})</span><span>${stackSplit.hitsRemainderMinFloor ? 'PENALTY HIT' : 'Optimal'}</span></div>`;
+      `<div class="split-meta-row"><span>${t('remainderDepositLabel')}</span><span>${formatCopperHTML(stackSplit.remainderStackDeposit)}</span></div>` +
+      `<div class="split-meta-row"><span>${t('effectiveDepositPerUnit')}</span><span>${stackSplit.remainderUnitDeposit.toFixed(1)}c</span></div>` +
+      `<div class="split-meta-row"><span>${t('minFloorLabel', { floor: formatCopperText(stackSplit.minAuctionDeposit) })}</span><span>${stackSplit.hitsRemainderMinFloor ? t('penaltyHit') : t('optimalLabel')}</span></div>`;
   } else {
-    els.remainderBadge.textContent = '0 remainder';
+    els.remainderBadge.textContent = t('noRemainderBadge');
     els.remainderBadge.className = 'badge badge-profit';
     els.remainderMeta.innerHTML =
-      '<div class="split-meta-row"><span>Clean Split</span><span>Zero leftover deposit waste</span></div>';
+      `<div class="split-meta-row"><span>${t('cleanSplitLabel')}</span><span>${t('zeroRemainderWaste')}</span></div>`;
   }
 
   // Smart Risk Alert
@@ -455,14 +484,15 @@ function render() {
         100,
     );
     els.remainderAlert.classList.remove('hidden');
-    els.remainderAlertText.innerHTML =
-      `<strong>Remainder Deposit Floor Warning:</strong> Posting a partial stack of ` +
-      `<strong>${stackSplit.remainderCount}</strong> hits the ${formatCopperText(stackSplit.minAuctionDeposit)} ` +
-      `minimum deposit floor (${stackSplit.remainderUnitDeposit.toFixed(1)}c/unit, +${floorPct}% risk per unit). ` +
-      `Consider selling only full stacks or holding the remainder.`;
+    els.remainderAlertText.innerHTML = t('remainderWarningHtml', {
+      count: stackSplit.remainderCount,
+      floor: formatCopperText(stackSplit.minAuctionDeposit),
+      unitDep: stackSplit.remainderUnitDeposit.toFixed(1),
+      pct: floorPct,
+    });
     if (stackSplit.recommendedFullStackQty > 0) {
       els.snapFullStacksBtn.style.display = 'inline-flex';
-      els.snapFullStacksBtn.textContent = `Snap to Full Stacks (${stackSplit.recommendedFullStackQty})`;
+      els.snapFullStacksBtn.textContent = t('snapToFullStacks', { qty: stackSplit.recommendedFullStackQty });
     } else {
       els.snapFullStacksBtn.style.display = 'none';
     }
@@ -477,7 +507,7 @@ function render() {
       const rowCls = row.isSelected ? 'row-selected' : '';
       return `
         <tr class="${rowCls}">
-          <td><strong>${row.riskPeriods}x</strong> ${row.riskPeriods === 0 ? '(Instant Sale)' : 'Expired'}</td>
+          <td><strong>${row.riskPeriods}x</strong> ${row.riskPeriods === 0 ? t('instantSale') : t('expiredSuffix')}</td>
           <td class="num">${formatCopperHTML(row.cumulativeDepositLost)}</td>
           <td class="num ${cls}">${formatCopperHTML(row.netProfit, { showPlus: true })}</td>
           <td class="num ${cls}">${row.roiLabel}</td>
@@ -530,9 +560,9 @@ function ensureAnalyzedItems() {
 function buildItemStatusTagsHtml(item) {
   const tags = [];
   if (item.verifiedLive) {
-    tags.push('<span class="mini-tag mini-tag-live">🟢 Live Verified</span>');
+    tags.push(`<span class="mini-tag mini-tag-live">${t('badgeLiveVerified')}</span>`);
   } else {
-    tags.push('<span class="mini-tag mini-tag-static">🟡 Static DB</span>');
+    tags.push(`<span class="mini-tag mini-tag-static">${t('badgeStaticDb')}</span>`);
   }
 
   if (item.minBuyout > 0 && item.lastSeenTimestamp > 0) {
@@ -541,10 +571,10 @@ function buildItemStatusTagsHtml(item) {
     tags.push(`<span class="mini-tag ${cls}">${escapeHTML(age.badge)}</span>`);
   }
   if (item.isLowLiquidity) {
-    tags.push('<span class="mini-tag mini-tag-warn">LOW LIQUIDITY (1 listing)</span>');
+    tags.push(`<span class="mini-tag mini-tag-warn">${t('lowLiquidityTag')}</span>`);
   }
   if (item.isBaitPrice) {
-    tags.push(`<span class="mini-tag mini-tag-stale">SNIPE / BAIT (-${item.baitDiscountPct}%)</span>`);
+    tags.push(`<span class="mini-tag mini-tag-stale">${t('baitTag', { pct: item.baitDiscountPct })}</span>`);
   }
   return `<div class="row-tags">${tags.join('')}</div>`;
 }
@@ -591,14 +621,15 @@ function renderCatalogTab() {
   if (pageRows.length === 0) {
     els.cockpitPagination.classList.add('hidden');
     els.cockpitTableBody.innerHTML =
-      '<tr><td colspan="9" class="empty-state">No NPC vendor items match your filter.</td></tr>';
+      `<tr><td colspan="9" class="empty-state">${escapeHTML(t('emptyCatalog'))}</td></tr>`;
     return;
   }
 
   const frag = document.createDocumentFragment();
+  const isDE = getLocale() === 'de';
   for (const item of pageRows) {
     const tr = document.createElement('tr');
-    const supplyTag = item.isLimited ? 'LIMITED' : 'Unlimited';
+    const supplyTag = item.isLimited ? t('limitedTag') : t('unlimitedTag');
     const badgeCls = item.minBuyout > 0
       ? getVerdictBadgeClass(item.verdict)
       : (item.isLimited ? 'badge-risk' : 'badge-profit');
@@ -606,11 +637,13 @@ function renderCatalogTab() {
       ? formatCopperHTML(item.unitNetProfit0, { showPlus: true })
       : '—';
     const isPinned = cockpitState.watchlistIds.includes(item.itemID);
+    const primaryName = isDE ? item.nameDE : item.name;
+    const secondaryName = isDE ? item.name : item.nameDE;
 
     tr.innerHTML = `
       <td>
-        <strong>${escapeHTML(item.name)}</strong>
-        <div class="field-hint">${escapeHTML(item.nameDE)} · #${item.itemID} · Stack ${item.maxStackSize}${item.vendorBatchSize > 1 ? ` · NPC Batch ${item.vendorBatchSize}x` : ''}</div>
+        <strong>${escapeHTML(primaryName)}</strong>
+        <div class="field-hint">${escapeHTML(secondaryName)} · #${item.itemID} · Stack ${item.maxStackSize}${item.vendorBatchSize > 1 ? t('npcBatchTag', { size: item.vendorBatchSize }) : ''}</div>
         <div class="field-hint">${supplyTag}: ${escapeHTML(item.vendors)}</div>
         ${buildItemStatusTagsHtml(item)}
       </td>
@@ -620,12 +653,12 @@ function renderCatalogTab() {
       <td class="num ${item.unitNetProfit0 >= 0 ? 'text-profit' : 'text-loss'}">${profitHtml}</td>
       <td class="num">${escapeHTML(item.roiLabel0)}</td>
       <td class="num">${item.unitBreakEven1 > 0 ? formatCopperHTML(item.unitBreakEven1) : '—'}</td>
-      <td><span class="badge ${badgeCls}">${escapeHTML(item.verdict)}</span></td>
+      <td><span class="badge ${badgeCls}">${escapeHTML(localizeVerdict(item.verdict))}</span></td>
       <td>
         <div class="action-cell">
-          <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${item.itemID}" title="Pin to Watchlist">${isPinned ? '★' : '☆'}</button>
+          <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${item.itemID}" title="${escapeHTML(t('pinTitle'))}">${isPinned ? '★' : '☆'}</button>
           <button type="button" class="btn btn-sm simulate-vendor-btn" data-item-id="${item.itemID}">
-            Simulate
+            ${escapeHTML(t('simulateBtn'))}
           </button>
         </div>
       </td>
@@ -637,7 +670,13 @@ function renderCatalogTab() {
   if (enriched.length > PAGE_SIZE) {
     els.cockpitPagination.classList.remove('hidden');
     const endIdx = Math.min(enriched.length, startIdx + pageRows.length);
-    els.paginationInfo.textContent = `Showing ${startIdx + 1}–${endIdx} of ${enriched.length} vendor items (Page ${cockpitState.currentPage} / ${totalPages})`;
+    els.paginationInfo.textContent = t('paginationCatalog', {
+      start: startIdx + 1,
+      end: endIdx,
+      total: enriched.length,
+      page: cockpitState.currentPage,
+      pages: totalPages,
+    });
     els.prevPageBtn.disabled = cockpitState.currentPage <= 1;
     els.nextPageBtn.disabled = cockpitState.currentPage >= totalPages;
   } else {
@@ -659,7 +698,7 @@ function renderCockpit() {
     }
     els.cockpitPagination.classList.add('hidden');
     els.cockpitTableBody.innerHTML =
-      '<tr><td colspan="9" class="empty-state">Drop your <code>ForeverAHProfit.lua</code> SavedVariables file above, click <strong>Load Realistic WoW: Forever Demo Data</strong>, or switch to the <strong>NPC Vendor Catalog</strong> tab.</td></tr>';
+      `<tr><td colspan="9" class="empty-state">${t('emptyNoDb')}</td></tr>`;
     return;
   }
 
@@ -709,7 +748,7 @@ function renderCockpit() {
   if (rows.length === 0) {
     els.cockpitPagination.classList.add('hidden');
     els.cockpitTableBody.innerHTML =
-      '<tr><td colspan="9" class="empty-state">No matching items in this view.</td></tr>';
+      `<tr><td colspan="9" class="empty-state">${escapeHTML(t('emptyView'))}</td></tr>`;
     return;
   }
 
@@ -719,6 +758,7 @@ function renderCockpit() {
   const pageRows = rows.slice(startIdx, startIdx + PAGE_SIZE);
 
   const frag = document.createDocumentFragment();
+  const isDE = getLocale() === 'de';
   for (let i = 0; i < pageRows.length; i += 1) {
     const item = pageRows[i];
     const displayProfit = item.isVendorShuffle ? item.vendorShuffleUnitProfit : item.unitNetProfit0;
@@ -726,21 +766,22 @@ function renderCockpit() {
     const costDisplay =
       item.vendorBuy > 0
         ? formatCopperHTML(item.effectiveVendorBuy)
-        : `<span class="field-hint">${formatCopperHTML(item.vendorSell)} (Floor)</span>`;
+        : `<span class="field-hint">${formatCopperHTML(item.vendorSell)} ${t('floorTag')}</span>`;
     const roiDisplay = item.isVendorShuffle
-      ? '<span class="text-profit">Instant</span>'
+      ? `<span class="text-profit">${t('instantLabel')}</span>`
       : `<span class="${item.roiPct0 >= 0 ? 'text-profit' : 'text-loss'}">${escapeHTML(item.roiLabel0)}</span>`;
 
     const vendorLine = item.vendors
-      ? `<div class="field-hint">${item.isLimited ? 'LIMITED' : 'Unlimited'}: ${escapeHTML(item.vendors)}</div>`
+      ? `<div class="field-hint">${item.isLimited ? t('limitedTag') : t('unlimitedTag')}: ${escapeHTML(item.vendors)}</div>`
       : '';
     const isPinned = cockpitState.watchlistIds.includes(item.itemID);
+    const displayName = isDE && item.nameDE ? item.nameDE : item.name;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
-        <strong>${escapeHTML(item.name)}</strong>
-        <div class="field-hint">#${item.itemID} · Stack ${item.maxStackSize}${item.isLimited ? ' · Limited' : ''}</div>
+        <strong>${escapeHTML(displayName)}</strong>
+        <div class="field-hint">#${item.itemID} · Stack ${item.maxStackSize}${item.isLimited ? ` · ${t('limitedTag')}` : ''}</div>
         ${vendorLine}
         ${buildItemStatusTagsHtml(item)}
       </td>
@@ -750,12 +791,12 @@ function renderCockpit() {
       <td class="num ${profitCls}">${formatCopperHTML(displayProfit, { showPlus: true })}</td>
       <td class="num">${roiDisplay}</td>
       <td class="num">${formatCopperHTML(item.unitBreakEven1)}</td>
-      <td><span class="badge ${getVerdictBadgeClass(item.verdict)}">${escapeHTML(item.verdict)}</span></td>
+      <td><span class="badge ${getVerdictBadgeClass(item.verdict)}">${escapeHTML(localizeVerdict(item.verdict))}</span></td>
       <td>
         <div class="action-cell">
-          <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${item.itemID}" title="Pin to Watchlist">${isPinned ? '★' : '☆'}</button>
+          <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${item.itemID}" title="${escapeHTML(t('pinTitle'))}">${isPinned ? '★' : '☆'}</button>
           <button type="button" class="btn btn-sm simulate-item-btn" data-item-id="${item.itemID}">
-            Simulate
+            ${escapeHTML(t('simulateBtn'))}
           </button>
         </div>
       </td>
@@ -768,7 +809,13 @@ function renderCockpit() {
   if (rows.length > PAGE_SIZE) {
     els.cockpitPagination.classList.remove('hidden');
     const endIdx = Math.min(rows.length, startIdx + pageRows.length);
-    els.paginationInfo.textContent = `Showing ${startIdx + 1}–${endIdx} of ${rows.length} items (Page ${cockpitState.currentPage} / ${totalPages})`;
+    els.paginationInfo.textContent = t('paginationItems', {
+      start: startIdx + 1,
+      end: endIdx,
+      total: rows.length,
+      page: cockpitState.currentPage,
+      pages: totalPages,
+    });
     els.prevPageBtn.disabled = cockpitState.currentPage <= 1;
     els.nextPageBtn.disabled = cockpitState.currentPage >= totalPages;
   } else {
@@ -780,33 +827,85 @@ function loadLuaText(luaText, sourceLabel) {
   try {
     const parsed = parseSavedVariablesLua(luaText);
     cockpitState.parsedDB = parsed;
+    cockpitState.lastSourceLabel = sourceLabel;
     cockpitState.analysisSig = '';
     cockpitState.currentPage = 1;
 
     const realm = parsed.meta.realm || 'Local Export';
     const scanned = parsed.meta.totalAuctionsScanned
-      ? ` · ${Number(parsed.meta.totalAuctionsScanned).toLocaleString()} auctions`
+      ? ` · ${t('auctionsLabel', { count: Number(parsed.meta.totalAuctionsScanned).toLocaleString() })}`
       : '';
     els.dbMetaBadge.textContent = `${realm} (${parsed.items.length} items${scanned})`;
     els.dbMetaBadge.className = 'pill pill-emerald';
-    els.parseStatus.textContent = `Loaded ${parsed.items.length} items from ${sourceLabel} in local memory.`;
+    els.parseStatus.textContent = t('loadedItemsStatus', { count: parsed.items.length, source: sourceLabel });
     els.parseErrorBanner.classList.add('hidden');
     els.parseErrorBanner.textContent = '';
     renderCockpit();
   } catch (err) {
     els.parseStatus.textContent = '';
-    els.parseErrorBanner.textContent = `SavedVariables Parse Error (${sourceLabel}): ${err.message}`;
+    els.parseErrorBanner.textContent = t('parseErrorPrefix', { source: sourceLabel, msg: err.message });
     els.parseErrorBanner.classList.remove('hidden');
   }
 }
 
-function initEvents() {
-  for (const preset of SIMULATOR_PRESETS) {
+function populatePresetDropdown() {
+  const prevVal = state.activePresetId || els.presetSelect.value || SIMULATOR_PRESETS[0].id;
+  els.presetSelect.replaceChildren();
+  for (const rawPreset of SIMULATOR_PRESETS) {
+    const p = localizePreset(rawPreset);
     const opt = document.createElement('option');
-    opt.value = preset.id;
-    opt.textContent = preset.label;
+    opt.value = p.id;
+    opt.textContent = p.label;
     els.presetSelect.appendChild(opt);
   }
+  els.presetSelect.value = prevVal;
+}
+
+function applyTranslationsToDOM() {
+  const loc = getLocale();
+  document.documentElement.lang = loc;
+  setSegmentedActive(els.langSwitchGroup, 'lang', loc);
+
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+
+  populatePresetDropdown();
+  if (state.activePresetId) {
+    const rawPreset = SIMULATOR_PRESETS.find((p) => p.id === state.activePresetId);
+    if (rawPreset) els.presetDesc.textContent = localizePreset(rawPreset).description;
+  }
+
+  if (cockpitState.parsedDB) {
+    const parsed = cockpitState.parsedDB;
+    const realm = parsed.meta.realm || 'Local Export';
+    const scanned = parsed.meta.totalAuctionsScanned
+      ? ` · ${t('auctionsLabel', { count: Number(parsed.meta.totalAuctionsScanned).toLocaleString() })}`
+      : '';
+    els.dbMetaBadge.textContent = `${realm} (${parsed.items.length} items${scanned})`;
+    els.parseStatus.textContent = t('loadedItemsStatus', {
+      count: parsed.items.length,
+      source: cockpitState.lastSourceLabel || 'SavedVariables',
+    });
+  }
+}
+
+function initEvents() {
+  els.langSwitchGroup.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn || !btn.dataset.lang) return;
+    setLocale(btn.dataset.lang);
+    applyTranslationsToDOM();
+    render();
+  });
+
+  populatePresetDropdown();
 
   els.presetSelect.addEventListener('change', (e) => applyPreset(e.target.value));
 
@@ -959,7 +1058,7 @@ function initEvents() {
     const reader = new FileReader();
     reader.onload = (ev) => loadLuaText(String(ev.target?.result || ''), file.name);
     reader.onerror = () => {
-      els.parseErrorBanner.textContent = `Could not read file "${file.name}".`;
+      els.parseErrorBanner.textContent = t('readErrorPrefix', { name: file.name });
       els.parseErrorBanner.classList.remove('hidden');
     };
     reader.readAsText(file);
@@ -1087,7 +1186,7 @@ function initEvents() {
     if (hits.length === 0) {
       els.vendorAutocomplete.classList.remove('hidden');
       els.vendorAutocomplete.innerHTML =
-        '<div class="vendor-option"><span>No matching EN/DE vendor items found.</span></div>';
+        `<div class="vendor-option"><span>${escapeHTML(t('noMatchingVendorAutocomplete'))}</span></div>`;
       return;
     }
 
@@ -1097,10 +1196,13 @@ function initEvents() {
       btn.type = 'button';
       btn.className = idx === 0 ? 'vendor-option highlighted' : 'vendor-option';
       btn.dataset.itemId = String(v.itemID);
+      const isDE = getLocale() === 'de';
+      const primary = isDE ? v.nameDE : v.name;
+      const secondary = isDE ? v.name : v.nameDE;
       btn.innerHTML = `
         <div>
-          <strong>${escapeHTML(v.name)}</strong> <span class="field-hint">(${escapeHTML(v.nameDE)})</span>
-          <div class="vendor-option-sub">${v.isLimited ? 'LIMITED' : 'Unlimited'} · ${escapeHTML(v.vendors)}</div>
+          <strong>${escapeHTML(primary)}</strong> <span class="field-hint">(${escapeHTML(secondary)})</span>
+          <div class="vendor-option-sub">${v.isLimited ? t('limitedTag') : t('unlimitedTag')} · ${escapeHTML(v.vendors)}</div>
         </div>
         <div class="num">${formatCopperHTML(v.baseCost)}</div>
       `;
@@ -1169,8 +1271,9 @@ function initEvents() {
 }
 
 initEvents();
+applyTranslationsToDOM();
 if (loadStateFromStorage()) {
-  els.presetDesc.textContent = 'Restored your last local simulator session.';
+  els.presetDesc.textContent = t('restoredSessionDesc');
   syncInputsFromState();
   render();
 } else {

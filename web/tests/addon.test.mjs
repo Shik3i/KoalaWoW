@@ -4,6 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticServer } from '../server.mjs';
+import {
+  getLocale,
+  getSupportedLocales,
+  localizeVerdict,
+  registerLocale,
+  setLocale,
+  t,
+} from '../js/i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -23,6 +31,7 @@ test('ForeverAHProfit.toc declares SavedVariables and references existing Lua fi
 
   assert.deepEqual(luaFiles, [
     'Core.lua',
+    'Locales.lua',
     'VendorData.lua',
     'Calculator.lua',
     'Scanner.lua',
@@ -39,6 +48,7 @@ test('ForeverAHProfit.toc declares SavedVariables and references existing Lua fi
 test('all Lua files use addon namespace and contain no leaked global definitions', () => {
   const files = [
     'Core.lua',
+    'Locales.lua',
     'VendorData.lua',
     'Calculator.lua',
     'Scanner.lua',
@@ -107,6 +117,33 @@ test('TooltipAndUI.lua and ConfigUI.lua expose full functional and UI customizat
   assert.match(tooltipUI, /RefreshAuctionBarStyle/);
   assert.match(configUI, /ConfigUI:Toggle/);
   assert.match(configUI, /ResetConfigToDefaults/);
+});
+
+test('extensible DE/EN localization works in both Lua Locales.lua and web/js/i18n.js', () => {
+  const localesLua = fs.readFileSync(path.join(ADDON_DIR, 'Locales.lua'), 'utf8');
+  assert.match(localesLua, /function Addon:RegisterLocale\(/);
+  assert.match(localesLua, /function Addon:L\(/);
+  assert.match(localesLua, /Addon:RegisterLocale\("enUS"/);
+  assert.match(localesLua, /Addon:RegisterLocale\("deDE"/);
+
+  setLocale('en');
+  assert.equal(getLocale(), 'en');
+  assert.equal(t('simParamsTitle'), 'Batch & Risk Parameters');
+  assert.equal(localizeVerdict('NPC ARBITRAGE'), 'NPC ARBITRAGE');
+
+  setLocale('de');
+  assert.equal(getLocale(), 'de');
+  assert.equal(t('simParamsTitle'), 'Batch- & Risikoparameter');
+  assert.equal(localizeVerdict('NPC ARBITRAGE'), 'HÄNDLER-ARBITRAGE');
+
+  // Verify extensibility & automatic English fallback
+  registerLocale('es', { simParamsTitle: 'Parámetros de Lote y Riesgo' });
+  assert.ok(getSupportedLocales().includes('es'));
+  setLocale('es');
+  assert.equal(t('simParamsTitle'), 'Parámetros de Lote y Riesgo');
+  assert.equal(t('tabCatalog'), 'NPC Vendor Catalog');
+
+  setLocale('en');
 });
 
 test('web static server serves index.html and ES modules with 200 OK', async () => {

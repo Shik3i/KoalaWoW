@@ -19,13 +19,27 @@ AutoClam.CLAM_CATALOG = {
 }
 
 AutoClam.PEARL_CATALOG = {
-    [5498] = "Small Lustrous Pearl",
-    [5500] = "Iridescent Pearl",
-    [7971] = "Black Pearl",
-    [13926] = "Golden Pearl",
-    [24478] = "Jaggal Pearl",
-    [24479] = "Shadow Pearl",
+    [5498] = { name = "Small Lustrous Pearl", nameDE = "Kleine schimmernde Perle" },
+    [5500] = { name = "Iridescent Pearl", nameDE = "Schillernde Perle" },
+    [7971] = { name = "Black Pearl", nameDE = "Schwarze Perle" },
+    [13926] = { name = "Golden Pearl", nameDE = "Goldene Perle" },
+    [24478] = { name = "Jaggal Pearl", nameDE = "Jaggalperle" },
+    [24479] = { name = "Shadow Pearl", nameDE = "Schattenperle" },
 }
+
+local function GetLocalizedPearlName(itemID)
+    local p = AutoClam.PEARL_CATALOG[itemID]
+    if not p then
+        return "Pearl #" .. tostring(itemID)
+    end
+    if type(p) == "table" then
+        if Addon.IsGerman and Addon:IsGerman() and p.nameDE then
+            return p.nameDE
+        end
+        return p.name
+    end
+    return tostring(p)
+end
 
 local function GetNowSec()
     if GetTime then
@@ -204,7 +218,7 @@ function AutoClam:ScanAndOpenNext(forceManual)
 
     if not safe then
         if forceManual and reason == "blocking_window" then
-            Addon:Print("Close Merchant/AH/Bank/Mail before opening clams.")
+            Addon:Print(Addon:L("MSG_CLAM_BLOCKED_WINDOW"))
         end
         return false
     end
@@ -218,7 +232,7 @@ function AutoClam:ScanAndOpenNext(forceManual)
     local minFree = cfg.clamMinFreeSlots or 1
     if GetFreeNormalSlots() < minFree then
         if forceManual then
-            Addon:Print(format("Paused Auto-Clam: need at least %d free bag slot(s) for pearls.", minFree))
+            Addon:Print(Addon:L("MSG_CLAM_NO_SLOTS", minFree))
         end
         return false
     end
@@ -239,9 +253,8 @@ function AutoClam:ScanAndOpenNext(forceManual)
                 end
 
                 if cfg.clamAnnounceOpen then
-                    local info = self.CLAM_CATALOG[itemID]
-                    local label = itemLink or (info and info.name) or ("Item #" .. itemID)
-                    Addon:Print("Opening clam: " .. label)
+                    local label = itemLink or (Addon.GetLocalizedClamName and Addon:GetLocalizedClamName(itemID)) or ("Item #" .. itemID)
+                    Addon:Print(Addon:L("MSG_CLAM_OPENING", label))
                 end
 
                 UseBagSlot(bag, slot)
@@ -281,9 +294,9 @@ function AutoClam:OnLootReady()
                 local priceNote = (ahEntry and ahEntry.minBuyout and ahEntry.minBuyout > 0)
                     and (" | AH: " .. Addon:FormatCopper(ahEntry.minBuyout))
                     or ""
-                Addon:Print(format(
-                    "|cff10b981[PEARL DROP!]|r %s%s",
-                    link or self.PEARL_CATALOG[itemID],
+                Addon:Print(Addon:L(
+                    "MSG_PEARL_DROP",
+                    link or GetLocalizedPearlName(itemID),
                     priceNote
                 ))
             end

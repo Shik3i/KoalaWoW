@@ -6,6 +6,7 @@
 ## SavedVariables: ForeverAHProfitDB
 
 Core.lua
+Locales.lua
 VendorData.lua
 Calculator.lua
 Scanner.lua
