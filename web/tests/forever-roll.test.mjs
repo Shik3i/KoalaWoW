@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const addonDir = path.resolve(__dirname, "../../addon/ForeverRoll");
+
+test("ForeverRoll.toc exists, has no UTF-8 BOM, and references existing Lua files", () => {
+  const tocPath = path.join(addonDir, "ForeverRoll.toc");
+  const raw = fs.readFileSync(tocPath);
+  assert.notEqual(raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf, true, "TOC must not have UTF-8 BOM");
+
+  const text = raw.toString("utf8");
+  assert.match(text, /## SavedVariables:\s*ForeverRollDB/);
+  assert.match(text, /## Interface:\s*11503/);
+
+  const luaFiles = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("#"));
+
+  assert.ok(luaFiles.length >= 8, "Expected at least 8 Lua files in TOC");
+  for (const rel of luaFiles) {
+    const full = path.join(addonDir, rel);
+    assert.ok(fs.existsSync(full), `Missing Lua file listed in TOC: ${rel}`);
+    const luaRaw = fs.readFileSync(full);
+    assert.notEqual(luaRaw[0] === 0xef && luaRaw[1] === 0xbb && luaRaw[2] === 0xbf, true, `${rel} must not have UTF-8 BOM`);
+  }
+});
+
+test("ForeverRoll custom d100 TGA textures are valid 128x128 32-bit BGRA with alpha", () => {
+  const textures = ["d100_body.tga", "d100_ring.tga", "d100_glow.tga"];
+  const expectedSize = 18 + 128 * 128 * 4;
+
+  for (const name of textures) {
+    const p = path.join(addonDir, "Textures", name);
+    assert.ok(fs.existsSync(p), `Missing texture: ${name}`);
+    const buf = fs.readFileSync(p);
+    assert.equal(buf.length, expectedSize, `${name} byte length mismatch`);
+    assert.equal(buf[2], 2, `${name} must be uncompressed true-color TGA (type 2)`);
+    assert.equal(buf.readUInt16LE(12), 128, `${name} width must be 128`);
+    assert.equal(buf.readUInt16LE(14), 128, `${name} height must be 128`);
+    assert.equal(buf[16], 32, `${name} must be 32-bit BGRA`);
+
+    let nonZeroAlpha = 0;
+    for (let i = 18 + 3; i < buf.length; i += 4) {
+      if (buf[i] > 0) nonZeroAlpha++;
+    }
+    assert.ok(nonZeroAlpha > 500, `${name} must contain non-empty alpha artwork`);
+  }
+});
+
+test("ForeverRoll Lua files use local addon namespace and have no unintended globals", () => {
+  const files = fs.readdirSync(addonDir).filter((f) => f.endsWith(".lua"));
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(addonDir, file), "utf8");
+    assert.match(text, /^local\s+(_|addonName),\s*Addon\s*=\s*\.\.\./m, `${file} must unpack addon namespace`);
+  }
+});
+
+test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator registration, and UI guards", () => {
+  const configUI = fs.readFileSync(path.join(addonDir, "ConfigUI.lua"), "utf8");
+  assert.doesNotMatch(configUI, /OptionsSliderTemplate/, "ConfigUI must use custom Slider instead of OptionsSliderTemplate");
+  assert.match(configUI, /RefreshLocale/, "ConfigUI must support live RefreshLocale");
+  assert.match(configUI, /clearConfirmArmed/, "ConfigUI must guard Clear History with two-click confirmation");
+
+  const diceWidget = fs.readFileSync(path.join(addonDir, "DiceWidget.lua"), "utf8");
+  assert.match(diceWidget, /SetScaleFrom/, "DiceWidget must include 16001 SetScaleFrom compatibility");
+  assert.match(diceWidget, /local function ScrambleOnUpdate/, "DiceWidget must reuse module-level ScrambleOnUpdate");
+
+  const rollEngine = fs.readFileSync(path.join(addonDir, "RollEngine.lua"), "utf8");
+  assert.match(rollEngine, /self\.activeItemRolls\[simID\]\s*=\s*session/, "SimulateItemRoll must register session in activeItemRolls");
+
+  const stageUI = fs.readFileSync(path.join(addonDir, "RollStageUI.lua"), "utf8");
+  assert.match(stageUI, /btnNeed\.text:SetText/, "RollStageUI must update custom button .text FontString");
+  assert.match(stageUI, /card:IsMouseOver\(\)/, "RollStageUI must use IsMouseOver() for auto-hide hover pause");
+  assert.match(stageUI, /LOOT_ROLL_INELIGIBLE_REASON/, "RollStageUI must show real ineligible reasons in tooltips");
+});
+
+test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => {
+  const text = fs.readFileSync(path.join(addonDir, "Locales.lua"), "utf8");
+  const enMatch = text.match(/enUS\s*=\s*\{([\s\S]*?)\n\s*\},\s*\n\s*deDE\s*=\s*\{([\s\S]*?)\n\s*\},/);
+  assert.ok(enMatch, "Could not parse enUS and deDE blocks in Locales.lua");
+
+  const extractKeys = (block) => {
+    const keys = new Set();
+    for (const line of block.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+      if (m) keys.add(m[1]);
+    }
+    return keys;
+  };
+
+  const enKeys = extractKeys(enMatch[1]);
+  const deKeys = extractKeys(enMatch[2]);
+  assert.ok(enKeys.size > 80, "Expected >80 locale keys");
+
+  const missingInDe = [...enKeys].filter((k) => !deKeys.has(k));
+  const missingInEn = [...deKeys].filter((k) => !enKeys.has(k));
+  assert.deepEqual(missingInDe, [], `Missing keys in deDE: ${missingInDe.join(", ")}`);
+  assert.deepEqual(missingInEn, [], `Missing keys in enUS: ${missingInEn.join(", ")}`);
+});

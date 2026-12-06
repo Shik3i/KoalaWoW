@@ -21,6 +21,11 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
    - Default **ON** with strict interaction safety guards (pauses in combat or when Merchant/AH/Bank/Mail/Trade/Profession frames are open) and double-loot deduplication.
    - Draggable Mini-HUD widget, selectable funny persona themes (*Shut the Clam Up!*, *Silence of the Clams*, *Clam Slam*, *Clamageddon*, *Mother of Pearl!*, *Shuck Around & Find Out*), and toggleable pun mode.
 
+4. **`/addon/ForeverRoll` — Animated d100 Roll Stage & Dungeon Loot History (DE/EN)**
+   - Full replacement for Blizzard's default Need/Greed/Disenchant/Pass roll frames with custom animated d100 dice (`AnimationGroup` + custom 128×128 `.tga` textures).
+   - Tracks item rolls, `/roll` custom ranges, automatic **Deathroll** chains, and direct dungeon loot grouped per instance run (`/fr`, `/froll`, `/foreverroll`, `/rolls`).
+   - Includes a 3-tab History & Statistics browser, a 4-tab customization UI (themes, scale, alpha, animation speed, sounds, position), and solo test simulators.
+
 ---
 
 ## Architecture

@@ -1,0 +1,17 @@
+## Interface: 11503, 16001
+## Title: |cff34d399ForeverRoll|r — Animated Loot & Dice Tracker
+## Title-deDE: |cff34d399ForeverRoll|r — Animierter Loot- & Würfel-Tracker
+## Notes: Animated d100 roll stage, full Blizzard roll-frame replacement, Deathroll tracker, dungeon loot history, and deep customization for WoW: Forever.
+## Notes-deDE: Animiertes d100-Roll-Overlay, kompletter Ersatz der Blizzard-Rollfenster, Deathroll-Tracker, Dungeon-Loot-Historie und umfangreiche Anpassung für WoW: Forever.
+## Author: KoalaWoW Team
+## Version: 1.0.0
+## SavedVariables: ForeverRollDB
+
+Locales.lua
+Core.lua
+History.lua
+RollEngine.lua
+DiceWidget.lua
+RollStageUI.lua
+HistoryUI.lua
+ConfigUI.lua
