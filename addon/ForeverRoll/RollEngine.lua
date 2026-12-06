@@ -230,6 +230,9 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
     if Addon.History then
         Addon.History:RecordItemRoll(session)
     end
+    if Addon.PartyTracker then
+        Addon.PartyTracker:RecordItemRollResult(session)
+    end
 
     if session.winner == Addon:GetPlayerName() then
         Addon:PlayRollSound("WIN")
@@ -439,6 +442,9 @@ function RollEngine:OnChatMsgLoot(msg)
             if itemLink and Addon.History then
                 local itemName, _, quality, _, _, _, _, _, _, texture = GetItemInfo and GetItemInfo(itemLink)
                 Addon.History:RecordDirectLoot(player, itemLink, itemName or itemLink, quality or 1, texture, count)
+                if Addon.PartyTracker then
+                    Addon.PartyTracker:RecordDirectLoot(player)
+                end
                 return
             end
         end
@@ -757,17 +763,20 @@ if eventFrame then
             InitPatterns()
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:EnsureActiveRun() end
+            if Addon.PartyTracker then Addon.PartyTracker:Initialize() end
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
             if Addon.HistoryUI then Addon.HistoryUI:Initialize() end
             if Addon.ConfigUI then Addon.ConfigUI:Initialize() end
         elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:OnZoneOrInstanceChanged() end
+            if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
         elseif event == "GROUP_ROSTER_UPDATE" then
             if Addon.History then
                 local run = Addon.History:EnsureActiveRun()
                 Addon.History:UpdateRunRoster(run)
             end
+            if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
         elseif event == "ENCOUNTER_END" then
             if Addon.History then
                 Addon.History:OnEncounterEnd(arg2, arg5 == 1)

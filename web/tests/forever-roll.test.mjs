@@ -78,6 +78,14 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
   assert.match(stageUI, /btnNeed\.text:SetText/, "RollStageUI must update custom button .text FontString");
   assert.match(stageUI, /card:IsMouseOver\(\)/, "RollStageUI must use IsMouseOver() for auto-hide hover pause");
   assert.match(stageUI, /LOOT_ROLL_INELIGIBLE_REASON/, "RollStageUI must show real ineligible reasons in tooltips");
+
+  const toc = fs.readFileSync(path.join(addonDir, "ForeverRoll.toc"), "utf8");
+  assert.match(toc, /^PartyTracker\.lua$/m, "ForeverRoll.toc must load PartyTracker.lua");
+
+  const partyTracker = fs.readFileSync(path.join(addonDir, "PartyTracker.lua"), "utf8");
+  assert.match(partyTracker, /wasInGroup/, "PartyTracker must track wasInGroup for auto-reset on new party");
+  assert.match(partyTracker, /PartyMemberFrame/, "PartyTracker must support Classic PartyMemberFrame");
+  assert.match(partyTracker, /CompactPartyFrameMember/, "PartyTracker must support CompactPartyFrameMember");
 });
 
 test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => {

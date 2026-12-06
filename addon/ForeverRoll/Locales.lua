@@ -138,6 +138,29 @@ local LOCALES = {
         BTN_TEST_DEATHROLL = "Simulate Deathroll",
         BTN_OPEN_HISTORY = "Open History Browser",
 
+        -- Config: Party Member Counters
+        SEC_PARTY_COUNTERS = "Party Frame Counters (Auto-Reset per Party)",
+        CFG_SHOW_PARTY_COUNTERS = "Show Counter Badges on Party Frames",
+        CFG_SHOW_PARTY_COUNTERS_TT = "Shows wins and Need/Greed/Pass % next to each party member frame.",
+        CFG_SHOW_PLAYER_COUNTER = "Also Show Counter on Own Player Frame",
+        CFG_SHOW_PLAYER_COUNTER_TT = "Displays your own session win/roll badge next to PlayerFrame while in a party.",
+        CFG_PARTY_SIDE = "Badge Side",
+        CFG_PARTY_SIDE_TT = "Places party counter badges on the right or left side of each unit frame.",
+        SIDE_RIGHT = "Right",
+        SIDE_LEFT = "Left",
+        CFG_PARTY_OFFSET_X = "Party Badge Offset X",
+        CFG_PARTY_OFFSET_X_TT = "Horizontal offset relative to the party unit frame.",
+        CFG_PARTY_OFFSET_Y = "Party Badge Offset Y",
+        CFG_PARTY_OFFSET_Y_TT = "Vertical offset relative to the party unit frame.",
+        BTN_RESET_PARTY = "Reset Party Counters",
+        MSG_PARTY_RESET = "Party loot & roll counters reset for this group.",
+        PARTY_TT_TITLE = "Party Session Roll Stats",
+        PARTY_TT_WINS = "Items Won (Rolls): %d",
+        PARTY_TT_DIRECT = "Direct Loot: %d",
+        PARTY_TT_ROLLS = "Need: %d (%d%%) | Greed: %d (%d%%) | DE: %d (%d%%) | Pass: %d (%d%%)",
+        PARTY_TT_AVG = "Average Roll: %.1f",
+        PARTY_NO_ROLLS = "No rolls recorded in this party yet.",
+
         -- Config: History & Profile
         SEC_LOCALE = "Language & Storage",
         CFG_LOCALE = "Addon Language",
@@ -205,6 +228,7 @@ local LOCALES = {
         HELP_LOCK = "/fr lock | unlock — Lock or unlock the roll stage",
         HELP_TEST = "/fr test | testitem | testroll | testdeathroll — Trigger live animations",
         HELP_RESET = "/fr resetpos — Reset roll stage position",
+        HELP_RESETPARTY = "/fr resetparty — Reset party member frame counters",
     },
 
     deDE = {
@@ -342,6 +366,29 @@ local LOCALES = {
         BTN_TEST_DEATHROLL = "Deathroll simulieren",
         BTN_OPEN_HISTORY = "Historie öffnen",
 
+        -- Config: Party Member Counters
+        SEC_PARTY_COUNTERS = "Gruppenfenster-Zähler (Auto-Reset je Gruppe)",
+        CFG_SHOW_PARTY_COUNTERS = "Zähler neben Gruppenmitgliedern anzeigen",
+        CFG_SHOW_PARTY_COUNTERS_TT = "Zeigt gewonnene Items und Bedarf/Gier/Verzicht-% direkt neben jedem Gruppenfenster.",
+        CFG_SHOW_PLAYER_COUNTER = "Zähler auch am eigenen Spielerfenster zeigen",
+        CFG_SHOW_PLAYER_COUNTER_TT = "Zeigt dein eigenes Gruppen-Ergebnis neben dem PlayerFrame an, solange du in einer Gruppe bist.",
+        CFG_PARTY_SIDE = "Zähler-Seite",
+        CFG_PARTY_SIDE_TT = "Platziert die Zähler-Badges rechts oder links vom jeweiligen Gruppenfenster.",
+        SIDE_RIGHT = "Rechts",
+        SIDE_LEFT = "Links",
+        CFG_PARTY_OFFSET_X = "Gruppen-Badge X-Abstand",
+        CFG_PARTY_OFFSET_X_TT = "Horizontaler Abstand zum Gruppenfenster.",
+        CFG_PARTY_OFFSET_Y = "Gruppen-Badge Y-Abstand",
+        CFG_PARTY_OFFSET_Y_TT = "Vertikaler Abstand zum Gruppenfenster.",
+        BTN_RESET_PARTY = "Gruppen-Zähler zurücksetzen",
+        MSG_PARTY_RESET = "Gruppen-Zähler für diese Party zurückgesetzt.",
+        PARTY_TT_TITLE = "Gruppen-Roll-Statistik",
+        PARTY_TT_WINS = "Gewonnene Items (Rolls): %d",
+        PARTY_TT_DIRECT = "Direktloot: %d",
+        PARTY_TT_ROLLS = "Bedarf: %d (%d%%) | Gier: %d (%d%%) | Entz.: %d (%d%%) | Verzicht: %d (%d%%)",
+        PARTY_TT_AVG = "Durchschnittlicher Wurf: %.1f",
+        PARTY_NO_ROLLS = "In dieser Gruppe noch keine Würfe erfasst.",
+
         -- Config: History & Profile
         SEC_LOCALE = "Sprache & Speicher",
         CFG_LOCALE = "Addon-Sprache",
@@ -409,6 +456,7 @@ local LOCALES = {
         HELP_LOCK = "/fr lock | unlock — Roll-Bühne sperren oder entsperren",
         HELP_TEST = "/fr test | testitem | testroll | testdeathroll — Live-Animation testen",
         HELP_RESET = "/fr resetpos — Position der Roll-Bühne zurücksetzen",
+        HELP_RESETPARTY = "/fr resetparty — Gruppenfenster-Zähler zurücksetzen",
     },
 }
 

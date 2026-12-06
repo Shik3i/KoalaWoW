@@ -100,6 +100,13 @@ local DEFAULT_CONFIG = {
     minimapButtonEnabled = true,
     minimapAngle = 220,
 
+    -- Party Member Frame Counters
+    showPartyCounters = true,
+    showPlayerCounter = false,
+    partyCounterSide = "RIGHT", -- RIGHT | LEFT
+    partyCounterOffsetX = 6,
+    partyCounterOffsetY = 0,
+
     -- History Limits
     maxRuns = 150,
     maxCustomRolls = 500,
@@ -148,6 +155,9 @@ function Addon:ResetConfigToDefaults()
     if self.RollStageUI then
         self.RollStageUI:ApplyLayout()
         self.RollStageUI:UpdateMinimapButton()
+    end
+    if self.PartyTracker then
+        self.PartyTracker:RefreshAll()
     end
     if self.ConfigUI and self.ConfigUI.Refresh then
         self.ConfigUI:Refresh()
@@ -338,6 +348,8 @@ local function HandleSlashCommand(rawMsg)
         if Addon.RollEngine then Addon.RollEngine:SimulateCustomRoll() end
     elseif msg == "testdeathroll" or msg == "testdr" then
         if Addon.RollEngine then Addon.RollEngine:SimulateDeathroll() end
+    elseif msg == "resetparty" or msg == "partyreset" then
+        if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
     else
         Addon:Print(Addon:L("HELP_HEADER"))
         Addon:Print(Addon:L("HELP_CONFIG"))
@@ -345,6 +357,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_LOCK"))
         Addon:Print(Addon:L("HELP_TEST"))
         Addon:Print(Addon:L("HELP_RESET"))
+        Addon:Print(Addon:L("HELP_RESETPARTY"))
     end
 end
 

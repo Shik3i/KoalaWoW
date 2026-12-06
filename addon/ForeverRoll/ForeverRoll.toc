@@ -10,6 +10,7 @@
 Locales.lua
 Core.lua
 History.lua
+PartyTracker.lua
 RollEngine.lua
 DiceWidget.lua
 RollStageUI.lua

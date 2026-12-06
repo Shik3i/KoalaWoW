@@ -233,7 +233,7 @@ function ConfigUI:Initialize()
     if self.frame then return end
 
     local f = CreateFrame("Frame", "ForeverRollConfigFrame", UIParent, BACKDROP_TPL)
-    f:SetSize(560, 440)
+    f:SetSize(560, 480)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetMovable(true)
@@ -276,7 +276,7 @@ function ConfigUI:Initialize()
 
         local panel = CreateFrame("Frame", nil, f)
         panel:SetPoint("TOPLEFT", 16, -78)
-        panel:SetSize(528, 346)
+        panel:SetSize(528, 386)
         panel:Hide()
         self.panels[i] = panel
     end
@@ -375,6 +375,21 @@ function ConfigUI:Initialize()
     AddActionButton(p3, 350, -158, 165, "BTN_TEST_DEATHROLL", function() if Addon.RollEngine then Addon.RollEngine:SimulateDeathroll() end end)
     AddActionButton(p3, 0, -194, 200, "BTN_OPEN_HISTORY", function() if Addon.HistoryUI then Addon.HistoryUI:Toggle() end end)
 
+    local refreshParty = function()
+        if Addon.PartyTracker then Addon.PartyTracker:RefreshAll() end
+    end
+    AddHeader(p3, 0, -234, "SEC_PARTY_COUNTERS")
+    AddCheckbox(p3, 0, -256, "CFG_SHOW_PARTY_COUNTERS", "showPartyCounters", nil, refreshParty)
+    AddCheckbox(p3, 270, -256, "CFG_SHOW_PLAYER_COUNTER", "showPlayerCounter", nil, refreshParty)
+    AddCycleButton(p3, 0, -286, 200, "CFG_PARTY_SIDE", "partyCounterSide", { "RIGHT", "LEFT" }, function(v)
+        return Addon:L("SIDE_" .. tostring(v))
+    end, refreshParty)
+    AddActionButton(p3, 212, -286, 210, "BTN_RESET_PARTY", function()
+        if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
+    end)
+    AddSlider(p3, 0, -322, 240, "CFG_PARTY_OFFSET_X", "partyCounterOffsetX", -120, 120, 2, function(v) return tostring(v) .. "px" end, refreshParty)
+    AddSlider(p3, 260, -322, 240, "CFG_PARTY_OFFSET_Y", "partyCounterOffsetY", -60, 60, 2, function(v) return tostring(v) .. "px" end, refreshParty)
+
     -- TAB 4: History & Profile
     local p4 = self.panels[4]
     AddHeader(p4, 0, 0, "SEC_LOCALE")
@@ -387,6 +402,7 @@ function ConfigUI:Initialize()
         ConfigUI:RefreshLocale()
         if Addon.HistoryUI and Addon.HistoryUI.RefreshLocale then Addon.HistoryUI:RefreshLocale() end
         if Addon.RollStageUI and Addon.RollStageUI.RefreshLocale then Addon.RollStageUI:RefreshLocale() end
+        if Addon.PartyTracker and Addon.PartyTracker.RefreshLocale then Addon.PartyTracker:RefreshLocale() end
     end)
 
     AddSlider(p4, 0, -68, 240, "CFG_MAX_RUNS", "maxRuns", 25, 500, 25, function(v) return tostring(v) end)
