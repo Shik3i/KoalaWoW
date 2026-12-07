@@ -135,8 +135,12 @@ end
 
 local function FindOrAddParticipant(session, playerName)
     local clean = Addon:StripRealm(playerName)
+    local key = Addon:NormalizePlayerKey(clean)
     for _, p in ipairs(session.participants) do
-        if p.name == clean then
+        if Addon:NormalizePlayerKey(p.name) == key then
+            if #clean > #(p.name or "") then
+                p.name = clean
+            end
             return p
         end
     end
@@ -239,7 +243,7 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
         Addon.PartyTracker:RecordItemRollResult(session)
     end
 
-    local isMyWin = (session.winner ~= nil and session.winner == Addon:GetPlayerName())
+    local isMyWin = Addon:IsLocalPlayer(session.winner)
     if isMyWin then
         Addon:PlayRollSound("WIN")
     end
@@ -412,7 +416,7 @@ function RollEngine:OnChatMsgLoot(msg)
                 local p = FindOrAddParticipant(session, player)
                 p.rollType = entry.rollType
                 p.rollValue = rollVal
-                local isMe = (player == Addon:GetPlayerName())
+                local isMe = Addon:IsLocalPlayer(player)
                 if isMe then
                     session.localRolled = true
                 end
@@ -442,7 +446,7 @@ function RollEngine:OnChatMsgLoot(msg)
             if session and player then
                 local p = FindOrAddParticipant(session, player)
                 p.rollType = entry.rollType
-                if player == Addon:GetPlayerName() then
+                if Addon:IsLocalPlayer(player) then
                     session.localRolled = true
                 end
                 if Addon.RollStageUI then
@@ -627,7 +631,7 @@ function RollEngine:OnChatMsgSystem(msg)
         Addon.History:RecordCustomRollSession(targetGroup)
     end
     if cfg.showCustomRolls and Addon.RollStageUI then
-        local animVal = (player == Addon:GetPlayerName()) and value or nil
+        local animVal = Addon:IsLocalPlayer(player) and value or nil
         Addon.RollStageUI:ShowCard(targetGroup, animVal)
         Addon.RollStageUI:ScheduleAutoHide(targetGroup.id)
     end

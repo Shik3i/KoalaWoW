@@ -92,6 +92,11 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
   assert.match(partyTracker, /ClickCastFrames/, "PartyTracker must support FlareUI/custom unit frames via ClickCastFrames");
   assert.match(partyTracker, /fuiUnit/, "PartyTracker must check FlareUI fuiUnit attribute");
   assert.match(partyTracker, /bestWidth/, "PartyTracker must select the widest matching unit frame deterministically");
+  assert.match(partyTracker, /NormalizePlayerKey/, "PartyTracker must normalize WoW Forever surname strings");
+
+  const coreLua = fs.readFileSync(path.join(addonDir, "Core.lua"), "utf8");
+  assert.match(coreLua, /function Addon:NormalizePlayerKey/, "Core.lua must define NormalizePlayerKey");
+  assert.match(coreLua, /function Addon:IsLocalPlayer/, "Core.lua must define IsLocalPlayer");
 });
 
 test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => {

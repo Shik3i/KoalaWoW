@@ -190,6 +190,22 @@ function Addon:StripRealm(name)
     return match(name, "^([^%-]+)") or name
 end
 
+function Addon:NormalizePlayerKey(name)
+    local clean = self:StripRealm(name)
+    if clean == "" then
+        return ""
+    end
+    local firstWord = match(clean, "^([^%s]+)") or clean
+    return strlower(firstWord)
+end
+
+function Addon:IsLocalPlayer(name)
+    if not name or name == "" then
+        return false
+    end
+    return self:NormalizePlayerKey(name) == self:NormalizePlayerKey(self:GetPlayerName())
+end
+
 function Addon:GetPlayerName()
     local name = UnitName and UnitName("player") or "Player"
     return self:StripRealm(name)

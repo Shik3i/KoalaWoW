@@ -16,11 +16,11 @@ local BACKDROP_TPL = BackdropTemplateMixin and "BackdropTemplate" or nil
 local TRACKED_UNITS = { "party1", "party2", "party3", "party4", "player" }
 
 local function EnsureMember(name)
-    local clean = Addon:StripRealm(name)
-    if not clean or clean == "" then
+    local key = Addon:NormalizePlayerKey(name)
+    if not key or key == "" then
         return nil
     end
-    local m = PartyTracker.members[clean]
+    local m = PartyTracker.members[key]
     if not m then
         m = {
             wins = 0,
@@ -33,7 +33,7 @@ local function EnsureMember(name)
             rollSum = 0,
             rollCount = 0,
         }
-        PartyTracker.members[clean] = m
+        PartyTracker.members[key] = m
     end
     return m
 end
@@ -145,11 +145,13 @@ local function CreateBadge(unit)
 
     badge:SetScript("OnEnter", function(self)
         if not GameTooltip or not GameTooltip.SetOwner then return end
-        local name = UnitName and UnitName(self.unit)
+        local rawName = UnitName and UnitName(self.unit)
+        local name = SafeRead(rawName)
         if not name then return end
         local clean = Addon:StripRealm(name)
+        local key = Addon:NormalizePlayerKey(name)
         local _, classFile = UnitClass and UnitClass(self.unit)
-        local stats = PartyTracker.members[clean]
+        local stats = PartyTracker.members[key]
 
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(Addon:FormatPlayerName(clean, classFile) .. " - " .. Addon:L("PARTY_TT_TITLE"), 0.20, 0.84, 0.56)
@@ -317,8 +319,8 @@ function PartyTracker:UpdateBadge(unit)
         badge:Hide()
         return
     end
-    local clean = Addon:StripRealm(name)
-    local stats = self.members[clean]
+    local key = Addon:NormalizePlayerKey(name)
+    local stats = self.members[key]
 
     local label
     if not stats or (stats.totalChoices == 0 and stats.wins == 0) then

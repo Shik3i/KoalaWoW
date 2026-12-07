@@ -36,15 +36,16 @@ function History:UpdateRunRoster(run)
                 local name = UnitName(unit)
                 local _, classFile = UnitClass(unit)
                 if name then
-                    roster[Addon:StripRealm(name)] = classFile or "WARRIOR"
+                    roster[Addon:NormalizePlayerKey(name)] = classFile or "WARRIOR"
                 end
             end
         end
     end
     local pName = Addon:GetPlayerName()
     local _, pClass = UnitClass and UnitClass("player")
-    if pName and not roster[pName] then
-        roster[pName] = pClass or "WARRIOR"
+    local pKey = Addon:NormalizePlayerKey(pName)
+    if pKey ~= "" and not roster[pKey] then
+        roster[pKey] = pClass or "WARRIOR"
     end
     run.roster = roster
 end
@@ -133,12 +134,12 @@ function History:OnEncounterEnd(encounterName, success)
 end
 
 function History:FindClassInActiveRun(playerName)
-    local clean = Addon:StripRealm(playerName)
+    local key = Addon:NormalizePlayerKey(playerName)
     local run = self:FindRunById(self.activeRunId)
-    if run and run.roster and run.roster[clean] then
-        return run.roster[clean]
+    if run and run.roster and key ~= "" and run.roster[key] then
+        return run.roster[key]
     end
-    if clean == Addon:GetPlayerName() and UnitClass then
+    if Addon:IsLocalPlayer(playerName) and UnitClass then
         local _, cf = UnitClass("player")
         return cf
     end
@@ -336,11 +337,11 @@ function History:GetStats()
     for _, run in ipairs(ForeverRollDB.runs) do
         for _, item in ipairs(run.items or {}) do
             totalItems = totalItems + 1
-            if item.outcome == "WON" and item.winner == me then
+            if item.outcome == "WON" and Addon:IsLocalPlayer(item.winner) then
                 myWins = myWins + 1
             end
             for _, p in ipairs(item.participants or {}) do
-                if p.name == me and p.rollValue then
+                if Addon:IsLocalPlayer(p.name) and p.rollValue then
                     rollSum = rollSum + p.rollValue
                     rollCount = rollCount + 1
                     if p.rollValue == 100 then crit100 = crit100 + 1 end
@@ -352,11 +353,11 @@ function History:GetStats()
 
     for _, cr in ipairs(ForeverRollDB.customRolls) do
         if cr.kind == "DEATHROLL" and cr.finished then
-            if cr.winner == me then drWins = drWins + 1 end
-            if cr.loser == me then drLosses = drLosses + 1 end
+            if Addon:IsLocalPlayer(cr.winner) then drWins = drWins + 1 end
+            if Addon:IsLocalPlayer(cr.loser) then drLosses = drLosses + 1 end
         end
         for _, r in ipairs(cr.rolls or {}) do
-            if r.player == me and r.value then
+            if Addon:IsLocalPlayer(r.player) and r.value then
                 if r.minVal == 1 and r.maxVal == 100 then
                     rollSum = rollSum + r.value
                     rollCount = rollCount + 1

@@ -336,8 +336,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
     local compact = cfg.compactMode
     card.session = session
 
-    local me = Addon:GetPlayerName()
-    local isMyWin = (session.winner ~= nil and session.winner == me)
+    local isMyWin = Addon:IsLocalPlayer(session.winner)
 
     -- Style card backdrop (green highlight ONLY when YOU win!)
     if card.SetBackdrop then
@@ -430,7 +429,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         local myRoll = nil
         local myRollType = nil
         for _, p in ipairs(session.participants or {}) do
-            if p.name == me then
+            if Addon:IsLocalPlayer(p.name) then
                 myRoll = p.rollValue
                 myRollType = p.rollType
                 break
@@ -531,7 +530,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         elseif showVal == session.maxVal and session.maxVal >= 100 then
             dieColor = Addon.ROLL_COLORS.CRIT100
             glowA = 0.85
-        elseif isMyWin and lastRoll and lastRoll.player == me then
+        elseif isMyWin and lastRoll and Addon:IsLocalPlayer(lastRoll.player) then
             dieColor = Addon.ROLL_COLORS.WIN
             glowA = 0.65
         end
