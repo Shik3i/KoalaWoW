@@ -92,7 +92,10 @@ local function FindUnitFrame(unit)
     end
 
     -- 4. Universal fallback for FlareUI / ElvUI / Cell / Grid2 / oUF / VuhDo via ClickCastFrames
+    -- Pick the widest matching visible frame so portraits/sub-buttons never override the main unit bar
     if _G.ClickCastFrames then
+        local bestFrame = nil
+        local bestWidth = 0
         for f, enabled in pairs(_G.ClickCastFrames) do
             if enabled and type(f) == "table" and f.IsVisible and f:IsVisible() then
                 local fUnit = SafeRead(f.fuiUnit) or SafeRead(f.displayedUnit) or SafeRead(f.unit)
@@ -103,11 +106,17 @@ local function FindUnitFrame(unit)
                 if fUnit == unit then
                     local okW, w = pcall(f.GetWidth, f)
                     local okH, h = pcall(f.GetHeight, f)
-                    if okW and okH and (w or 0) >= 30 and (h or 0) >= 14 then
-                        return f
+                    local fw = (okW and w) or 0
+                    local fh = (okH and h) or 0
+                    if fw >= 30 and fh >= 14 and fw > bestWidth then
+                        bestWidth = fw
+                        bestFrame = f
                     end
                 end
             end
+        end
+        if bestFrame then
+            return bestFrame
         end
     end
 

@@ -90,6 +90,7 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
   assert.match(partyTracker, /CompactPartyFrameMember/, "PartyTracker must support CompactPartyFrameMember");
   assert.match(partyTracker, /ClickCastFrames/, "PartyTracker must support FlareUI/custom unit frames via ClickCastFrames");
   assert.match(partyTracker, /fuiUnit/, "PartyTracker must check FlareUI fuiUnit attribute");
+  assert.match(partyTracker, /bestWidth/, "PartyTracker must select the widest matching unit frame deterministically");
 });
 
 test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => {
