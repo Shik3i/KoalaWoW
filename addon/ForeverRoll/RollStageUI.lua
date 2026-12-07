@@ -436,21 +436,22 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
             end
         end
 
-        -- Dice animation or static display (green ONLY when YOU win)
+        -- Dice animation or static display (always show YOUR roll; green ONLY when YOU win)
         if animateRollValue then
             local color = (session.settled and isMyWin) and Addon.ROLL_COLORS.WIN or (Addon.ROLL_COLORS[myRollType] or Addon.ROLL_COLORS.NEED)
             if animateRollValue == 100 then color = Addon.ROLL_COLORS.CRIT100 end
             card.dice:PlayRoll(animateRollValue, 1, 100, color, (session.settled and isMyWin) and 0.70 or 0.30)
-        elseif session.settled and session.winRoll then
-            if isMyWin then
-                local c = (session.winRoll == 100) and Addon.ROLL_COLORS.CRIT100 or Addon.ROLL_COLORS.WIN
-                card.dice:SetStaticState(session.winRoll, c, 0.65)
-            else
-                local neutral = { 0.42, 0.47, 0.56, 1.0 }
-                card.dice:SetStaticState(session.winRoll, neutral, 0)
-            end
         elseif session.settled then
-            card.dice:SetStaticState("-", Addon.ROLL_COLORS.PASS, 0)
+            if isMyWin then
+                local displayVal = myRoll or session.winRoll or "-"
+                local c = (displayVal == 100) and Addon.ROLL_COLORS.CRIT100 or Addon.ROLL_COLORS.WIN
+                card.dice:SetStaticState(displayVal, c, 0.65)
+            elseif myRoll then
+                local neutral = { 0.42, 0.47, 0.56, 1.0 }
+                card.dice:SetStaticState(myRoll, neutral, 0)
+            else
+                card.dice:SetStaticState("-", Addon.ROLL_COLORS.PASS, 0)
+            end
         elseif myRoll then
             local c = Addon.ROLL_COLORS[myRollType] or Addon.ROLL_COLORS.NEED
             card.dice:SetStaticState(myRoll, c, 0.20)
@@ -521,7 +522,15 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         end
 
         local lastRoll = session.rolls and session.rolls[#session.rolls]
-        local showVal = animateRollValue or (lastRoll and lastRoll.value) or "?"
+        local myCustomRoll = nil
+        if session.kind == "CUSTOM" then
+            for _, r in ipairs(session.rolls or {}) do
+                if Addon:IsLocalPlayer(r.player) then
+                    myCustomRoll = r.value
+                end
+            end
+        end
+        local showVal = animateRollValue or myCustomRoll or (lastRoll and lastRoll.value) or "?"
         local dieColor = Addon.ROLL_COLORS.CUSTOM
         local glowA = 0.15
         if session.kind == "DEATHROLL" then
