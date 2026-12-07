@@ -1,7 +1,7 @@
 local _, Addon = ...
 
 local tinsert, tremove, sort = table.insert, table.remove, table.sort
-local pairs, ipairs, tonumber, tostring = pairs, ipairs, tonumber, tostring
+local pairs, ipairs, tonumber, tostring, type = pairs, ipairs, tonumber, tostring, type
 local gsub, match, format = string.gsub, string.match, string.format
 local time = time
 
@@ -230,10 +230,12 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
         self.activeItemRolls[session.rollID] = nil
     end
 
-    if Addon.History then
+    if Addon.History and not session.recordedInHistory then
+        session.recordedInHistory = true
         Addon.History:RecordItemRoll(session)
     end
-    if Addon.PartyTracker then
+    if Addon.PartyTracker and not session.recordedInParty then
+        session.recordedInParty = true
         Addon.PartyTracker:RecordItemRollResult(session)
     end
 

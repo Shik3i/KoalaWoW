@@ -2,9 +2,10 @@ local _, Addon = ...
 
 local floor, max = math.floor, math.max
 local format = string.format
-local ipairs, pairs, tostring = ipairs, pairs, tostring
+local ipairs, pairs, tostring, type, pcall = ipairs, pairs, tostring, type, pcall
 
 local PartyTracker = {
+    initialized = false,
     wasInGroup = false,
     members = {},
     badges = {}, -- [unit] = Frame
@@ -44,6 +45,15 @@ local function Pct(part, total)
     return floor(((part / total) * 100) + 0.5)
 end
 
+local canAccess = canaccessvalue or function() return true end
+
+local function SafeRead(val)
+    if val ~= nil and canAccess(val) then
+        return val
+    end
+    return nil
+end
+
 local function FindUnitFrame(unit)
     if not _G then return nil end
 
@@ -51,7 +61,6 @@ local function FindUnitFrame(unit)
         if PlayerFrame and PlayerFrame.IsVisible and PlayerFrame:IsVisible() then
             return PlayerFrame
         end
-        return nil
     end
 
     local idx = string.match(unit, "^party(%d+)$")
@@ -86,14 +95,15 @@ local function FindUnitFrame(unit)
     if _G.ClickCastFrames then
         for f, enabled in pairs(_G.ClickCastFrames) do
             if enabled and type(f) == "table" and f.IsVisible and f:IsVisible() then
-                local fUnit = f.fuiUnit or f.displayedUnit or f.unit
+                local fUnit = SafeRead(f.fuiUnit) or SafeRead(f.displayedUnit) or SafeRead(f.unit)
                 if not fUnit and f.GetAttribute then
-                    fUnit = f:GetAttribute("unit")
+                    local ok, attr = pcall(f.GetAttribute, f, "unit")
+                    if ok then fUnit = SafeRead(attr) end
                 end
                 if fUnit == unit then
-                    local w = f.GetWidth and f:GetWidth() or 0
-                    local h = f.GetHeight and f:GetHeight() or 0
-                    if w >= 30 and h >= 14 then
+                    local okW, w = pcall(f.GetWidth, f)
+                    local okH, h = pcall(f.GetHeight, f)
+                    if okW and okH and (w or 0) >= 30 and (h or 0) >= 14 then
                         return f
                     end
                 end
@@ -168,9 +178,10 @@ local function CreateBadge(unit)
 end
 
 function PartyTracker:Initialize()
-    if #self.badges > 0 or not CreateFrame then
+    if self.initialized or not CreateFrame then
         return
     end
+    self.initialized = true
     for _, unit in ipairs(TRACKED_UNITS) do
         self.badges[unit] = CreateBadge(unit)
     end
@@ -204,6 +215,9 @@ function PartyTracker:OnGroupRosterUpdate()
     self:RefreshAll()
     if C_Timer and C_Timer.After then
         C_Timer.After(0.5, function()
+            PartyTracker:RefreshAll()
+        end)
+        C_Timer.After(1.5, function()
             PartyTracker:RefreshAll()
         end)
     end
@@ -288,8 +302,13 @@ function PartyTracker:UpdateBadge(unit)
         return
     end
 
-    local name = UnitName and UnitName(unit)
-    local clean = Addon:StripRealm(name or "")
+    local rawName = UnitName and UnitName(unit)
+    local name = SafeRead(rawName)
+    if not name then
+        badge:Hide()
+        return
+    end
+    local clean = Addon:StripRealm(name)
     local stats = self.members[clean]
 
     local label

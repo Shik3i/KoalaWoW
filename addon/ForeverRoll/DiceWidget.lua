@@ -9,12 +9,13 @@ Addon.DiceWidget = DiceWidget
 local TEX_PATH = "Interface\\AddOns\\ForeverRoll\\Textures\\"
 
 -- Cross-version Scale helper (11503 uses SetScale, 16001/Retail uses SetScaleFrom/SetScaleTo)
-local function SetAnimScale(anim, fromScale, toScale)
+local function SetAnimScale(anim, fromScale, toScale, legacyFactor)
     if anim.SetScaleFrom and anim.SetScaleTo then
         anim:SetScaleFrom(fromScale, fromScale)
         anim:SetScaleTo(toScale, toScale)
     elseif anim.SetScale then
-        anim:SetScale(toScale, toScale)
+        local f = legacyFactor or toScale
+        anim:SetScale(f, f)
     end
 end
 
@@ -93,13 +94,13 @@ function DiceWidget:Create(parent, size)
     rotBody:SetOrder(1)
 
     local scaleUp = spinBody:CreateAnimation("Scale")
-    SetAnimScale(scaleUp, 1.0, 1.16)
+    SetAnimScale(scaleUp, 1.0, 1.16, 1.16)
     scaleUp:SetDuration(0.25)
     scaleUp:SetOrigin("CENTER", 0, 0)
     scaleUp:SetOrder(1)
 
     local scaleDown = spinBody:CreateAnimation("Scale")
-    SetAnimScale(scaleDown, 1.16, 0.862)
+    SetAnimScale(scaleDown, 1.16, 1.0, 0.862)
     scaleDown:SetDuration(0.35)
     scaleDown:SetOrigin("CENTER", 0, 0)
     scaleDown:SetOrder(2)
@@ -121,12 +122,12 @@ function DiceWidget:Create(parent, size)
     -- Pre-allocated AnimationGroup 3: Settle bounce + glow flare
     local settleGroup = box:CreateAnimationGroup()
     local s1 = settleGroup:CreateAnimation("Scale")
-    SetAnimScale(s1, 1.0, 1.22)
+    SetAnimScale(s1, 1.0, 1.22, 1.22)
     s1:SetDuration(0.14)
     s1:SetOrigin("CENTER", 0, 0)
     s1:SetOrder(1)
     local s2 = settleGroup:CreateAnimation("Scale")
-    SetAnimScale(s2, 1.22, 0.819)
+    SetAnimScale(s2, 1.22, 1.0, 0.819)
     s2:SetDuration(0.20)
     s2:SetOrigin("CENTER", 0, 0)
     s2:SetOrder(2)
