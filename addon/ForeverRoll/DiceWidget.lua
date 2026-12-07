@@ -43,7 +43,7 @@ local function ScrambleOnUpdate(self, elapsed)
         local lo = self.minVal or 1
         local hi = self.maxVal or 100
         if hi < lo then hi = lo end
-        self.numText:SetText(tostring(random(lo, hi)))
+        self.SetNumberDisplay(random(lo, hi))
     end
 end
 
@@ -169,6 +169,20 @@ function DiceWidget:Create(parent, size)
         if self.glowAnim and self.glowAnim:IsPlaying() then self.glowAnim:Stop() end
     end
 
+    local function SetNumberDisplay(textStr)
+        local str = textStr ~= nil and tostring(textStr) or "?"
+        local len = #str
+        if len >= 6 and GameFontNormalSmall then
+            numText:SetFontObject(GameFontNormalSmall)
+        elseif len >= 4 and GameFontNormal then
+            numText:SetFontObject(GameFontNormal)
+        elseif GameFontNormalLarge then
+            numText:SetFontObject(GameFontNormalLarge)
+        end
+        numText:SetText(str)
+    end
+    box.SetNumberDisplay = SetNumberDisplay
+
     function box:SetStaticState(valueText, colorTbl, glowAlpha)
         self:StopAll()
         local c = colorTbl or { 0.28, 0.42, 0.62, 1.0 }
@@ -177,7 +191,7 @@ function DiceWidget:Create(parent, size)
         self.glow:SetVertexColor(c[1], c[2], c[3], 1.0)
         self.targetGlowAlpha = glowAlpha or 0
         self.glow:SetAlpha(self.targetGlowAlpha)
-        self.numText:SetText(valueText ~= nil and tostring(valueText) or "?")
+        self.SetNumberDisplay(valueText)
     end
 
     function box:FinishRoll()
@@ -185,7 +199,7 @@ function DiceWidget:Create(parent, size)
         self.body:SetVertexColor(c[1], c[2], c[3], c[4] or 1.0)
         self.ring:SetVertexColor(c[1], c[2], c[3], 0.95)
         self.glow:SetVertexColor(c[1], c[2], c[3], 1.0)
-        self.numText:SetText(self.finalValue ~= nil and tostring(self.finalValue) or "?")
+        self.SetNumberDisplay(self.finalValue)
 
         local cfg = Addon:GetConfig()
         if cfg.showGlowEffects and (self.targetGlowAlpha or 0) > 0 then

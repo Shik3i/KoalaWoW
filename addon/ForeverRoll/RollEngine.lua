@@ -204,7 +204,10 @@ function RollEngine:CastLootRoll(rollID, rollChoice)
 end
 
 function RollEngine:SettleItemSession(session, outcome, winnerName, winType, winRoll)
-    if not session or session.settled then
+    if not session then
+        return
+    end
+    if session.settled and not (session.outcome == "ALL_PASSED" and outcome == "WON") then
         return
     end
     session.settled = true
@@ -292,24 +295,44 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
     if Addon.RollStageUI then
         Addon.RollStageUI:ShowCard(session)
     end
+
+    -- Safe fallback cleanup only well after the roll timer expires
+    if C_Timer and C_Timer.After then
+        C_Timer.After((session.rollTime or 60) + 20, function()
+            if not session.settled then
+                local prio = { NEED = 3, GREED = 2, DE = 1, PASS = 0 }
+                local best = nil
+                for _, p in ipairs(session.participants or {}) do
+                    if (prio[p.rollType] or 0) > 0 then
+                        if not best or (prio[p.rollType] > prio[best.rollType]) or (prio[p.rollType] == prio[best.rollType] and (p.rollValue or 0) > (best.rollValue or 0)) then
+                            best = p
+                        end
+                    end
+                end
+                if best then
+                    self:SettleItemSession(session, "WON", best.name, best.rollType, best.rollValue)
+                else
+                    self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil)
+                end
+            end
+            if self.activeItemRolls[rollID] == session then
+                self.activeItemRolls[rollID] = nil
+            end
+        end)
+    end
 end
 
 function RollEngine:OnCancelLootRoll(rollID)
+    -- CANCEL_LOOT_ROLL fires as soon as the LOCAL player chooses Need/Greed/Pass;
+    -- do NOT mark the whole group as ALL_PASSED here!
     local session = self.activeItemRolls[rollID]
     if not session then
         return
     end
-    if not session.settled then
-        -- Wait briefly in case LOOT_ROLL_WON arrives right after
-        if C_Timer and C_Timer.After then
-            C_Timer.After(1.0, function()
-                if not session.settled then
-                    self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil)
-                end
-            end)
-        end
+    session.localRolled = true
+    if Addon.RollStageUI then
+        Addon.RollStageUI:UpdateCard(session, nil)
     end
-    self.activeItemRolls[rollID] = nil
 end
 
 function RollEngine:OnChatMsgLoot(msg)
@@ -334,25 +357,22 @@ function RollEngine:OnChatMsgLoot(msg)
         local m = MatchCompiled(entry.compiled, msg)
         if m then
             local winner, itemLink, winRoll
+            for _, rawVal in ipairs(m) do
+                local val = type(rawVal) == "string" and gsub(rawVal, "|HlootHistory:.-|h.-|h", "") or rawVal
+                local num = tonumber(val)
+                if num then
+                    -- Guard 1..100 so |HlootHistory:<id>|h (e.g. 47332353) never overwrites the real roll
+                    if num >= 1 and num <= 100 and not winRoll then
+                        winRoll = num
+                    end
+                elseif type(val) == "string" and match(val, "|Hitem:") then
+                    itemLink = val
+                elseif not entry.selfPlayer and not winner and type(val) == "string" and val ~= "" then
+                    winner = val
+                end
+            end
             if entry.selfPlayer then
                 winner = Addon:GetPlayerName()
-                for _, val in ipairs(m) do
-                    if tonumber(val) then
-                        winRoll = tonumber(val)
-                    elseif match(val, "|Hitem:") then
-                        itemLink = val
-                    end
-                end
-            else
-                for _, val in ipairs(m) do
-                    if tonumber(val) then
-                        winRoll = tonumber(val)
-                    elseif match(val, "|Hitem:") then
-                        itemLink = val
-                    elseif not winner then
-                        winner = val
-                    end
-                end
             end
             local session = FindSessionByItemLink(itemLink)
             if session then
@@ -366,14 +386,18 @@ function RollEngine:OnChatMsgLoot(msg)
     for _, entry in ipairs(PATTERNS.ROLLED) do
         local m = MatchCompiled(entry.compiled, msg)
         if m then
-            -- Determine which capture is number, itemLink, player
+            -- Determine which capture is number (1..100), itemLink, player
             local rollVal, itemLink, player
-            for _, val in ipairs(m) do
-                if tonumber(val) then
-                    rollVal = tonumber(val)
-                elseif match(val, "|Hitem:") then
+            for _, rawVal in ipairs(m) do
+                local val = type(rawVal) == "string" and gsub(rawVal, "|HlootHistory:.-|h.-|h", "") or rawVal
+                local num = tonumber(val)
+                if num then
+                    if num >= 1 and num <= 100 and not rollVal then
+                        rollVal = num
+                    end
+                elseif type(val) == "string" and match(val, "|Hitem:") then
                     itemLink = val
-                else
+                elseif type(val) == "string" and val ~= "" and not player then
                     player = val
                 end
             end

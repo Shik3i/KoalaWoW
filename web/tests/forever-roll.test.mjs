@@ -73,6 +73,8 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
 
   const rollEngine = fs.readFileSync(path.join(addonDir, "RollEngine.lua"), "utf8");
   assert.match(rollEngine, /self\.activeItemRolls\[simID\]\s*=\s*session/, "SimulateItemRoll must register session in activeItemRolls");
+  assert.match(rollEngine, /num\s*>=\s*1\s+and\s+num\s*<=\s*100/, "RollEngine must guard loot roll values to 1..100 against lootHistory IDs");
+  assert.match(rollEngine, /function RollEngine:OnCancelLootRoll[\s\S]*?localRolled\s*=\s*true/, "OnCancelLootRoll must only mark localRolled and never settle ALL_PASSED immediately");
 
   const stageUI = fs.readFileSync(path.join(addonDir, "RollStageUI.lua"), "utf8");
   assert.match(stageUI, /btnNeed\.text:SetText/, "RollStageUI must update custom button .text FontString");
@@ -86,6 +88,8 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
   assert.match(partyTracker, /wasInGroup/, "PartyTracker must track wasInGroup for auto-reset on new party");
   assert.match(partyTracker, /PartyMemberFrame/, "PartyTracker must support Classic PartyMemberFrame");
   assert.match(partyTracker, /CompactPartyFrameMember/, "PartyTracker must support CompactPartyFrameMember");
+  assert.match(partyTracker, /ClickCastFrames/, "PartyTracker must support FlareUI/custom unit frames via ClickCastFrames");
+  assert.match(partyTracker, /fuiUnit/, "PartyTracker must check FlareUI fuiUnit attribute");
 });
 
 test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => {

@@ -172,14 +172,14 @@ local function CreateCard(parent)
     -- Title & Subtitle
     local titleText = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     titleText:SetPoint("TOPLEFT", iconBtn, "TOPRIGHT", 8, -1)
-    titleText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+    titleText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
     titleText:SetJustifyH("LEFT")
     titleText:SetWordWrap(false)
     card.titleText = titleText
 
     local subText = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     subText:SetPoint("TOPLEFT", titleText, "BOTTOMLEFT", 0, -3)
-    subText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+    subText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
     subText:SetJustifyH("LEFT")
     subText:SetWordWrap(false)
     card.subText = subText
@@ -198,8 +198,8 @@ local function CreateCard(parent)
     card.timerFill = timerFill
 
     -- Animated d100 DiceWidget on the right
-    local dice = Addon.DiceWidget:Create(card, 54)
-    dice:SetPoint("TOPRIGHT", card, "TOPRIGHT", -20, -14)
+    local dice = Addon.DiceWidget:Create(card, 50)
+    dice:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -14)
     card.dice = dice
 
     -- Replacement Roll Action Buttons
@@ -362,7 +362,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         end
         card.titleText:ClearAllPoints()
         card.titleText:SetPoint("TOPLEFT", card.iconBtn, "TOPRIGHT", 8, -1)
-        card.titleText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+        card.titleText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
         card.titleText:SetText(session.itemName or session.itemLink or "Item")
         card.titleText:SetTextColor(qr, qg, qb, 1)
 
@@ -449,7 +449,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
                 else
                     fs:SetPoint("TOPLEFT", card.lines[i - 1], "BOTTOMLEFT", 0, -2)
                 end
-                fs:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+                fs:SetPoint("RIGHT", card, "RIGHT", -72, 0)
                 local tagColor = ROLL_TAG_COLORS[p.rollType] or "|cffcbd5e1"
                 local valStr = p.rollValue and (" " .. tostring(p.rollValue)) or ""
                 local winBadge = p.isWinner and " |cff34d399[" .. Addon:L("ROLL_WINNER") .. "]|r" or ""
@@ -479,7 +479,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
 
         card.titleText:ClearAllPoints()
         card.titleText:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -padY)
-        card.titleText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+        card.titleText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
 
         if session.kind == "DEATHROLL" then
             card.titleText:SetText("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r (" .. tostring(session.minVal) .. "-" .. tostring(session.maxVal) .. ")")

@@ -82,6 +82,25 @@ local function FindUnitFrame(unit)
         end
     end
 
+    -- 4. Universal fallback for FlareUI / ElvUI / Cell / Grid2 / oUF / VuhDo via ClickCastFrames
+    if _G.ClickCastFrames then
+        for f, enabled in pairs(_G.ClickCastFrames) do
+            if enabled and type(f) == "table" and f.IsVisible and f:IsVisible() then
+                local fUnit = f.fuiUnit or f.displayedUnit or f.unit
+                if not fUnit and f.GetAttribute then
+                    fUnit = f:GetAttribute("unit")
+                end
+                if fUnit == unit then
+                    local w = f.GetWidth and f:GetWidth() or 0
+                    local h = f.GetHeight and f:GetHeight() or 0
+                    if w >= 30 and h >= 14 then
+                        return f
+                    end
+                end
+            end
+        end
+    end
+
     return nil
 end
 
@@ -183,6 +202,11 @@ function PartyTracker:OnGroupRosterUpdate()
     end
 
     self:RefreshAll()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.5, function()
+            PartyTracker:RefreshAll()
+        end)
+    end
 end
 
 function PartyTracker:RecordItemRollResult(session)
@@ -291,6 +315,12 @@ function PartyTracker:UpdateBadge(unit)
 
     local ox = cfg.partyCounterOffsetX or 6
     local oy = cfg.partyCounterOffsetY or 0
+    if targetFrame.GetFrameStrata then
+        badge:SetFrameStrata(targetFrame:GetFrameStrata() or "MEDIUM")
+    end
+    if targetFrame.GetFrameLevel then
+        badge:SetFrameLevel((targetFrame:GetFrameLevel() or 5) + 10)
+    end
     badge:ClearAllPoints()
     if cfg.partyCounterSide == "LEFT" then
         badge:SetPoint("RIGHT", targetFrame, "LEFT", -ox, oy)
