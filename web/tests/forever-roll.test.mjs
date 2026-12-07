@@ -80,6 +80,7 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
   assert.match(stageUI, /btnNeed\.text:SetText/, "RollStageUI must update custom button .text FontString");
   assert.match(stageUI, /card:IsMouseOver\(\)/, "RollStageUI must use IsMouseOver() for auto-hide hover pause");
   assert.match(stageUI, /LOOT_ROLL_INELIGIBLE_REASON/, "RollStageUI must show real ineligible reasons in tooltips");
+  assert.match(stageUI, /isMyWin/, "RollStageUI must gate green win highlight and win die color behind isMyWin");
 
   const toc = fs.readFileSync(path.join(addonDir, "ForeverRoll.toc"), "utf8");
   assert.match(toc, /^PartyTracker\.lua$/m, "ForeverRoll.toc must load PartyTracker.lua");

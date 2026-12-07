@@ -239,12 +239,13 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
         Addon.PartyTracker:RecordItemRollResult(session)
     end
 
-    if session.winner == Addon:GetPlayerName() then
+    local isMyWin = (session.winner ~= nil and session.winner == Addon:GetPlayerName())
+    if isMyWin then
         Addon:PlayRollSound("WIN")
     end
 
     if Addon.RollStageUI then
-        Addon.RollStageUI:UpdateCard(session, session.winRoll)
+        Addon.RollStageUI:UpdateCard(session, isMyWin and session.winRoll or nil)
         Addon.RollStageUI:ScheduleAutoHide(session.id)
     end
 end
@@ -411,13 +412,14 @@ function RollEngine:OnChatMsgLoot(msg)
                 local p = FindOrAddParticipant(session, player)
                 p.rollType = entry.rollType
                 p.rollValue = rollVal
-                if player == Addon:GetPlayerName() then
+                local isMe = (player == Addon:GetPlayerName())
+                if isMe then
                     session.localRolled = true
                 end
                 if rollVal == 100 then Addon:PlayRollSound("CRIT100") end
                 if rollVal == 1 then Addon:PlayRollSound("FAIL1") end
                 if Addon.RollStageUI then
-                    Addon.RollStageUI:UpdateCard(session, rollVal)
+                    Addon.RollStageUI:UpdateCard(session, isMe and rollVal or nil)
                 end
                 return
             end
@@ -625,7 +627,8 @@ function RollEngine:OnChatMsgSystem(msg)
         Addon.History:RecordCustomRollSession(targetGroup)
     end
     if cfg.showCustomRolls and Addon.RollStageUI then
-        Addon.RollStageUI:ShowCard(targetGroup, value)
+        local animVal = (player == Addon:GetPlayerName()) and value or nil
+        Addon.RollStageUI:ShowCard(targetGroup, animVal)
         Addon.RollStageUI:ScheduleAutoHide(targetGroup.id)
     end
 end

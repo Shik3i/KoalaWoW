@@ -336,9 +336,12 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
     local compact = cfg.compactMode
     card.session = session
 
-    -- Style card backdrop (green highlight if won!)
+    local me = Addon:GetPlayerName()
+    local isMyWin = (session.winner ~= nil and session.winner == me)
+
+    -- Style card backdrop (green highlight ONLY when YOU win!)
     if card.SetBackdrop then
-        if session.kind == "ITEM" and session.settled and session.outcome == "WON" then
+        if session.kind == "ITEM" and session.settled and session.outcome == "WON" and isMyWin then
             card:SetBackdropColor(theme.winBg[1], theme.winBg[2], theme.winBg[3], cfg.alpha or 0.94)
             card:SetBackdropBorderColor(theme.winBorder[1], theme.winBorder[2], theme.winBorder[3], 0.95)
         elseif session.kind == "DEATHROLL" and session.finished then
@@ -375,7 +378,8 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
             elseif session.winner then
                 local wName = Addon:FormatPlayerName(session.winner, session.winnerClass)
                 local reason = GetRollLabel(session.winType)
-                card.subText:SetText("|cff34d399" .. Addon:L("ROLL_WON_BY", wName, reason) .. "|r")
+                local prefixColor = isMyWin and "|cff34d399" or "|cffcbd5e1"
+                card.subText:SetText(prefixColor .. Addon:L("ROLL_WON_BY", wName, reason) .. "|r")
             end
         else
             card.timerBg:Show()
@@ -422,17 +426,37 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
             card.btnPass:Hide()
         end
 
-        -- Dice animation or static display
+        -- Find local player's roll for pending display
+        local myRoll = nil
+        local myRollType = nil
+        for _, p in ipairs(session.participants or {}) do
+            if p.name == me then
+                myRoll = p.rollValue
+                myRollType = p.rollType
+                break
+            end
+        end
+
+        -- Dice animation or static display (green ONLY when YOU win)
         if animateRollValue then
-            local color = session.settled and Addon.ROLL_COLORS.WIN or Addon.ROLL_COLORS.NEED
+            local color = (session.settled and isMyWin) and Addon.ROLL_COLORS.WIN or (Addon.ROLL_COLORS[myRollType] or Addon.ROLL_COLORS.NEED)
             if animateRollValue == 100 then color = Addon.ROLL_COLORS.CRIT100 end
-            card.dice:PlayRoll(animateRollValue, 1, 100, color, session.settled and 0.70 or 0.35)
+            card.dice:PlayRoll(animateRollValue, 1, 100, color, (session.settled and isMyWin) and 0.70 or 0.30)
         elseif session.settled and session.winRoll then
-            card.dice:SetStaticState(session.winRoll, Addon.ROLL_COLORS.WIN, 0.65)
+            if isMyWin then
+                local c = (session.winRoll == 100) and Addon.ROLL_COLORS.CRIT100 or Addon.ROLL_COLORS.WIN
+                card.dice:SetStaticState(session.winRoll, c, 0.65)
+            else
+                local neutral = { 0.42, 0.47, 0.56, 1.0 }
+                card.dice:SetStaticState(session.winRoll, neutral, 0)
+            end
         elseif session.settled then
             card.dice:SetStaticState("-", Addon.ROLL_COLORS.PASS, 0)
+        elseif myRoll then
+            local c = Addon.ROLL_COLORS[myRollType] or Addon.ROLL_COLORS.NEED
+            card.dice:SetStaticState(myRoll, c, 0.20)
         else
-            card.dice:SetStaticState("d100", Addon.ROLL_COLORS.NEED, 0.15)
+            card.dice:SetStaticState("d100", Addon.ROLL_COLORS.NEED, 0.12)
         end
 
         -- Participant lines
@@ -500,15 +524,16 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         local lastRoll = session.rolls and session.rolls[#session.rolls]
         local showVal = animateRollValue or (lastRoll and lastRoll.value) or "?"
         local dieColor = Addon.ROLL_COLORS.CUSTOM
-        local glowA = 0.45
+        local glowA = 0.15
         if session.kind == "DEATHROLL" then
             dieColor = (showVal == 1) and Addon.ROLL_COLORS.FAIL1 or Addon.ROLL_COLORS.DEATHROLL
-            glowA = (showVal == 1) and 0.85 or 0.40
+            glowA = (showVal == 1) and 0.85 or 0.35
         elseif showVal == session.maxVal and session.maxVal >= 100 then
             dieColor = Addon.ROLL_COLORS.CRIT100
             glowA = 0.85
-        elseif session.winner and lastRoll and lastRoll.player == session.winner then
+        elseif isMyWin and lastRoll and lastRoll.player == me then
             dieColor = Addon.ROLL_COLORS.WIN
+            glowA = 0.65
         end
 
         if animateRollValue then
