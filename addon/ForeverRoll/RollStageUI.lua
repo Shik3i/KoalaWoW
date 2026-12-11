@@ -1935,6 +1935,7 @@ function RollStageUI:FinishAllMotion()
 end
 
 function RollStageUI:ShowCard(session, animateRollValue)
+    if Addon.Achievements and (session.kind == "ITEM" or session.kind == "DEATHROLL") then Addon.Achievements:Interrupt() end -- C8
     if session.kind == "ITEM" and (Addon:ItemCardsSuppressed() or session.noCard) then
         return -- FlareUI's window / the Blizzard frame (E2) offers the roll; history and counters still run
     end

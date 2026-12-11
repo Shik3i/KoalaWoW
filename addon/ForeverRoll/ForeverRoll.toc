@@ -14,6 +14,7 @@ Core.lua
 Migration.lua
 Integration.lua
 History.lua
+Achievements.lua
 Ledger.lua
 Wishlist.lua
 Notes.lua
@@ -31,6 +32,7 @@ DiceWidget.lua
 RollStageUI.lua
 ChoiceMenu.lua
 HistoryUI.lua
+AchievementsUI.lua
 Export.lua
 SoftResUI.lua
 ConfigUI.lua

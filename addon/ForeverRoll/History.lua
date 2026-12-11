@@ -267,6 +267,7 @@ function History:RecordItemRoll(session)
     }
 
     local entry = session.historyEntry
+    local entryRun = session.run -- C8: the achievements want the place of the entry (raid or not)
     if entry then
         local pinned, deleted = entry.pinned, entry.deleted -- the player's marks survive a late result
         for key in pairs(entry) do
@@ -284,6 +285,7 @@ function History:RecordItemRoll(session)
         if not run then
             return -- open world, not logged
         end
+        entryRun = run
         entry = fresh
         session.historyEntry = entry
         tinsert(run.items, 1, entry)
@@ -293,6 +295,8 @@ function History:RecordItemRoll(session)
 
     self:IndexEntry(session, entry)
     self.version = (self.version or 0) + 1
+    -- C8: a check that fails must never disturb the history; the module reports it itself
+    if Addon.Achievements then pcall(Addon.Achievements.OnItemEntry, Addon.Achievements, entry, entryRun) end
 
     if session.winner then
         self.recentWonLinks[session.itemLink] = Now()
@@ -403,6 +407,7 @@ function History:RecordCustomRollSession(session)
             existing.finished = session.finished
             existing.aborted = session.aborted
             CopyRaidFields(existing, session)
+            if Addon.Achievements then pcall(Addon.Achievements.OnCustomRoll, Addon.Achievements, existing) end -- C8
             if Addon.HistoryUI and Addon.HistoryUI.Refresh then
                 Addon.HistoryUI:Refresh()
             end
@@ -433,6 +438,7 @@ function History:RecordCustomRollSession(session)
     tinsert(ForeverRollDB.customRolls, 1, copy)
     self:InvalidateRivals()
     self:PruneHistory()
+    if Addon.Achievements then pcall(Addon.Achievements.OnCustomRoll, Addon.Achievements, copy) end -- C8
 
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
         Addon.HistoryUI:Refresh()

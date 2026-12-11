@@ -1321,6 +1321,7 @@ if eventFrame then
     eventFrame:RegisterEvent("CHAT_MSG_SYSTEM")
     eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    eventFrame:RegisterEvent("PLAYER_LOGOUT")
     -- C15: item data that was requested has arrived (both events exist in both clients)
     pcall(eventFrame.RegisterEvent, eventFrame, "GET_ITEM_INFO_RECEIVED")
     pcall(eventFrame.RegisterEvent, eventFrame, "ITEM_DATA_LOAD_RESULT")
@@ -1357,6 +1358,9 @@ if eventFrame then
             if Addon.RollStageUI then Addon.RollStageUI:SetCombatState(nil) end
             RollEngine:RecoverOpenRolls()
             if Addon.MaybeAskRollOwner then Addon:MaybeAskRollOwner() end
+            if Addon.Achievements then Addon.Achievements:OnEnterWorld() end -- C8: old history is entered silently
+        elseif event == "PLAYER_LOGOUT" then
+            if Addon.Achievements then Addon.Achievements:OnLogout() end -- C8: also sent by /reload
         elseif event == "GROUP_ROSTER_UPDATE" then
             Addon:RebuildRosterIndex()
             Addon:ApplyBlizzardRollFrameVisibility()
@@ -1374,6 +1378,7 @@ if eventFrame then
                 Addon.History:OnEncounterEnd(arg2, arg5 == 1)
             end
         elseif event == "START_LOOT_ROLL" then
+            if Addon.Achievements then Addon.Achievements:Interrupt() end -- C8: a toast makes room for the roll
             RollEngine:OnStartLootRoll(arg1, arg2)
         elseif event == "CANCEL_LOOT_ROLL" then
             RollEngine:OnCancelLootRoll(arg1)
@@ -1393,6 +1398,7 @@ if eventFrame then
             if Addon.RollStageUI then
                 Addon.RollStageUI:SetCombatState(event == "PLAYER_REGEN_DISABLED")
             end
+            if Addon.Achievements then Addon.Achievements:OnCombat(event == "PLAYER_REGEN_DISABLED") end -- C8: toasts wait
         end
     end)
 end

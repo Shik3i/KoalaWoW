@@ -122,6 +122,7 @@ local DEFAULT_CONFIG = {
     showRecap = true,         -- C4: the run recap card after leaving an instance
     playerTooltips = true,    -- F11: a tooltip on the participant lines
     groupJoinHint = true,     -- C19: "played with X before" when somebody joins the group (once per player and group)
+    showAchievements = true,  -- C8: a quiet toast when an achievement is unlocked (off: still unlocked, just silently)
     customAccent = { 0.20, 0.84, 0.56 }, -- E6: the accent of the "Custom" theme (r, g, b)
     fontScale = 100,    -- E5: 80-140 (percent)
     fontFace = "DEFAULT", -- E4: DEFAULT (the client font) or the name of a LibSharedMedia font (only read when present)
@@ -298,6 +299,9 @@ function Addon:EnsureDB()
     end
     if type(ForeverRollDB.notes) ~= "table" then
         ForeverRollDB.notes = {} -- [player key] = { name, text, createdAt }
+    end
+    if type(ForeverRollDB.achievements) ~= "table" then
+        ForeverRollDB.achievements = {} -- C8: [character key] = { got = { [id] = date }, prog = { [id] = { [entry id] = true } }, scan = n }
     end
 
     local cfg = ForeverRollDB.config
@@ -1076,6 +1080,8 @@ local function HandleSlashCommand(rawMsg)
         if Addon.HistoryUI then
             Addon.HistoryUI:ShowTab("DROPS") -- C18: the personal drop table
         end
+    elseif msg == "achievements" or msg == "achievement" or msg == "ach" then
+        if Addon.AchievementsUI then Addon.AchievementsUI:Toggle() end -- C8
     elseif msg == "lock" then
         Addon:GetConfig().stageLocked = true
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
@@ -1126,6 +1132,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_CONFIG"))
         Addon:Print(Addon:L("HELP_HISTORY"))
         Addon:Print(Addon:L("HELP_DROPS"))
+        Addon:Print(Addon:L("HELP_ACH"))
         Addon:Print(Addon:L("HELP_LOCK"))
         Addon:Print(Addon:L("HELP_TEST"))
         Addon:Print(Addon:L("HELP_RESET"))
