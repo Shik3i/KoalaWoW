@@ -1072,6 +1072,10 @@ local function HandleSlashCommand(rawMsg)
         if Addon.HistoryUI then
             Addon.HistoryUI:Toggle()
         end
+    elseif msg == "drops" or msg == "drop" then
+        if Addon.HistoryUI then
+            Addon.HistoryUI:ShowTab("DROPS") -- C18: the personal drop table
+        end
     elseif msg == "lock" then
         Addon:GetConfig().stageLocked = true
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
@@ -1121,6 +1125,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_HEADER"))
         Addon:Print(Addon:L("HELP_CONFIG"))
         Addon:Print(Addon:L("HELP_HISTORY"))
+        Addon:Print(Addon:L("HELP_DROPS"))
         Addon:Print(Addon:L("HELP_LOCK"))
         Addon:Print(Addon:L("HELP_TEST"))
         Addon:Print(Addon:L("HELP_RESET"))

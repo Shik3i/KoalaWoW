@@ -17,6 +17,7 @@ History.lua
 Ledger.lua
 Wishlist.lua
 Notes.lua
+Drops.lua
 SoftRes.lua
 ItemRules.lua
 GroupChat.lua

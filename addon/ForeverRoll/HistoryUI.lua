@@ -9,7 +9,7 @@ local max, min, ceil, floor = math.max, math.min, math.ceil, math.floor
 -- when it is bound, so a click always acts on what the row shows now.
 local HistoryUI = {
     frame = nil,
-    activeTab = "RUNS", -- RUNS | CUSTOM | STATS
+    activeTab = "RUNS", -- RUNS | CUSTOM | STATS | DEBTS | WISH | DROPS
     selectedRunId = nil,
     selectedCustomId = nil,
     searchText = "",
@@ -18,6 +18,8 @@ local HistoryUI = {
     customKind = "ALL", -- ALL | CUSTOM | DEATHROLL | RAID (own filter of the /roll tab)
     statsChar = nil,    -- nil = all characters
     statsDays = 0,      -- 0 = everything
+    dropsChar = nil,    -- C18: nil = all characters
+    selectedDropKey = nil,
     leftRows = {},
     rightRows = {},
     leftY = 0,          -- scroll positions in pixels
@@ -34,6 +36,7 @@ local BACKDROP_TPL = BackdropTemplateMixin and "BackdropTemplate" or nil
 
 local LEFT_H, LEFT_VIEW_H, LEFT_POOL = 48, 336, 9
 local RIGHT_VIEW_H, RIGHT_POOL = 336, 8
+local DROP_HEAD_H, DROP_ITEM_H, DROP_POOL = 26, 44, 12 -- the drop table has slimmer rows: a few more of them fit the view
 local CUSTOM_ROW_H = 52
 local SEARCH_DELAY = 0.2
 
@@ -198,6 +201,10 @@ local function LeftRowClick(row)
     elseif row.debt then
         HistoryUI.selectedDebtId = row.debt.id
         HistoryUI:Refresh()
+    elseif row.drop then
+        HistoryUI.selectedDropKey = row.drop.key
+        HistoryUI.rightY = 0
+        HistoryUI:Refresh()
     elseif row.wish then
         HistoryUI.selectedListKey = "w" .. tostring(row.wish.id)
         HistoryUI:Refresh()
@@ -210,6 +217,8 @@ end
 local function ResetRow(row)
     row.run, row.entry, row.cr, row.roll, row.index, row.debt = nil, nil, nil, nil, nil, nil
     row.wish, row.note = nil, nil
+    row.drop, row.dropRow = nil, nil
+    if row.iconBtn then row.iconBtn.itemLink = nil end
     row:Hide()
 end
 
@@ -449,6 +458,36 @@ function HistoryUI:BuildCustomLists()
     self.leftList = list
 end
 
+-- C18: instances on the left (with the number of items the search and quality leave), the selected one on the right as
+-- boss headers with their items. The index itself is cached in Addon.Drops; this only filters it.
+function HistoryUI:BuildDropLists()
+    local needle = strlower(self.searchText or "")
+    local filtering = needle ~= "" or (self.qualityFilter or -1) >= 0
+    local list = {}
+    for _, g in ipairs(Addon.Drops:Get(self.dropsChar).groups) do
+        local n = Addon.Drops:CountVisible(g, needle, self.qualityFilter)
+        if n > 0 then list[#list + 1] = { drop = g, hits = filtering and n or nil } end
+    end
+    self.leftList = list
+end
+
+function HistoryUI:BuildDropRows(g)
+    local list, top, heights = {}, {}, {}
+    local y = 4
+    local blocks = Addon.Drops:Visible(g, strlower(self.searchText or ""), self.qualityFilter)
+    for _, block in ipairs(blocks) do
+        list[#list + 1] = { head = block.boss }
+        top[#list], heights[#list] = y, DROP_HEAD_H
+        y = y + DROP_HEAD_H + 4
+        for _, it in ipairs(block.items) do
+            list[#list + 1] = { item = it }
+            top[#list], heights[#list] = y, DROP_ITEM_H
+            y = y + DROP_ITEM_H + 4
+        end
+    end
+    self.rightList, self.rightTop, self.rightH, self.rightTotal = list, top, heights, y
+end
+
 -- ---------------------------------------------------------------------------------------------------
 -- binding the visible window
 -- ---------------------------------------------------------------------------------------------------
@@ -480,6 +519,13 @@ function HistoryUI:BindLeftWindow()
                 SetRowColors(row, run.id == self.selectedRunId)
                 row.title:SetText((run.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (run.instanceName or Addon:L("HIST_OPEN_WORLD")))
                 row.sub:SetText(RunSubText(run, e.hits))
+            elseif e.drop then
+                local g = e.drop
+                row.drop = g
+                SetRowColors(row, g.key == self.selectedDropKey)
+                row.title:SetText(Addon.Drops:GroupName(g))
+                row.sub:SetText(Addon:L(g.runs == 1 and "DROPS_RUNS_1" or "DROPS_RUNS_N", g.runs) .. "  |  " .. HistoryUI.FormatWhen(g.last)
+                    .. (e.hits and ("  |  |cff34d399" .. Addon:L("HIST_HITS", e.hits) .. "|r") or ""))
             elseif e.wish then
                 row.wish = e.wish
                 SetRowColors(row, self.selectedListKey == "w" .. tostring(e.wish.id))
@@ -603,6 +649,44 @@ local function BindRollRow(row, cr, r, i)
     end
 end
 
+-- C18: a boss header or an item of the drop table. Every part of the row is set here: the pool is shared with the
+-- other tabs, so nothing may be left from (or left for) a row of another kind.
+local function BindDropRow(row, data, h)
+    row.dropRow = data
+    row:SetHeight(h)
+    row.details:Hide()
+    row.title:ClearAllPoints()
+    if data.head then
+        local b = data.head
+        row.iconBtn:Hide()
+        row.iconBtn.itemLink = nil
+        row.title:SetPoint("TOPLEFT", 10, -6)
+        row.title:SetPoint("RIGHT", -10, 0)
+        local color = b.kind == "BOSS" and "|cffffd24d" or "|cff94a3b8"
+        row.title:SetText(color .. Addon.Drops:BossName(b) .. "|r  |cff94a3b8(" .. Addon:L("DROPS_BOSS_COUNT", b.drops) .. ")|r")
+        row.title:SetTextColor(1, 1, 1, 1)
+        row.meta:SetText("")
+        if row.SetBackdropColor then
+            row:SetBackdropColor(0.10, 0.13, 0.20, 0.90)
+            row:SetBackdropBorderColor(0.24, 0.34, 0.48, 0.85)
+        end
+        return
+    end
+    local it = data.item
+    row.iconBtn:Show()
+    row.iconBtn.tex:SetTexture(it.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+    row.iconBtn.itemLink = it.link
+    row.title:SetPoint("TOPLEFT", row.iconBtn, "TOPRIGHT", 8, 0)
+    row.title:SetPoint("RIGHT", -8, 0)
+    row.title:SetText(it.name)
+    row.title:SetTextColor(Addon:GetQualityColor(it.quality))
+    row.meta:SetText("|cff34d399" .. Addon:L("DROPS_ITEM_LINE", it.seen, it.mine) .. "|r")
+    if row.SetBackdropColor then
+        row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
+        row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
+    end
+end
+
 function HistoryUI:BindRightWindow()
     local total = (self.rightTotal or 4) + 6
     local maxY = max(0, total - RIGHT_VIEW_H)
@@ -613,7 +697,8 @@ function HistoryUI:BindRightWindow()
     while first < #list and top[first] + heights[first] <= self.rightY do first = first + 1 end
     local run = self.rightRun
     local cr = self.rightCustom
-    for slot = 1, RIGHT_POOL do
+    local drops = self.activeTab == "DROPS"
+    for slot = 1, drops and DROP_POOL or RIGHT_POOL do
         local row = self:GetOrCreateRightRow(slot)
         local i = first + slot - 1
         local data = list[i]
@@ -622,7 +707,9 @@ function HistoryUI:BindRightWindow()
             row.index = i
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", self.rightView, "TOPLEFT", 2, -(top[i] - self.rightY))
-            if cr then
+            if drops then
+                BindDropRow(row, data, heights[i])
+            elseif cr then
                 BindRollRow(row, cr, data, i)
             else
                 BindItemRow(row, data, run, heights[i])
@@ -690,6 +777,15 @@ end
 -- ---------------------------------------------------------------------------------------------------
 -- refresh
 -- ---------------------------------------------------------------------------------------------------
+-- /fr drops: opens the window on a given tab (never closes it)
+function HistoryUI:ShowTab(tab)
+    if not self.frame then self:Initialize() end
+    self.activeTab = tab
+    self.leftY, self.rightY = 0, 0
+    self.frame:Show()
+    self:Refresh()
+end
+
 function HistoryUI:Toggle()
     if not self.frame then self:Initialize() end
     if self.frame:IsShown() then
@@ -702,8 +798,8 @@ end
 
 -- the active tab is highlighted (and its label coloured, so it also reads on clients without LockHighlight)
 function HistoryUI:UpdateTabs()
-    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats, DEBTS = self.tabDebts, WISH = self.tabWish }
-    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS", DEBTS = "HIST_TAB_DEBTS", WISH = "HIST_TAB_WISH" }
+    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats, DEBTS = self.tabDebts, WISH = self.tabWish, DROPS = self.tabDrops }
+    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS", DEBTS = "HIST_TAB_DEBTS", WISH = "HIST_TAB_WISH", DROPS = "HIST_TAB_DROPS" }
     for key, btn in pairs(tabs) do
         local active = key == self.activeTab
         if active and btn.LockHighlight then btn:LockHighlight() elseif btn.UnlockHighlight then btn:UnlockHighlight() end
@@ -730,6 +826,7 @@ function HistoryUI:Refresh()
     self:ClearPool(self.rightRows)
     self.statsPanel:Hide()
     self.emptyText:Hide()
+    self.dropsNote:Hide()
 
     if self.activeTab == "STATS" then
         self.leftView:Hide()
@@ -761,16 +858,24 @@ function HistoryUI:Refresh()
     self.filterBar:Show()
     -- the filters that make sense in this tab
     local custom = self.activeTab == "CUSTOM"
+    local drops = self.activeTab == "DROPS"
     if custom then self.qualBtn:Hide() else self.qualBtn:Show() end
+    self.typeBtn:SetWidth(125)
     if custom then
         local kindKey = ({ DEATHROLL = "ROLL_DEATHROLL", RAID = "RAID_TITLE" })[self.customKind] or "ROLL_CUSTOM"
         self.typeBtn:SetText(self.customKind == "ALL" and Addon:L("HIST_ALL_TYPES") or Addon:L(kindKey))
+    elseif drops then
+        -- the third filter of the drop table is the character (as in the statistics), not the kind of roll
+        self.typeBtn:SetText(self.dropsChar or Addon:L("HIST_ALL_CHARS"))
+        FitButton(self.typeBtn, 125)
     else
         self.typeBtn:SetText(GetTypeFilterLabel(self.typeFilter))
     end
 
     if custom then
         self:RenderCustomTab()
+    elseif drops then
+        self:RenderDropsTab()
     else
         self:RenderRunsTab()
     end
@@ -854,6 +959,29 @@ function HistoryUI:RenderRunsTab()
         self.emptyText:SetText(Addon:L(anyItems and "HIST_NO_MATCH" or "HIST_RUN_EMPTY"))
         self.emptyText:Show()
     end
+end
+
+-- C18: the personal drop table (own observation of the saved runs; the note below the lists says so)
+function HistoryUI:RenderDropsTab()
+    self.rightRun, self.rightCustom = nil, nil
+    self.dropsNote:SetText(Addon:L("DROPS_NOTE"))
+    self.dropsNote:Show()
+    local idx = Addon.Drops:Get(self.dropsChar)
+    if #idx.groups == 0 then return EmptyBoth(self, self.dropsChar and "HIST_NO_MATCH" or "DROPS_EMPTY") end
+    self:BuildDropLists()
+    if #self.leftList == 0 then return EmptyBoth(self, "HIST_NO_MATCH") end
+    local selected
+    for _, e in ipairs(self.leftList) do
+        if e.drop.key == self.selectedDropKey then selected = e.drop break end
+    end
+    if not selected then
+        selected = self.leftList[1].drop
+        self.selectedDropKey = selected.key
+        self.rightY = 0
+    end
+    self:BuildDropRows(selected)
+    self:BindLeftWindow()
+    self:BindRightWindow()
 end
 
 function HistoryUI:RenderCustomTab()
@@ -1108,15 +1236,17 @@ function HistoryUI:Initialize()
         end)
         return b
     end
+    -- six tabs: the widths are the text plus a little, two pixels between them, the undo button takes the rest
     self.tabRuns = MakeTab(16, 98, Addon:L("HIST_TAB_RUNS"), "RUNS")
     self.tabCustom = MakeTab(116, 84, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
-    self.tabStats = MakeTab(202, 90, Addon:L("HIST_TAB_STATS"), "STATS")
-    self.tabDebts = MakeTab(294, 76, Addon:L("HIST_TAB_DEBTS"), "DEBTS")
-    self.tabWish = MakeTab(372, 84, Addon:L("HIST_TAB_WISH"), "WISH")
+    self.tabStats = MakeTab(202, 88, Addon:L("HIST_TAB_STATS"), "STATS")
+    self.tabDebts = MakeTab(292, 66, Addon:L("HIST_TAB_DEBTS"), "DEBTS")
+    self.tabWish = MakeTab(360, 74, Addon:L("HIST_TAB_WISH"), "WISH")
+    self.tabDrops = MakeTab(436, 48, Addon:L("HIST_TAB_DROPS"), "DROPS")
 
     local undoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    undoBtn:SetSize(210, 24)
-    undoBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 474, -44)
+    undoBtn:SetSize(196, 24)
+    undoBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 488, -44)
     undoBtn:SetScript("OnClick", function()
         if not Addon.History:Undo() then Addon:Print(Addon:L("HIST_UNDO_NONE")) end
     end)
@@ -1202,7 +1332,18 @@ function HistoryUI:Initialize()
     self.typeBtn = typeBtn
     local typeOpts = { "ALL", "NEED", "GREED", "DE", "PASSED", "DIRECT" }
     local kindOpts = { "ALL", "CUSTOM", "DEATHROLL", "RAID" }
-    typeBtn:SetScript("OnClick", function()
+    typeBtn:SetScript("OnClick", function(btn)
+        if self.activeTab == "DROPS" then
+            -- C18: pick a character, like in the statistics
+            local items = { { label = Addon:L("HIST_ALL_CHARS"), value = false } }
+            for _, c in ipairs(Addon.History:ListChars()) do items[#items + 1] = { label = c, value = c } end
+            Addon.ChoiceMenu:Show(btn, items, function(item)
+                self.dropsChar = item.value or nil
+                self.leftY, self.rightY = 0, 0
+                self:Refresh()
+            end)
+            return
+        end
         local opts, cur = typeOpts, self.typeFilter
         if self.activeTab == "CUSTOM" then opts, cur = kindOpts, self.customKind end
         local nextIdx = 1
@@ -1239,6 +1380,15 @@ function HistoryUI:Initialize()
     emptyText:SetWidth(360)
     emptyText:Hide()
     self.emptyText = emptyText
+
+    -- C18: says what the drop table is (shown only there)
+    local dropsNote = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    dropsNote:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 4)
+    dropsNote:SetWidth(668)
+    dropsNote:SetJustifyH("LEFT")
+    dropsNote:SetWordWrap(false)
+    dropsNote:Hide()
+    self.dropsNote = dropsNote
 
     self.statsPanel = self:BuildStatsPanel(f)
     self.frame = f

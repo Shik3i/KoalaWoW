@@ -344,6 +344,7 @@ function History:RecordDirectLoot(playerName, itemLink, itemName, quality, textu
         tinsert(run.items, 1, entry)
         run.updatedAt = now
         self:CommitRun(run)
+        self.version = (self.version or 0) + 1 -- C18: the drop table is stale
     end
 
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
@@ -660,6 +661,7 @@ local function isOwner(ownerChar, name)
 end
 
 isOwnerFn = isOwner
+History.IsOwner = isOwner -- C18: the drop table asks the same question
 
 local LUCK_MIN_ROLLS = 20
 local TIER = { NEED = 3, GREED = 2, DE = 1 }
