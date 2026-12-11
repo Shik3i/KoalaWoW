@@ -16,7 +16,6 @@ Addon.Recap = Recap
 local LEAVE_DELAY = 30  -- seconds outside before the recap is considered
 local RECHECK = 5       -- seconds between two looks at rolls that are still open
 local MAX_WAIT = 100    -- longest wait for open rolls (a roll lasts 60 s at most, the engine settles it after 80 s)
-local MAX_BYTES = 255   -- the chat limit of one message
 
 local function Now() return (GetTime and GetTime()) or 0 end
 
@@ -138,15 +137,12 @@ function Recap:Lines(data)
     return lines
 end
 
--- never more than `limit` bytes and never half of a multi-byte character
-function Recap.CutBytes(text, limit)
-    if #text <= limit then return text end
-    return (text:sub(1, limit):gsub("[\194-\244][\128-\191]*$", ""))
-end
+-- cutting and sending are the job of GroupChat (one place for the recap and the raid roll)
+Recap.CutBytes = Addon.GroupChat.CutBytes
 
 function Recap:ChatText(session)
     local text = Addon:L("RECAP_CHAT_HEAD", session.instanceName or "?") .. " " .. table.concat(self:Lines(session.recapData or { items = 0 }), "; ")
-    return self.CutBytes(text, MAX_BYTES)
+    return Addon.GroupChat.CutBytes(text, Addon.GroupChat.MAX_BYTES)
 end
 
 function Recap:Show(run)
@@ -174,25 +170,13 @@ end
 -- ---------------------------------------------------------------------------------------------------
 -- NONE | LOCKED | OK | POSTED : what the button can do right now
 function Recap:PostState(session)
-    if session.posted then return "POSTED" end
-    if not (IsInGroup and IsInGroup()) then return "NONE" end
-    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return "LOCKED" end
-    return "OK"
-end
-
-local function Channel()
-    if LE_PARTY_CATEGORY_INSTANCE and IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
-    if IsInRaid and IsInRaid() then return "RAID" end
-    return "PARTY"
+    return Addon.GroupChat:State(session.posted)
 end
 
 -- exactly one message per click; called from the button's OnClick and nowhere else
 function Recap:Post(session)
     if not session or session.kind ~= "RECAP" or self:PostState(session) ~= "OK" then return false end
-    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-    if not send then return false end
     session.posted = true -- before sending: a second click can never produce a second message
-    local ok = pcall(send, self:ChatText(session), Channel())
-    if not ok then session.posted = nil return false end
+    if not Addon.GroupChat:Send(self:ChatText(session)) then session.posted = nil return false end
     return true
 end

@@ -15,7 +15,7 @@ local HistoryUI = {
     searchText = "",
     qualityFilter = -1, -- -1 = ALL
     typeFilter = "ALL", -- ALL | NEED | GREED | DE | PASSED | DIRECT
-    customKind = "ALL", -- ALL | CUSTOM | DEATHROLL (own filter of the /roll tab)
+    customKind = "ALL", -- ALL | CUSTOM | DEATHROLL | RAID (own filter of the /roll tab)
     statsChar = nil,    -- nil = all characters
     statsDays = 0,      -- 0 = everything
     leftRows = {},
@@ -430,7 +430,7 @@ function HistoryUI:BuildCustomLists()
     local needle = strlower(self.searchText or "")
     local list = {}
     for _, cr in ipairs(ForeverRollDB.customRolls or {}) do
-        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL")
+        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL" and cr.kind ~= "RAID")
         local nameOk = needle == ""
         if kindOk and not nameOk then
             for _, r in ipairs(cr.rolls or {}) do
@@ -496,7 +496,12 @@ function HistoryUI:BindLeftWindow()
                 SetRowColors(row, cr.id == self.selectedCustomId)
                 local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
                 local abortedTag = cr.aborted and (" |cff94a3b8[" .. Addon:L("HIST_ABORTED") .. "]|r") or ""
-                row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
+                if cr.kind == "RAID" then
+                    -- C10: the item and the ranges of the two specs
+                    row.title:SetText("|cffff9a3d" .. Addon:L("RAID_TITLE") .. "|r " .. tostring(cr.itemName or Addon:L("RAID_ITEM_NONE")) .. abortedTag)
+                else
+                    row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
+                end
                 row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
             end
             row:Show()
@@ -568,13 +573,20 @@ local function BindRollRow(row, cr, r, i)
     row.title:SetText(format("#%d  %s - |cffffffff%d|r (%d-%d)", i, Addon:FormatPlayerName(r.player, r.classFile), r.value, r.minVal, r.maxVal))
     row.title:SetTextColor(1, 1, 1, 1)
     local tag = ""
+    local isWinner = cr.winner == r.player
+    if cr.kind == "RAID" then
+        -- C10: the winner is a player of one spec (not every roll of the same name), and every roll says which spec it was
+        isWinner = cr.winnerKey ~= nil and r.key == cr.winnerKey and not r.ignored and not r.tie
+        tag = "|cff94a3b8" .. Addon:L(r.spec == "OFF" and "RAID_SPEC_OFF" or "RAID_SPEC_MAIN") .. "|r "
+    end
     if cr.kind == "DEATHROLL" and r.value == 1 then
         tag = "|cfff87171" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(r.player)) .. "|r"
-    elseif cr.winner == r.player then
-        tag = "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
+    elseif isWinner then
+        tag = tag .. "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
     end
     if r.tie or r.ignored then
-        tag = tag .. (tag ~= "" and " " or "") .. "|cff94a3b8" .. Addon:L(r.tie and "ROLL_TAG_TIE" or "ROLL_TAG_IGNORED") .. "|r"
+        local why = r.tie and "ROLL_TAG_TIE" or (r.late and "RAID_TAG_LATE" or "ROLL_TAG_IGNORED")
+        tag = tag .. (tag ~= "" and " " or "") .. "|cff94a3b8" .. Addon:L(why) .. "|r"
     end
     row.meta:SetText(tag .. "   " .. Addon:FormatTimestamp(r.timestamp))
     if row.SetBackdropColor then
@@ -743,7 +755,8 @@ function HistoryUI:Refresh()
     local custom = self.activeTab == "CUSTOM"
     if custom then self.qualBtn:Hide() else self.qualBtn:Show() end
     if custom then
-        self.typeBtn:SetText(self.customKind == "ALL" and Addon:L("HIST_ALL_TYPES") or Addon:L(self.customKind == "DEATHROLL" and "ROLL_DEATHROLL" or "ROLL_CUSTOM"))
+        local kindKey = ({ DEATHROLL = "ROLL_DEATHROLL", RAID = "RAID_TITLE" })[self.customKind] or "ROLL_CUSTOM"
+        self.typeBtn:SetText(self.customKind == "ALL" and Addon:L("HIST_ALL_TYPES") or Addon:L(kindKey))
     else
         self.typeBtn:SetText(GetTypeFilterLabel(self.typeFilter))
     end
@@ -1169,7 +1182,7 @@ function HistoryUI:Initialize()
     typeBtn:SetText(Addon:L("HIST_ALL_TYPES"))
     self.typeBtn = typeBtn
     local typeOpts = { "ALL", "NEED", "GREED", "DE", "PASSED", "DIRECT" }
-    local kindOpts = { "ALL", "CUSTOM", "DEATHROLL" }
+    local kindOpts = { "ALL", "CUSTOM", "DEATHROLL", "RAID" }
     typeBtn:SetScript("OnClick", function()
         local opts, cur = typeOpts, self.typeFilter
         if self.activeTab == "CUSTOM" then opts, cur = kindOpts, self.customKind end

@@ -18,11 +18,13 @@ Ledger.lua
 Wishlist.lua
 Notes.lua
 ItemRules.lua
+GroupChat.lua
 Recap.lua
 PartyTracker.lua
 LootSource.lua
 PriceSource.lua
 RollEngine.lua
+RaidRoll.lua
 DiceWidget.lua
 RollStageUI.lua
 ChoiceMenu.lua

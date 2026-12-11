@@ -783,10 +783,11 @@ end
 
 -- C9a: who won a /roll group. The highest roll wins; when several players share it, only those players roll again
 -- (a tie-break round, repeated while it ties) and nobody else counts. Returns the winner's name, or nil and the open
--- tie-break { round, players, pending } while somebody still has to roll.
-function RollEngine.ResolveGroup(group)
+-- tie-break { round, players, pending, pendingKeys } while somebody still has to roll. The winner's roll is the third
+-- value. keyOf (optional) names a roll's player: the raid roll (C10) tells same-named players of two realms apart.
+function RollEngine.ResolveGroup(group, keyOf)
     local rolls = group.rolls or {}
-    local function key(r) return Addon:NormalizePlayerKey(r.player) end
+    local function key(r) return keyOf and keyOf(r) or Addon:NormalizePlayerKey(r.player) end
     local bestVal
     for _, r in ipairs(rolls) do
         if not r.tie and not r.ignored and (not bestVal or r.value > bestVal) then bestVal = r.value end
@@ -811,13 +812,16 @@ function RollEngine.ResolveGroup(group)
                 if not top or r.value > top then top = r.value end
             end
         end
-        local players, pending = {}, {}
+        local players, pending, pendingKeys = {}, {}, {}
         for _, c in ipairs(contenders) do
             players[#players + 1] = c.player
-            if not got[key(c)] then pending[#pending + 1] = c.player end
+            if not got[key(c)] then
+                pending[#pending + 1] = c.player
+                pendingKeys[#pendingKeys + 1] = key(c)
+            end
         end
         if #pending > 0 then
-            return nil, { round = round, players = players, pending = pending }
+            return nil, { round = round, players = players, pending = pending, pendingKeys = pendingKeys, rolls = contenders }
         end
         local nextRound = {}
         for _, c in ipairs(contenders) do
@@ -825,7 +829,7 @@ function RollEngine.ResolveGroup(group)
         end
         contenders = nextRound
     end
-    return contenders[1] and contenders[1].player or nil
+    return contenders[1] and contenders[1].player or nil, nil, contenders[1]
 end
 
 -- C5: the duel's two players, nobody else
@@ -910,7 +914,9 @@ function RollEngine:OnChatMsgSystem(msg)
             return
         end
     end
-    if not Addon:IsContextAllowed() or not PATTERNS.RANDOM_ROLL then
+    -- a raid roll that runs is counted to its end, also when the place the player is in now is switched off
+    local raid, allowed = Addon.RaidRoll, Addon:IsContextAllowed()
+    if not (allowed or (raid and raid:IsOpen(raid.active))) or not PATTERNS.RANDOM_ROLL then
         return
     end
     local m = MatchCompiled(PATTERNS.RANDOM_ROLL, msg)
@@ -931,6 +937,16 @@ function RollEngine:OnChatMsgSystem(msg)
     local now = Now()
     local classFile = Addon.History and Addon.History:FindClassInActiveRun(player) or nil
     local isOwn = Addon:IsLocalPlayer(player)
+
+    -- C10: while a raid roll runs, the rolls of the group in its two ranges belong to it and to nothing else. A chain with
+    -- the same limit cannot take them (RaidRoll keeps duels with such a limit from starting meanwhile).
+    if raid and raid:OnRoll(true, player, fullName, value, minVal, maxVal, classFile, isOwn) then
+        return
+    end
+    if not allowed then
+        if raid then raid:OnRoll(false, player, fullName, value, minVal, maxVal, classFile, isOwn) end
+        return
+    end
 
     -- Check if this continues an active Deathroll chain (minVal == 1 and maxVal == lastValue)
     if cfg.showDeathrolls and minVal == 1 then
@@ -981,6 +997,11 @@ function RollEngine:OnChatMsgSystem(msg)
                 return
             end
         end
+    end
+
+    -- C10: rolls that came too late for a raid roll are marked there and nowhere else (a chain had its turn above)
+    if raid and raid:OnRoll(false, player, fullName, value, minVal, maxVal, classFile, isOwn) then
+        return
     end
 
     -- Also group standard /roll (e.g. 1-100) within 20 seconds
@@ -1097,6 +1118,7 @@ function RollEngine:StartDuel(maxVal, stake, opponent)
     for _, dr in ipairs(self.activeDeathrolls) do
         if dr.duel and not dr.finished then return false, "BUSY" end
     end
+    if Addon.RaidRoll and Addon.RaidRoll:BlocksLimit(maxVal) then return false, "RAID" end
     local now = Now()
     local dr = {
         id = Addon:NextId("dr"),
@@ -1133,6 +1155,11 @@ function RollEngine:DuelRoll(dr)
     if dr.rollPendingUntil and GetTime() < dr.rollPendingUntil then return false end
     local limit = dr.nextMax or dr.maxVal
     if not RandomRoll or limit < 2 then return false end
+    -- C10: a /roll 1-100 or 1-99 now would be a roll of the raid round, not of the duel
+    if Addon.RaidRoll and Addon.RaidRoll:BlocksLimit(limit) then
+        Addon:Print(Addon:L("DUEL_ERR_RAID"))
+        return false
+    end
     dr.rollPendingUntil = GetTime() + 3 -- the answer in the chat frees the button again (or three seconds)
     RandomRoll(1, limit)
     return true
@@ -1302,6 +1329,7 @@ if eventFrame then
             InitPatterns()
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:EnsureActiveRun() end
+            if Addon.RaidRoll then Addon.RaidRoll:Initialize() end
             if Addon.PartyTracker then Addon.PartyTracker:Initialize() end
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
             -- D7: the options and the history window are built when they are opened for the first time
@@ -1327,6 +1355,7 @@ if eventFrame then
             end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
             if Addon.Notes then Addon.Notes:OnRosterUpdate() end
+            if Addon.RaidRoll then Addon.RaidRoll:OnGroupChanged() end
         elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
             if Addon.ItemRules and type(arg1) == "number" then Addon.ItemRules:OnItemInfo(arg1) end
         elseif event == "ENCOUNTER_END" then

@@ -164,6 +164,11 @@ local function DuelButtonClick(self)
         RollStageUI:UpdateCard(s, nil)
         return
     end
+    if s.kind == "RAID" then
+        Addon.RaidRoll:Post(s) -- C10: the announcement or the result, one message per click
+        RollStageUI:UpdateCard(s, nil)
+        return
+    end
     if s.finished then
         if s.duel and not s.aborted and (s.bet or 0) > 0 and not s.debtNoted and Addon.Ledger then
             Addon.Ledger:NoteFromDuel(s)
@@ -510,9 +515,9 @@ local function CreateCard(parent)
     card.btnNeed.labelKey, card.btnGreed.labelKey, card.btnDE.labelKey, card.btnPass.labelKey = "ROLL_NEED", "ROLL_GREED", "ROLL_DE", "ROLL_PASS"
     CreateDuelParts(card)
 
-    -- Participant lines (up to 5 shown cleanly)
+    -- Participant lines (up to 5 shown cleanly; the raid roll card has a sixth one for "+N")
     card.lines = {}
-    for i = 1, 5 do
+    for i = 1, 6 do
         local fs = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetJustifyH("LEFT")
         fs:SetWordWrap(false)
@@ -702,8 +707,8 @@ function RollStageUI:DismissCard(sessionId)
     local card, idx = self:FindActiveCard(sessionId)
     if card then
         tremove(self.activeCards, idx)
-        if card.session and card.session.settled then
-            self.lastDismissed = card.session -- F8
+        if card.session and (card.session.settled or card.session.kind == "RAID") then
+            self.lastDismissed = card.session -- F8 (a raid roll goes on counting without its card, /fr last brings it back)
         end
         self:RetireCard(card)
         self:ReflowCards()
@@ -760,6 +765,11 @@ function RollStageUI:AutoHideDelay(session)
     local cfg = Addon:GetConfig()
     if session and session.kind == "RECAP" then
         return 120 -- time to read it and to click "post"; the mouse over the card holds it back
+    end
+    if session and session.kind == "RAID" then
+        -- a running round keeps its card; the result stays long enough for the button (0 = stays)
+        if not session.finished or (cfg.autoHideSeconds or 12) <= 0 then return 0 end
+        return 120
     end
     if session and session.settled then
         if session.outcome == "ALL_PASSED" then
@@ -848,6 +858,35 @@ local function CardTimerOnUpdate(self, elapsed)
         self.lastShownSec = sec
         local text = "|cffcbd5e1" .. Addon:L("ROLL_SECONDS_LEFT", sec) .. "|r"
         self.subText:SetText(text)
+    end
+end
+
+-- C10: the countdown of a raid roll card. Only the display: the round ends by the timer of RaidRoll, whether this card is
+-- visible, hidden or closed.
+local function RaidTimerOnUpdate(self, elapsed)
+    local s = self.session
+    if not s or s.kind ~= "RAID" or s.phase ~= "RUNNING" then
+        self:SetScript("OnUpdate", nil)
+        return
+    end
+    self.timerElapsed = (self.timerElapsed or 0) + elapsed
+    if self.timerElapsed < 0.1 then
+        return
+    end
+    self.timerElapsed = 0
+    local left = max(0, s.endsAtGT - GetTime())
+    local frac = min(1, left / max(1, s.seconds or 15))
+    self.timerFill:SetWidth(max(1, self.timerBg:GetWidth() * frac))
+    local c = TIMER_COLORS[(frac > 0.5 and 1) or (frac > 0.2 and 2) or 3]
+    self.timerFill:SetColorTexture(c[1], c[2], c[3], c[4])
+    local sec = ceil(left)
+    if self.lastShownSec ~= sec then
+        self.lastShownSec = sec
+        if self.condensedApplied then
+            self.titleText:SetText(Addon.RaidRoll:Title(s, true))
+        else
+            self.subText:SetText(Addon.RaidRoll:SubText(s))
+        end
     end
 end
 
@@ -1298,6 +1337,61 @@ local function SyncLineButtons(card, session, model, hideResult)
     end
 end
 
+-- C10: the raid roll card: title, countdown, the top five (Main spec before Off spec) with "+N", one button
+local function LayoutRaid(card, session, width, compact)
+    local R = Addon.RaidRoll
+    local running = session.phase == "RUNNING"
+    local dense = Dense(session)
+    local rows = R:Rows(session)
+    card.titleText:SetText(R:Title(session, dense))
+    card.subText:SetText(R:SubText(session))
+    if session.itemLink then card.titleBtn:Show() else card.titleBtn:Hide() end
+    if running then
+        card.timerBg:Show()
+        card.timerFill:Show()
+        card.timerElapsed = 0.1
+        card.lastShownSec = nil
+        card:SetScript("OnUpdate", RaidTimerOnUpdate)
+    end
+
+    local topAnchor = running and card.timerBg or card.subText
+    local top = R.TOP_ROWS
+    local shown = min(#rows, top)
+    local lineIdx = 0
+    if not dense then
+        for i = 1, shown + (#rows > top and 1 or 0) do
+            lineIdx = i
+            local fs = card.lines[i]
+            fs:ClearAllPoints()
+            if i == 1 then
+                fs:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -6)
+            else
+                fs:SetPoint("TOPLEFT", card.lines[i - 1], "BOTTOMLEFT", 0, -2)
+            end
+            fs:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+            if i <= shown then
+                fs:SetText(R:LineText(rows[i], session))
+            else
+                fs:SetText("|cff94a3b8" .. Addon:L("ROLL_MORE_PARTICIPANTS", #rows - shown) .. "|r")
+            end
+            fs:Show()
+            fs.revealable = false
+        end
+    end
+    for i = lineIdx + 1, #card.lines do
+        card.lines[i]:Hide()
+    end
+
+    local key, enabled = R:ButtonState(session)
+    card.duelBtn.text:SetText(Addon:L("RAID_BTN_" .. key))
+    card.duelBtn:SetWidth(max(150, ceil(card.duelBtn.text:GetStringWidth()) + 16))
+    card.duelBtn:SetEnabled(enabled)
+    card.duelBtn:Show()
+
+    card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8) + (running and 8 or 0) + 30)
+    card:SetSize(width, card.fullHeight)
+end
+
 function RollStageUI:LayoutCard(card, session, model, animating)
     local cfg = Addon:GetConfig()
     ApplyCardFonts(card)
@@ -1459,7 +1553,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             end
         end
         card.revealCount = lineCount
-        for i = lineCount + 1, 5 do
+        for i = lineCount + 1, #card.lines do
             card.lines[i]:Hide()
             card.lines[i].revealable = false
         end
@@ -1486,6 +1580,11 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         card.titleText:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -padY)
         card.titleText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
 
+        if session.kind == "RAID" then
+            LayoutRaid(card, session, width, compact)
+            ApplyDensity(card, session, model)
+            return
+        end
         if session.kind == "RECAP" then
             card.titleText:SetText("|cfffbbf24" .. Addon:L("RECAP_TITLE", session.instanceName or "?") .. "|r")
             card.subText:SetText("")
@@ -1606,7 +1705,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             fs:Show()
             fs.revealable = false
         end
-        for i = lineIdx + 1, 5 do
+        for i = lineIdx + 1, #card.lines do
             card.lines[i]:Hide()
         end
 
@@ -1635,6 +1734,19 @@ function RollStageUI:AnimateCard(card, session, model, animateRollValue)
             dice:PlayRoll(animateRollValue, 1, 100, color, (session.settled and model.isMyWin) and 0.70 or 0.30)
         else
             dice:SetStaticState(model.dice[1], model.dice[2], model.dice[3])
+        end
+        return
+    end
+
+    if session.kind == "RAID" then
+        -- the die shows the roll of the local player that counts; green when it won
+        local mine = Addon.RaidRoll:MyRoll(session)
+        local color = mine and (mine.spec == "OFF" and Addon.ROLL_COLORS.GREED or Addon.ROLL_COLORS.NEED) or Addon.ROLL_COLORS.PASS
+        if mine and session.winnerKey and mine.key == session.winnerKey then color = Addon.ROLL_COLORS.WIN end
+        if animateRollValue then
+            dice:PlayRoll(animateRollValue, 1, mine and mine.maxVal or 100, color, 0.30)
+        else
+            dice:SetStaticState(mine and mine.value or "-", color, 0.15)
         end
         return
     end
@@ -1787,14 +1899,16 @@ function RollStageUI:ShowCard(session, animateRollValue)
     -- (the limit may be exceeded temporarily rather than losing a clickable roll)
     local maxCards = cfg.maxVisibleCards or 4
     local idx = 1
-    -- the recap never makes room by removing a card: an open roll keeps its window (C4)
-    if session.kind == "RECAP" then idx = #self.activeCards + 1 end
+    -- the recap and the raid roll never make room by removing a card: an open roll keeps its window (C4, C10)
+    if session.kind == "RECAP" or session.kind == "RAID" then idx = #self.activeCards + 1 end
     while #self.activeCards >= maxCards and idx <= #self.activeCards do
         local candidate = self.activeCards[idx]
-        if IsAwaitingLocalChoice(candidate) or (candidate.session and candidate.session.wish and not candidate.session.settled) then
+        local cs = candidate.session
+        if IsAwaitingLocalChoice(candidate) or (cs and cs.wish and not cs.settled) or (cs and cs.kind == "RAID" and not cs.finished) then
             idx = idx + 1
         else
             tremove(self.activeCards, idx)
+            if cs and cs.kind == "RAID" then self.lastDismissed = cs end
             self:ReleaseCard(candidate)
         end
     end
@@ -2215,7 +2329,11 @@ end
 
 function RollStageUI:RestoreLastCard()
     local session = self.lastDismissed
-    if not session or not session.settled or self:FindActiveCard(session.id) then
+    local raid = Addon.RaidRoll and Addon.RaidRoll.active
+    if raid and Addon.RaidRoll:IsOpen(raid) and not self:FindActiveCard(raid.id) then
+        session = raid -- C10: a round that still runs comes first, whatever was closed after it
+    end
+    if not session or not (session.settled or session.kind == "RAID") or self:FindActiveCard(session.id) then
         Addon:Print(Addon:L("LAST_NONE"))
         return false
     end

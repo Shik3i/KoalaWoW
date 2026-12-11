@@ -1106,6 +1106,8 @@ local function HandleSlashCommand(rawMsg)
         HandleDuelSlash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "debt" or msg:sub(1, 5) == "debt " then
         HandleDebtSlash(strtrim(rawMsg or ""):sub(5))
+    elseif msg == "raid" or msg:sub(1, 5) == "raid " then
+        Addon.RaidRoll:Slash(strtrim(rawMsg or ""):sub(5)) -- C10: the raw text, an item link must keep its capitals
     elseif msg == "wish" or msg:sub(1, 5) == "wish " then
         Addon.Wishlist:Slash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "note" or msg:sub(1, 5) == "note " then
@@ -1125,6 +1127,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_PROFILE"))
         Addon:Print(Addon:L("HELP_DUEL"))
         Addon:Print(Addon:L("HELP_DEBT"))
+        Addon:Print(Addon:L("HELP_RAID"))
         Addon:Print(Addon:L("HELP_WISH"))
         Addon:Print(Addon:L("HELP_NOTE"))
         Addon:Print(Addon:L("HELP_UNDO"))

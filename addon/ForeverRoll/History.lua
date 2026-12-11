@@ -352,6 +352,28 @@ function History:RecordDirectLoot(playerName, itemLink, itemName, quality, textu
     return true
 end
 
+-- the stored copy of one roll; spec / late / key belong to the raid roll (C10), old entries simply do not have them
+local function CopyRoll(self, r)
+    return {
+        player = r.player,
+        classFile = r.classFile or self:FindClassInActiveRun(r.player),
+        value = r.value,
+        minVal = r.minVal,
+        maxVal = r.maxVal,
+        timestamp = r.timestamp,
+        full = r.full, tie = r.tie, ignored = r.ignored,
+        spec = r.spec, late = r.late, key = r.key,
+    }
+end
+
+-- what only a raid roll has: item, length, who won in which spec, how it ended
+local function CopyRaidFields(dst, src)
+    if src.kind ~= "RAID" then return end
+    dst.itemLink, dst.itemName, dst.seconds = src.itemLink, src.itemName, src.seconds
+    dst.winnerKey, dst.winSpec, dst.winValue, dst.endReason = src.winnerKey, src.winSpec, src.winValue, src.endReason
+    dst.tied = src.tie and not src.winner or nil
+end
+
 function History:RecordCustomRollSession(session)
     if not session or session.isSimulated then
         return
@@ -364,21 +386,14 @@ function History:RecordCustomRollSession(session)
             existing.updatedAt = Now()
             existing.rolls = {}
             for _, r in ipairs(session.rolls or {}) do
-                tinsert(existing.rolls, {
-                    player = r.player,
-                    classFile = r.classFile or self:FindClassInActiveRun(r.player),
-                    value = r.value,
-                    minVal = r.minVal,
-                    maxVal = r.maxVal,
-                    timestamp = r.timestamp,
-                    full = r.full, tie = r.tie, ignored = r.ignored,
-                })
+                tinsert(existing.rolls, CopyRoll(self, r))
             end
             self:InvalidateRivals()
             existing.winner = session.winner
             existing.loser = session.loser
             existing.finished = session.finished
             existing.aborted = session.aborted
+            CopyRaidFields(existing, session)
             if Addon.HistoryUI and Addon.HistoryUI.Refresh then
                 Addon.HistoryUI:Refresh()
             end
@@ -388,7 +403,7 @@ function History:RecordCustomRollSession(session)
 
     local copy = {
         id = session.id,
-        kind = session.kind or "CUSTOM", -- CUSTOM | DEATHROLL
+        kind = session.kind or "CUSTOM", -- CUSTOM | DEATHROLL | RAID
         minVal = session.minVal or 1,
         maxVal = session.maxVal or 100,
         startedAt = session.startedAt or Now(),
@@ -402,16 +417,9 @@ function History:RecordCustomRollSession(session)
         rolls = {},
     }
     for _, r in ipairs(session.rolls or {}) do
-        tinsert(copy.rolls, {
-            player = r.player,
-            classFile = r.classFile or self:FindClassInActiveRun(r.player),
-            value = r.value,
-            minVal = r.minVal,
-            maxVal = r.maxVal,
-            timestamp = r.timestamp,
-            full = r.full, tie = r.tie, ignored = r.ignored,
-        })
+        tinsert(copy.rolls, CopyRoll(self, r))
     end
+    CopyRaidFields(copy, session)
 
     tinsert(ForeverRollDB.customRolls, 1, copy)
     self:InvalidateRivals()
@@ -709,7 +717,8 @@ function History:GetStats()
             if isOwner(cr.char, cr.winner) then drWins = drWins + 1 end
             if isOwner(cr.char, cr.loser) then drLosses = drLosses + 1 end
         end
-        for _, r in ipairs(cr.rolls or {}) do
+        -- a raid roll (C10) is a decision about one item, not a sample of free /roll: it stays out of the numbers
+        for _, r in ipairs(cr.kind ~= "RAID" and cr.rolls or {}) do
             local rollKey = tostring(r.player) .. "|" .. tostring(r.timestamp) .. "|" .. tostring(r.value) .. "|" .. tostring(r.minVal) .. "-" .. tostring(r.maxVal)
             local isNew = not seenRolls[rollKey]
             seenRolls[rollKey] = true
@@ -915,7 +924,7 @@ function History:GetStatsEx(opts)
                 if isOwner(cr.char, cr.winner) then custom.drWins = custom.drWins + 1 end
                 if isOwner(cr.char, cr.loser) then custom.drLosses = custom.drLosses + 1 end
             end
-            for _, r in ipairs(cr.rolls or {}) do
+            for _, r in ipairs(cr.kind ~= "RAID" and cr.rolls or {}) do
                 local key = tostring(r.player) .. "|" .. tostring(r.timestamp) .. "|" .. tostring(r.value) .. "|" .. tostring(r.minVal) .. "-" .. tostring(r.maxVal)
                 if not seenRolls[key] then
                     seenRolls[key] = true

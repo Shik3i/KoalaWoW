@@ -104,7 +104,7 @@ function Wishlist:Slash(arg)
     arg = arg or ""
     local link = arg:match("|H(item:[^|]+)|h")
     if link then
-        local full = arg:match("(|c%x+|Hitem:.-|h%[.-%]|h|r)") or arg:match("(|Hitem:.-|h%[.-%]|h)") or link
+        local full = arg:match("(|c%x+|Hitem:.-|h%[.-%]|h|r)") or arg:match("(|cn[%w_]+:|Hitem:.-|h%[.-%]|h|r)") or arg:match("(|Hitem:.-|h%[.-%]|h)") or link
         local name = full:match("%[(.-)%]") or tostring(Addon:GetItemIDFromLink(link))
         local result = self:Toggle(full)
         if result == "ADDED" then

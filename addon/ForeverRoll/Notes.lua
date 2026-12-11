@@ -27,7 +27,7 @@ local function UnitFull(unit)
     if name and not Addon.GetSurnameSeparator() then
         local _, realm = UnitName(unit)
         realm = Addon.SafeRead(realm)
-        if type(realm) == "string" and realm ~= "" then name = name .. "-" .. realm end
+        if type(realm) == "string" and realm ~= "" then name = name .. "-" .. realm:gsub("%s", "") end
     end
     return name
 end

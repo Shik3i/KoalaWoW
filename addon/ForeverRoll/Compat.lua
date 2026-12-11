@@ -36,7 +36,7 @@ function Addon:GetItemData(itemLink)
     end
     if not quality then
         local hex = match(itemLink, "|c%x%x(%x%x%x%x%x%x)")
-        quality = hex and QUALITY_BY_COLOR[hex:lower()] or nil
+        quality = hex and QUALITY_BY_COLOR[hex:lower()] or tonumber(match(itemLink, "|cnIQ(%d+):") or "") -- Forever: named colour
     end
     if not texture then
         local getInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
