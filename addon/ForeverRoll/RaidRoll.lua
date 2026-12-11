@@ -77,6 +77,9 @@ local function GroupHas(key)
     return false
 end
 
+-- C9b: the tournament names its players with the same keys
+RaidRoll.IdentityKey, RaidRoll.RealmKey, RaidRoll.GroupHas = IdentityKey, RealmKey, GroupHas
+
 local function Keyed(r) return r.key end
 
 local function HasRolled(s, key)
@@ -137,7 +140,7 @@ function RaidRoll:Start(itemText, seconds)
     if bad then return false, "ITEM" end
     for _, dr in ipairs(Addon.RollEngine and Addon.RollEngine.activeDeathrolls or {}) do
         local limit = dr.nextMax or dr.maxVal
-        if dr.duel and not dr.finished and (limit == MAIN_MAX or limit == OFF_MAX) then return false, "DUEL" end
+        if (dr.duel or dr.pairKeys) and not dr.finished and (limit == MAIN_MAX or limit == OFF_MAX) then return false, "DUEL" end
     end
 
     -- C12: frozen now; a later import, a change of the group or of the list does not change this round

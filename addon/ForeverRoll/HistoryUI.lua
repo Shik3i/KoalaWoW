@@ -178,10 +178,18 @@ local function NoteMenu(note)
     })
 end
 
+-- C9b: a tournament entry can be deleted (undo brings it back)
+local function TournamentMenu(cr)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L("TOUR_HIST_DELETE"), action = function() Addon.History:DeleteTournament(cr) Addon:Print(Addon:L("HIST_DELETED_UNDO")) end },
+    })
+end
+
 local function LeftRowMouseUp(row, button)
     if button ~= "RightButton" then return end
     if row.run then RunMenu(row.run) elseif row.debt then DebtMenu(row.debt)
-    elseif row.wish then WishMenu(row.wish) elseif row.note then NoteMenu(row.note) end
+    elseif row.wish then WishMenu(row.wish) elseif row.note then NoteMenu(row.note)
+    elseif row.cr and row.cr.kind == "TOURNAMENT" then TournamentMenu(row.cr) end
 end
 
 local function RightRowMouseUp(row, button)
@@ -446,11 +454,15 @@ function HistoryUI:BuildCustomLists()
     local needle = strlower(self.searchText or "")
     local list = {}
     for _, cr in ipairs(ForeverRollDB.customRolls or {}) do
-        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL" and cr.kind ~= "RAID")
+        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL" and cr.kind ~= "RAID" and cr.kind ~= "TOURNAMENT")
         local nameOk = needle == ""
         if kindOk and not nameOk then
             for _, r in ipairs(cr.rolls or {}) do
                 if strlower(tostring(r.player or "")):find(needle, 1, true) then nameOk = true break end
+            end
+            -- C9b: a tournament is found by the names of its players
+            for _, name in ipairs(cr.kind == "TOURNAMENT" and cr.tournament and cr.tournament.players or {}) do
+                if strlower(tostring(name)):find(needle, 1, true) then nameOk = true break end
             end
         end
         if kindOk and nameOk then list[#list + 1] = { cr = cr } end
@@ -549,14 +561,22 @@ function HistoryUI:BindLeftWindow()
                 SetRowColors(row, cr.id == self.selectedCustomId)
                 local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
                 local abortedTag = cr.aborted and (" |cff94a3b8[" .. Addon:L("HIST_ABORTED") .. "]|r") or ""
-                if cr.kind == "RAID" then
+                if cr.kind == "TOURNAMENT" then
+                    -- C9b: a tournament: the players, and who won
+                    local tn = cr.tournament or {}
+                    row.title:SetText("|cffa78bfa" .. Addon:L("TOUR_HIST_TITLE", #(tn.players or {})) .. "|r" .. abortedTag)
+                elseif cr.kind == "RAID" then
                     -- C10: the item and the ranges of the two specs
                     row.title:SetText("|cffff9a3d" .. Addon:L("RAID_TITLE") .. "|r " .. tostring(cr.itemName or Addon:L("RAID_ITEM_NONE")) .. abortedTag)
                 else
                     row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
                 end
                 local res = (cr.kind == "RAID" and type(cr.sr) == "table" and cr.sr.state == "APPLIED") and ("  |  " .. Addon:L("SR_TAG_HIST")) or ""
-                row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))) .. res)
+                if cr.kind == "TOURNAMENT" then
+                    row.sub:SetText(HistoryUI.FormatWhen(cr.startedAt) .. (cr.winner and ("  |  " .. Addon:L("TOUR_HIST_WON", cr.winner)) or ""))
+                else
+                    row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))) .. res)
+                end
             end
             row:Show()
         end
@@ -609,6 +629,24 @@ local function BindItemRow(row, item, run, h)
     else
         row.details:Hide()
     end
+    if row.SetBackdropColor then
+        row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
+        row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
+    end
+end
+
+-- C9b: a line of the bracket of a tournament entry
+local function BindTournamentRow(row, line)
+    row:SetHeight(CUSTOM_ROW_H - 6)
+    row.iconBtn:Hide()
+    row.iconBtn.itemLink = nil
+    row.details:Hide()
+    row.title:ClearAllPoints()
+    row.title:SetPoint("TOPLEFT", 10, -8)
+    row.title:SetPoint("RIGHT", -10, 0)
+    row.title:SetText(line)
+    row.title:SetTextColor(1, 1, 1, 1)
+    row.meta:SetText("")
     if row.SetBackdropColor then
         row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
         row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
@@ -709,6 +747,8 @@ function HistoryUI:BindRightWindow()
             row:SetPoint("TOPLEFT", self.rightView, "TOPLEFT", 2, -(top[i] - self.rightY))
             if drops then
                 BindDropRow(row, data, heights[i])
+            elseif cr and cr.kind == "TOURNAMENT" then
+                BindTournamentRow(row, data)
             elseif cr then
                 BindRollRow(row, cr, data, i)
             else
@@ -862,7 +902,7 @@ function HistoryUI:Refresh()
     if custom then self.qualBtn:Hide() else self.qualBtn:Show() end
     self.typeBtn:SetWidth(125)
     if custom then
-        local kindKey = ({ DEATHROLL = "ROLL_DEATHROLL", RAID = "RAID_TITLE" })[self.customKind] or "ROLL_CUSTOM"
+        local kindKey = ({ DEATHROLL = "ROLL_DEATHROLL", RAID = "RAID_TITLE", TOURNAMENT = "TOUR_HIST_KIND" })[self.customKind] or "ROLL_CUSTOM"
         self.typeBtn:SetText(self.customKind == "ALL" and Addon:L("HIST_ALL_TYPES") or Addon:L(kindKey))
     elseif drops then
         -- the third filter of the drop table is the character (as in the statistics), not the kind of roll
@@ -1001,7 +1041,14 @@ function HistoryUI:RenderCustomTab()
         self.rightY = 0
     end
     local list, top, heights, y = {}, {}, {}, 4
-    for _, r in ipairs(selected.rolls or {}) do
+    local entries = selected.rolls or {}
+    if selected.kind == "TOURNAMENT" and type(selected.tournament) == "table" then
+        -- C9b: the bracket as lines (the same text as in the window), then the winner
+        local tn = selected.tournament
+        entries = Addon.Tournament.TreeLines({ players = tn.players or {}, rounds = tn.rounds or {} }, 0, 0, false)
+        if selected.winner then entries[#entries + 1] = "|cff34d399" .. Addon:L("TOUR_HIST_WON", selected.winner) .. "|r" end
+    end
+    for _, r in ipairs(entries) do
         list[#list + 1] = r
         top[#list] = y
         heights[#list] = CUSTOM_ROW_H - 6
@@ -1331,7 +1378,7 @@ function HistoryUI:Initialize()
     typeBtn:SetText(Addon:L("HIST_ALL_TYPES"))
     self.typeBtn = typeBtn
     local typeOpts = { "ALL", "NEED", "GREED", "DE", "PASSED", "DIRECT" }
-    local kindOpts = { "ALL", "CUSTOM", "DEATHROLL", "RAID" }
+    local kindOpts = { "ALL", "CUSTOM", "DEATHROLL", "RAID", "TOURNAMENT" }
     typeBtn:SetScript("OnClick", function(btn)
         if self.activeTab == "DROPS" then
             -- C18: pick a character, like in the statistics

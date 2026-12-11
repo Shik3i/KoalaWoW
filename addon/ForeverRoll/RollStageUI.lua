@@ -1684,7 +1684,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
                 extra = LineHeight()
             end
         end
-        if session.kind == "DEATHROLL" and session.duel then
+        if session.kind == "DEATHROLL" and (session.duel or session.localIn) then -- C9b: also a duel of the tournament
             local label
             if not session.finished and not session.aborted and Addon.RollEngine:IsMyDuelTurn(session) then
                 label = Addon:L("DUEL_ROLL", session.nextMax or session.maxVal)

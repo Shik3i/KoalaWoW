@@ -28,6 +28,7 @@ LootSource.lua
 PriceSource.lua
 RollEngine.lua
 RaidRoll.lua
+Tournament.lua
 DiceWidget.lua
 RollStageUI.lua
 ChoiceMenu.lua
@@ -35,4 +36,5 @@ HistoryUI.lua
 AchievementsUI.lua
 Export.lua
 SoftResUI.lua
+TournamentUI.lua
 ConfigUI.lua

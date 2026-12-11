@@ -874,6 +874,7 @@ matrix("C10/12: the result is in the roll history with item, spec and marks; win
     local only = Rows(H.leftRows) CK("only the raid round", #only == 1 and only[1].cr == e, true)
     CK("the button says so", H.typeBtn._t, ADDON:L("RAID_TITLE"))
     CK("label fits", H.typeBtn:GetStringWidth() + 8 <= H.typeBtn:GetWidth(), true)
+    H.typeBtn._s.OnClick(H.typeBtn) CK("then the tournament filter (C9b)", H.customKind, "TOURNAMENT")
     H.typeBtn._s.OnClick(H.typeBtn) CK("back to all", H.customKind, "ALL")
     H.tabStats._s.OnClick(H.tabStats) CK("statistics tab", H.tabStats.active, true)
 
@@ -903,7 +904,7 @@ matrix("C10/12: old SavedVariables without the new fields keep working", (env) =
     local H = ADDON.HistoryUI
     H.activeTab = "CUSTOM" H:Toggle()
     H.tabCustom._s.OnClick(H.tabCustom)
-    for i = 1, 4 do H.typeBtn._s.OnClick(H.typeBtn) end
+    for i = 1, 5 do H.typeBtn._s.OnClick(H.typeBtn) end -- one full turn of the kind filter (five kinds since C9b)
     H.tabStats._s.OnClick(H.tabStats)
     H.tabCustom._s.OnClick(H.tabCustom)
     local n = 0 for _, r in ipairs(H.leftRows) do if r:IsShown() then n = n + 1 end end

@@ -627,6 +627,7 @@ function ConfigUI:Initialize()
         if Addon.RollStageUI and Addon.RollStageUI.RefreshLocale then Addon.RollStageUI:RefreshLocale() end
         if Addon.PartyTracker and Addon.PartyTracker.RefreshLocale then Addon.PartyTracker:RefreshLocale() end
         if Addon.SoftResUI and Addon.SoftResUI.RefreshLocale then Addon.SoftResUI:RefreshLocale() end
+        if Addon.TournamentUI and Addon.TournamentUI.RefreshLocale then Addon.TournamentUI:RefreshLocale() end
         if Addon.AchievementsUI and Addon.AchievementsUI.RefreshLocale then Addon.AchievementsUI:RefreshLocale() end
     end)
 

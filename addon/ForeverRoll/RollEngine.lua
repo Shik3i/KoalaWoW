@@ -848,14 +848,21 @@ local function DuelKeys(dr)
 end
 
 function RollEngine:IsMyDuelTurn(dr)
-    if not dr or not dr.duel or dr.finished or dr.aborted then return false end
+    if not dr or not (dr.duel or dr.localIn) or dr.finished or dr.aborted then return false end
     local last = dr.rolls[#dr.rolls]
     if not last then return true end
     return not Addon:IsLocalPlayer(last.player)
 end
 
 -- Only the two players of a chain take turns: nobody answers their own roll, nobody else joins in
-local function CanContinueDeathroll(dr, player)
+local function CanContinueDeathroll(dr, player, full)
+    -- C9b: a tournament duel: exactly its two players (told apart like the raid roll does), one after the other
+    if dr.pairKeys then
+        local id = Addon.RaidRoll.IdentityKey(player, full)
+        if id ~= dr.pairKeys[1] and id ~= dr.pairKeys[2] then return false end
+        local lastRoll = dr.rolls[#dr.rolls]
+        return not (lastRoll and Addon.RaidRoll.IdentityKey(lastRoll.player, lastRoll.full) == id)
+    end
     local key = Addon:NormalizePlayerKey(player)
     if dr.duel then
         local me, op = DuelKeys(dr)
@@ -886,7 +893,7 @@ end
 local function TrimDeathrolls(list)
     local i = 1
     while #list > 10 and i <= #list do
-        if list[i].duel and not list[i].finished then i = i + 1 else tremove(list, i) end
+        if (list[i].duel or list[i].pairKeys) and not list[i].finished then i = i + 1 else tremove(list, i) end
     end
 end
 
@@ -896,7 +903,7 @@ local function ScheduleDeathrollTimeout(dr)
     end
     local token = (dr.timeoutToken or 0) + 1
     dr.timeoutToken = token
-    C_Timer.After((Addon:GetConfig().deathrollTimeoutSec or 90) + 1, function()
+    C_Timer.After((dr.timeoutSec or Addon:GetConfig().deathrollTimeoutSec or 90) + 1, function()
         if dr.timeoutToken ~= token or dr.finished then
             return
         end
@@ -909,6 +916,7 @@ local function ScheduleDeathrollTimeout(dr)
             Addon.RollStageUI:UpdateCard(dr, nil)
             Addon.RollStageUI:ScheduleAutoHide(dr.id)
         end
+        if dr.tourney and Addon.Tournament then Addon.Tournament:OnChainTimeout(dr) end -- C9b: the leader decides
     end)
 end
 
@@ -961,15 +969,18 @@ function RollEngine:OnChatMsgSystem(msg)
     -- Check if this continues an active Deathroll chain (minVal == 1 and maxVal == lastValue)
     if cfg.showDeathrolls and minVal == 1 then
         -- a duel is asked first: its two players' rolls belong to it even when another chain has the same limit
+        -- (C9b: a tournament duel is asked with them: it has exactly two players as well)
         local order = {}
         for i = #self.activeDeathrolls, 1, -1 do
-            if self.activeDeathrolls[i].duel then order[#order + 1] = self.activeDeathrolls[i] end
+            local c = self.activeDeathrolls[i]
+            if c.duel or c.pairKeys then order[#order + 1] = c end
         end
         for i = #self.activeDeathrolls, 1, -1 do
-            if not self.activeDeathrolls[i].duel then order[#order + 1] = self.activeDeathrolls[i] end
+            local c = self.activeDeathrolls[i]
+            if not (c.duel or c.pairKeys) then order[#order + 1] = c end
         end
         for _, dr in ipairs(order) do
-            if not dr.finished and (now - (dr.updatedAt or 0)) <= (cfg.deathrollTimeoutSec or 90) and dr.nextMax == maxVal and CanContinueDeathroll(dr, player) then
+            if not dr.finished and (now - (dr.updatedAt or 0)) <= (dr.timeoutSec or cfg.deathrollTimeoutSec or 90) and dr.nextMax == maxVal and CanContinueDeathroll(dr, player, fullName) then
                 dr.updatedAt = now
                 tinsert(dr.rolls, {
                     player = player,
@@ -1004,6 +1015,7 @@ function RollEngine:OnChatMsgSystem(msg)
                 if Addon.RollStageUI then
                     Addon.RollStageUI:ShowCard(dr, value)
                 end
+                if dr.tourney and Addon.Tournament then Addon.Tournament:OnChain(dr) end -- C9b: the duel of a tournament
                 return
             end
         end
@@ -1151,6 +1163,33 @@ function RollEngine:StartDuel(maxVal, stake, opponent)
     return true
 end
 
+-- C9b: the chain of the tournament's current duel. The tournament decides about its end, never a closed card.
+function RollEngine:AddChain(dr)
+    tinsert(self.activeDeathrolls, dr)
+    TrimDeathrolls(self.activeDeathrolls)
+    ScheduleDeathrollTimeout(dr)
+    if Addon.RollStageUI then Addon.RollStageUI:ShowCard(dr, nil) end
+end
+
+function RollEngine:FindChain(id)
+    for _, dr in ipairs(self.activeDeathrolls) do
+        if dr.id == id then return dr end
+    end
+    return nil
+end
+
+-- the leader's decision (restart, walkover, end of the tournament): the chain ends without a result
+function RollEngine:EndChain(dr)
+    if not dr or dr.finished then return end
+    dr.finished, dr.aborted = true, true
+    dr.timeoutToken = (dr.timeoutToken or 0) + 1
+    if #dr.rolls > 0 and Addon.History then Addon.History:RecordCustomRollSession(dr) end
+    if Addon.RollStageUI then
+        Addon.RollStageUI:UpdateCard(dr, nil)
+        Addon.RollStageUI:ScheduleAutoHide(dr.id)
+    end
+end
+
 -- closing the card of a running duel ends it without a result
 function RollEngine:CancelDuel(dr)
     if not dr or not dr.duel or dr.finished then return end
@@ -1161,7 +1200,7 @@ end
 -- the button: exactly one RandomRoll per click, only on your turn, with the current upper limit. Called from the
 -- button's OnClick and nowhere else.
 function RollEngine:DuelRoll(dr)
-    if not dr or not dr.duel or not self:IsMyDuelTurn(dr) then return false end
+    if not dr or not (dr.duel or dr.localIn) or not self:IsMyDuelTurn(dr) then return false end
     if dr.rollPendingUntil and GetTime() < dr.rollPendingUntil then return false end
     local limit = dr.nextMax or dr.maxVal
     if not RandomRoll or limit < 2 then return false end
@@ -1341,6 +1380,7 @@ if eventFrame then
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:EnsureActiveRun() end
             if Addon.RaidRoll then Addon.RaidRoll:Initialize() end
+            if Addon.Tournament then Addon.Tournament:Initialize() end -- C9b: a tournament that runs survives the /reload
             if Addon.PartyTracker then Addon.PartyTracker:Initialize() end
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
             -- D7: the options and the history window are built when they are opened for the first time
@@ -1357,6 +1397,7 @@ if eventFrame then
             if Addon.Notes then Addon.Notes:OnRosterUpdate() end
             if Addon.RollStageUI then Addon.RollStageUI:SetCombatState(nil) end
             RollEngine:RecoverOpenRolls()
+            if Addon.Tournament then Addon.Tournament:OnEnterWorld() end -- C9b: its current duel is taken up again
             if Addon.MaybeAskRollOwner then Addon:MaybeAskRollOwner() end
             if Addon.Achievements then Addon.Achievements:OnEnterWorld() end -- C8: old history is entered silently
         elseif event == "PLAYER_LOGOUT" then
@@ -1370,6 +1411,7 @@ if eventFrame then
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
             if Addon.Notes then Addon.Notes:OnRosterUpdate() end
             if Addon.RaidRoll then Addon.RaidRoll:OnGroupChanged() end
+            if Addon.Tournament then Addon.Tournament:OnGroupChanged() end -- C9b
             if Addon.SoftRes then Addon.SoftRes:OnGroupChanged() end -- C12: the names are matched against the new group
         elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
             if Addon.ItemRules and type(arg1) == "number" then Addon.ItemRules:OnItemInfo(arg1) end

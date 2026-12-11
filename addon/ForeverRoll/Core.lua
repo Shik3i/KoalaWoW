@@ -83,6 +83,9 @@ local DEFAULT_CONFIG = {
     autoHideLost = 5,           -- somebody else won
     autoHideAllPassed = 3,      -- everybody passed
     deathrollTimeoutSec = 90,
+    tournamentLimit = 100,      -- C9b: the start value of the duels of the next tournament (as /fr duel)
+    tournamentPairing = "RANDOM", -- C9b: RANDOM | ORDER (as listed)
+    tournamentPoint = nil,      -- C9b: where the tournament window was left
     deathrollMinMax = 100,      -- a /roll 1-N only starts a deathroll chain from N on
     customRollWindow = 20,      -- seconds a group of /roll results stays open
     showDisenchantButton = "AUTO", -- AUTO (only when available) | ALWAYS | NEVER
@@ -1117,6 +1120,8 @@ local function HandleSlashCommand(rawMsg)
         HandleDuelSlash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "debt" or msg:sub(1, 5) == "debt " then
         HandleDebtSlash(strtrim(rawMsg or ""):sub(5))
+    elseif msg == "tournament" or msg:sub(1, 11) == "tournament " or msg == "tour" or msg:sub(1, 5) == "tour " then
+        Addon.Tournament:Slash((strtrim(rawMsg or ""):gsub("^%S+", ""))) -- C9b: the window of the Deathroll tournament
     elseif msg == "raid" or msg:sub(1, 5) == "raid " then
         Addon.RaidRoll:Slash(strtrim(rawMsg or ""):sub(5)) -- C10: the raw text, an item link must keep its capitals
     elseif msg == "wish" or msg:sub(1, 5) == "wish " then
@@ -1143,6 +1148,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_DUEL"))
         Addon:Print(Addon:L("HELP_DEBT"))
         Addon:Print(Addon:L("HELP_RAID"))
+        Addon:Print(Addon:L("HELP_TOUR"))
         Addon:Print(Addon:L("HELP_WISH"))
         Addon:Print(Addon:L("HELP_NOTE"))
         Addon:Print(Addon:L("HELP_SR"))

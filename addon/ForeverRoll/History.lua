@@ -445,6 +445,45 @@ function History:RecordCustomRollSession(session)
     end
 end
 
+-- C9b: the compact entry of a tournament in the /roll tab: who took part, the bracket, the winner. The duels themselves are
+-- stored as Deathrolls like every other one (that is what the rivals count); this entry carries no rolls, no stake and
+-- nothing the achievements or the statistics read. Once per tournament; a second call replaces the entry.
+function History:RecordTournament(t)
+    if type(t) ~= "table" or type(t.players) ~= "table" then return end
+    Addon:EnsureDB()
+    local names, rounds = {}, {}
+    for i, p in ipairs(t.players) do names[i] = p.label or p.name end
+    for r, ms in ipairs(t.rounds or {}) do
+        rounds[r] = {}
+        for i, m in ipairs(ms) do rounds[r][i] = { a = m.a, b = m.b, winner = m.winner, how = m.how } end
+    end
+    local champ = t.ended == "DONE" and t.champion and t.players[t.champion] or nil
+    local entry = {
+        id = t.id,
+        kind = "TOURNAMENT",
+        minVal = 1,
+        maxVal = t.limit or 100,
+        startedAt = t.startedAt or Now(),
+        updatedAt = Now(),
+        finished = true,
+        aborted = t.ended ~= "DONE" or nil,
+        winner = champ and champ.name or nil,
+        char = t.char or Addon:GetPlayerName(),
+        rolls = {},
+        tournament = { players = names, rounds = rounds, champion = t.champion, limit = t.limit, ended = t.ended },
+    }
+    for i, existing in ipairs(ForeverRollDB.customRolls) do
+        if existing.id == entry.id then
+            ForeverRollDB.customRolls[i] = entry
+            if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
+            return
+        end
+    end
+    tinsert(ForeverRollDB.customRolls, 1, entry)
+    self:PruneHistory()
+    if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
+end
+
 -- ---------------------------------------------------------------------------------------------------
 -- Pins, deletion and retention (F9, F10, E18). This is the player's own data: nothing is removed without a way
 -- back. Every removal (also the automatic ones) goes onto an undo stack that lives until logout.
@@ -606,6 +645,20 @@ function History:DeleteRun(run)
     return false
 end
 
+-- C9b: a tournament entry of the /roll tab can be deleted; undo brings it back where it was
+function History:DeleteTournament(entry)
+    if not entry or entry.kind ~= "TOURNAMENT" then return false end
+    for i, cr in ipairs(ForeverRollDB.customRolls) do
+        if cr == entry then
+            tremove(ForeverRollDB.customRolls, i)
+            PushUndo(self, { kind = "TOURNAMENT", entry = entry, index = i })
+            RefreshUI()
+            return true
+        end
+    end
+    return false
+end
+
 -- brings back the last removal. Returns the kind that was restored, or nil.
 function History:Undo()
     Addon:EnsureDB()
@@ -631,6 +684,8 @@ function History:Undo()
             tinsert(runs, run)
         end
         table.sort(runs, function(a, b) return (a.startedAt or 0) > (b.startedAt or 0) end)
+    elseif op.kind == "TOURNAMENT" then
+        tinsert(ForeverRollDB.customRolls, math.min(op.index, #ForeverRollDB.customRolls + 1), op.entry)
     elseif op.kind == "DEBT" then
         -- C6: a deleted debt comes back where it was
         table.insert(ForeverRollDB.ledger, math.min(op.index, #ForeverRollDB.ledger + 1), op.entry)
@@ -1078,7 +1133,7 @@ Addon.Rivals = {}
 function Addon.Rivals:CardLine(session)
     if not Addon:GetConfig().showRivalLine then return nil end
     local opp, full
-    if session.duel then
+    if session.duel or session.localIn then
         opp = session.opponent
     else
         local playing = false
