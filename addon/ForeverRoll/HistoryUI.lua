@@ -147,8 +147,17 @@ end
 -- ---------------------------------------------------------------------------------------------------
 -- rows
 -- ---------------------------------------------------------------------------------------------------
+-- C6: settle / reopen / delete a debt (delete can be undone)
+local function DebtMenu(debt)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L(debt.settledAt and "DEBT_REOPEN" or "DEBT_SETTLE"), action = function() Addon.Ledger:Settle(debt, not debt.settledAt) end },
+        { label = Addon:L("DEBT_DELETE"), action = function() Addon.Ledger:Delete(debt) Addon:Print(Addon:L("HIST_DELETED_UNDO")) end },
+    })
+end
+
 local function LeftRowMouseUp(row, button)
-    if button == "RightButton" and row.run then RunMenu(row.run) end
+    if button ~= "RightButton" then return end
+    if row.run then RunMenu(row.run) elseif row.debt then DebtMenu(row.debt) end
 end
 
 local function RightRowMouseUp(row, button)
@@ -165,11 +174,14 @@ local function LeftRowClick(row)
         HistoryUI.selectedCustomId = row.cr.id
         HistoryUI.rightY = 0
         HistoryUI:Refresh()
+    elseif row.debt then
+        HistoryUI.selectedDebtId = row.debt.id
+        HistoryUI:Refresh()
     end
 end
 
 local function ResetRow(row)
-    row.run, row.entry, row.cr, row.roll, row.index = nil, nil, nil, nil, nil
+    row.run, row.entry, row.cr, row.roll, row.index, row.debt = nil, nil, nil, nil, nil, nil
     row:Hide()
 end
 
@@ -430,6 +442,13 @@ function HistoryUI:BindLeftWindow()
                 SetRowColors(row, run.id == self.selectedRunId)
                 row.title:SetText((run.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (run.instanceName or Addon:L("HIST_OPEN_WORLD")))
                 row.sub:SetText(RunSubText(run, e.hits))
+            elseif e.debt then
+                local d = e.debt
+                row.debt = d
+                SetRowColors(row, d.id == self.selectedDebtId)
+                local color = d.settledAt and "|cff94a3b8" or (d.dir == "I_OWE" and "|cfff87171" or "|cff34d399")
+                row.title:SetText(color .. Addon.Ledger:Describe(d) .. "|r")
+                row.sub:SetText(HistoryUI.FormatWhen(d.createdAt) .. (d.settledAt and ("  |  " .. Addon:L("DEBT_SETTLED")) or "") .. (d.char and ("  |  " .. d.char) or ""))
             else
                 local cr = e.cr
                 row.cr = cr
@@ -512,6 +531,9 @@ local function BindRollRow(row, cr, r, i)
         tag = "|cfff87171" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(r.player)) .. "|r"
     elseif cr.winner == r.player then
         tag = "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
+    end
+    if r.tie or r.ignored then
+        tag = tag .. (tag ~= "" and " " or "") .. "|cff94a3b8" .. Addon:L(r.tie and "ROLL_TAG_TIE" or "ROLL_TAG_IGNORED") .. "|r"
     end
     row.meta:SetText(tag .. "   " .. Addon:FormatTimestamp(r.timestamp))
     if row.SetBackdropColor then
@@ -619,8 +641,8 @@ end
 
 -- the active tab is highlighted (and its label coloured, so it also reads on clients without LockHighlight)
 function HistoryUI:UpdateTabs()
-    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats }
-    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS" }
+    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats, DEBTS = self.tabDebts }
+    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS", DEBTS = "HIST_TAB_DEBTS" }
     for key, btn in pairs(tabs) do
         local active = key == self.activeTab
         if active and btn.LockHighlight then btn:LockHighlight() elseif btn.UnlockHighlight then btn:UnlockHighlight() end
@@ -657,6 +679,14 @@ function HistoryUI:Refresh()
         self:RenderStats()
         return
     end
+    if self.activeTab == "DEBTS" then
+        self.rightView:Hide()
+        self.rightBar:Hide()
+        self.filterBar:Hide()
+        self.leftView:Show()
+        self:RenderDebtsTab()
+        return
+    end
     self.leftView:Show()
     self.rightView:Show()
     self.filterBar:Show()
@@ -681,6 +711,26 @@ local function EmptyBoth(self, textKey)
     self:BindLeftWindow()
     self:BindRightWindow()
     self.emptyText:SetText(Addon:L(textKey))
+    self.emptyText:Show()
+end
+
+-- C6: the debt book: open debts first, settled ones after them; nothing here is removed by itself
+function HistoryUI:RenderDebtsTab()
+    local list = {}
+    for _, d in ipairs(Addon.Ledger:All()) do if not d.settledAt then list[#list + 1] = { debt = d } end end
+    for _, d in ipairs(Addon.Ledger:All()) do if d.settledAt then list[#list + 1] = { debt = d } end end
+    self.leftList, self.rightList, self.rightTotal = list, {}, 4
+    self.rightRun, self.rightCustom = nil, nil
+    self:BindLeftWindow()
+    self:BindRightWindow()
+    self.emptyText:ClearAllPoints()
+    self.emptyText:SetPoint("CENTER", self.rightView, "CENTER", 0, 0)
+    local text = Addon:L(#list == 0 and "DEBT_EMPTY" or "DEBT_HINT")
+    for _, e in ipairs(list) do
+        -- the list is narrow: the selected debt is written out here
+        if e.debt.id == self.selectedDebtId then text = Addon.Ledger:Describe(e.debt) .. "\n\n" .. text break end
+    end
+    self.emptyText:SetText(text)
     self.emptyText:Show()
 end
 
@@ -844,6 +894,9 @@ function HistoryUI:BuildStatsPanel(f)
     p.customText:SetJustifyH("LEFT")
     p.customText:SetSpacing(4)
 
+    p.rivalText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    p.rivalText:SetPoint("TOPLEFT", 0, -306)
+    p.rivalText:SetJustifyH("LEFT")
     p.totalText = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     p.totalText:SetPoint("BOTTOMLEFT", 0, 0)
     p.totalText:SetJustifyH("LEFT")
@@ -889,6 +942,16 @@ function HistoryUI:RenderStats()
         Addon:L("HIST_STAT_DEATHROLL") .. ":  |cff34d399" .. custom.drWins .. "|r / |cfff87171" .. custom.drLosses .. "|r",
     }, "\n"))
 
+    -- C7: the three most played rivals
+    local lines = {}
+    for i, r in ipairs(Addon.History:GetRivals(self.statsChar).list) do
+        if i > 3 then break end
+        local line = Addon:L("RIVAL_RECORD", Addon:StripRealm(r.name), r.wins, r.losses)
+        if r.streak >= 2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_WIN", r.streak)
+        elseif r.streak <= -2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_LOSS", -r.streak) end
+        lines[#lines + 1] = line
+    end
+    p.rivalText:SetText(#lines > 0 and ("|cff38bdf8" .. Addon:L("RIVAL_TITLE") .. "|r\n" .. table.concat(lines, "\n")) or "")
     local g = Addon.History:GetStats()
     p.totalText:SetText(Addon:L("HIST_STAT_RUNS") .. ": " .. g.totalRuns .. "   " .. Addon:L("HIST_STAT_ITEMS") .. ": " .. g.totalItems)
     self.emptyText:Hide()
@@ -940,7 +1003,7 @@ function HistoryUI:Initialize()
 
     local function MakeTab(x, text, tabKey)
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(145, 24)
+        b:SetSize(108, 24)
         b:SetPoint("TOPLEFT", f, "TOPLEFT", x, -44)
         b:SetText(text)
         b:SetScript("OnClick", function()
@@ -951,8 +1014,9 @@ function HistoryUI:Initialize()
         return b
     end
     self.tabRuns = MakeTab(16, Addon:L("HIST_TAB_RUNS"), "RUNS")
-    self.tabCustom = MakeTab(166, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
-    self.tabStats = MakeTab(316, Addon:L("HIST_TAB_STATS"), "STATS")
+    self.tabCustom = MakeTab(126, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
+    self.tabStats = MakeTab(236, Addon:L("HIST_TAB_STATS"), "STATS")
+    self.tabDebts = MakeTab(346, Addon:L("HIST_TAB_DEBTS"), "DEBTS")
 
     local undoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     undoBtn:SetSize(210, 24)

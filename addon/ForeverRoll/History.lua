@@ -368,8 +368,10 @@ function History:RecordCustomRollSession(session)
                     minVal = r.minVal,
                     maxVal = r.maxVal,
                     timestamp = r.timestamp,
+                    full = r.full, tie = r.tie, ignored = r.ignored,
                 })
             end
+            self:InvalidateRivals()
             existing.winner = session.winner
             existing.loser = session.loser
             existing.finished = session.finished
@@ -392,6 +394,7 @@ function History:RecordCustomRollSession(session)
         loser = session.loser,
         finished = session.finished and true or false,
         aborted = session.aborted and true or nil,
+        duel = session.duel or nil, opponent = session.opponent, bet = session.bet,
         char = Addon:GetPlayerName(),
         rolls = {},
     }
@@ -403,10 +406,12 @@ function History:RecordCustomRollSession(session)
             minVal = r.minVal,
             maxVal = r.maxVal,
             timestamp = r.timestamp,
+            full = r.full, tie = r.tie, ignored = r.ignored,
         })
     end
 
     tinsert(ForeverRollDB.customRolls, 1, copy)
+    self:InvalidateRivals()
     self:PruneHistory()
 
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
@@ -506,6 +511,7 @@ function History:PruneHistory()
     local maxCustom = cfg.maxCustomRolls or 500
     while #ForeverRollDB.customRolls > maxCustom do
         tremove(ForeverRollDB.customRolls)
+        self:InvalidateRivals()
     end
 end
 
@@ -517,6 +523,7 @@ function History:ClearHistory()
     end
     ForeverRollDB.runs = {}
     ForeverRollDB.customRolls = {}
+    self:InvalidateRivals()
     self.itemIndex = nil
     self.active = nil
     self.recentWonLinks = {}
@@ -595,6 +602,11 @@ function History:Undo()
             tinsert(runs, run)
         end
         table.sort(runs, function(a, b) return (a.startedAt or 0) > (b.startedAt or 0) end)
+    elseif op.kind == "DEBT" then
+        -- C6: a deleted debt comes back where it was
+        table.insert(ForeverRollDB.ledger, math.min(op.index, #ForeverRollDB.ledger + 1), op.entry)
+    elseif op.kind == "DEBT_STATE" then
+        op.entry.settledAt = op.before
     elseif op.kind == "CLEAR" then
         -- what was recorded since stays on top, the old runs follow
         MarkRuns(op.runs, nil)
@@ -602,8 +614,14 @@ function History:Undo()
         for _, cr in ipairs(op.customRolls or {}) do tinsert(ForeverRollDB.customRolls, cr) end
     end
     self.itemIndex = nil
+    self:InvalidateRivals()
     RefreshUI()
     return op.kind
+end
+
+-- C6: the ledger shares the undo stack of the history
+function History:PushOp(op)
+    PushUndo(self, op)
 end
 
 -- every run knows the character that recorded it, so the numbers are right account-wide
@@ -934,4 +952,114 @@ function History:ItemMatchesFilter(item, searchLower, qualityFilter, typeFilter)
         end
     end
     return true
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- C7: rivals. The record against every opponent of the own Deathrolls, built from the stored sessions once and kept
+-- until the sessions change (record, prune, clear, undo). Opponents are told apart by their full name: both names
+-- on Forever, name and realm on Era. Every character of the player is counted on its own (run.char / cr.char).
+-- ---------------------------------------------------------------------------------------------------
+function History:InvalidateRivals()
+    self.rivalCache = nil
+end
+
+-- the identity of a player in a stored roll: the full name as the chat gave it when that carried a realm
+local function RivalKey(name, full)
+    local k = Addon:NormalizePlayerKey(name)
+    if full and not Addon.GetSurnameSeparator() and full:find("-", 1, true) then
+        k = strlower(full)
+    end
+    return k
+end
+History.RivalKey = RivalKey
+
+local function FullOf(cr, name)
+    for _, r in ipairs(cr.rolls or {}) do
+        if r.player == name and r.full then return r.full end
+    end
+    return nil
+end
+
+function History:GetRivals(ownerChar)
+    Addon:EnsureDB()
+    local list = ForeverRollDB.customRolls
+    local sig = #list .. ":" .. tostring(list[1] and list[1].id) .. ":" .. tostring(list[#list] and list[#list].id)
+    if not self.rivalCache or self.rivalSig ~= sig then
+        self.rivalCache, self.rivalSig = {}, sig
+    end
+    local ownerKey = Addon:NormalizePlayerKey(ownerChar or Addon:GetPlayerName())
+    local cached = self.rivalCache[ownerKey]
+    if cached then return cached end
+    local games = {}
+    for _, cr in ipairs(list) do
+        if cr.kind == "DEATHROLL" and cr.finished and not cr.aborted and cr.winner and cr.loser then
+            local owner = cr.char and Addon:NormalizePlayerKey(cr.char) or ownerKey -- old sessions: the names decide
+            if owner == ownerKey then
+                local won = Addon:NormalizePlayerKey(cr.winner) == ownerKey
+                local lost = Addon:NormalizePlayerKey(cr.loser) == ownerKey
+                if won ~= lost then
+                    local other = won and cr.loser or cr.winner
+                    games[#games + 1] = { key = RivalKey(other, FullOf(cr, other)), name = other, won = won, at = cr.startedAt or 0 }
+                end
+            end
+        end
+    end
+    table.sort(games, function(a, b) return a.at < b.at end)
+    local byKey, order = {}, {}
+    for _, g in ipairs(games) do
+        local r = byKey[g.key]
+        if not r then
+            r = { name = g.name, wins = 0, losses = 0, streak = 0 }
+            byKey[g.key] = r
+            order[#order + 1] = r
+        end
+        if g.won then
+            r.wins = r.wins + 1
+            r.streak = r.streak > 0 and (r.streak + 1) or 1
+        else
+            r.losses = r.losses + 1
+            r.streak = r.streak < 0 and (r.streak - 1) or -1
+        end
+    end
+    table.sort(order, function(a, b)
+        if a.wins + a.losses ~= b.wins + b.losses then return a.wins + a.losses > b.wins + b.losses end
+        return a.name < b.name
+    end)
+    cached = { byKey = byKey, list = order }
+    self.rivalCache[ownerKey] = cached
+    return cached
+end
+
+function History:GetRivalRecord(name, full, ownerChar)
+    return self:GetRivals(ownerChar).byKey[RivalKey(name, full)]
+end
+
+Addon.Rivals = {}
+
+-- the line on a Deathroll card: "Against Torben: 7-4, 3 wins in a row"; nil without games or when switched off
+function Addon.Rivals:CardLine(session)
+    if not Addon:GetConfig().showRivalLine then return nil end
+    local opp, full
+    if session.duel then
+        opp = session.opponent
+    else
+        local playing = false
+        for _, r in ipairs(session.rolls or {}) do
+            if Addon:IsLocalPlayer(r.player) then playing = true elseif not opp then opp, full = r.player, r.full end
+        end
+        if not playing then return nil end -- other people's game
+    end
+    if not opp then return nil end
+    for _, r in ipairs(session.rolls or {}) do
+        if r.player == opp and r.full then full = r.full end
+    end
+    local rec = Addon.History:GetRivalRecord(opp, full, Addon:GetPlayerName())
+    if not rec then return nil end
+    local text = Addon:L("RIVAL_RECORD", Addon:StripRealm(rec.name), rec.wins, rec.losses)
+    if rec.streak >= 2 then
+        text = text .. ", " .. Addon:L("RIVAL_STREAK_WIN", rec.streak)
+    elseif rec.streak <= -2 then
+        text = text .. ", " .. Addon:L("RIVAL_STREAK_LOSS", -rec.streak)
+    end
+    return text
 end

@@ -1,0 +1,15 @@
+<Bindings>
+	<!-- F1: one key press = at most one roll, only on the marked card; no key is bound by default -->
+	<Binding name="FOREVERROLL_NEED" header="FOREVERROLL" category="ADDONS">
+		if ForeverRollKeyFrame then ForeverRollKeyFrame:Press("NEED") end
+	</Binding>
+	<Binding name="FOREVERROLL_GREED" category="ADDONS">
+		if ForeverRollKeyFrame then ForeverRollKeyFrame:Press("GREED") end
+	</Binding>
+	<Binding name="FOREVERROLL_DE" category="ADDONS">
+		if ForeverRollKeyFrame then ForeverRollKeyFrame:Press("DE") end
+	</Binding>
+	<Binding name="FOREVERROLL_PASS" category="ADDONS">
+		if ForeverRollKeyFrame then ForeverRollKeyFrame:Press("PASS") end
+	</Binding>
+</Bindings>

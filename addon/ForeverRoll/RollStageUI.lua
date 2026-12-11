@@ -124,27 +124,77 @@ local function CreateRollActionButton(parent, labelText, colorRgb, tooltipKey, r
     end)
 
     btn:SetScript("OnClick", function(self)
-        local card = self:GetParent()
-        -- a card that just slid into place under the mouse must not take a click meant for its neighbour
-        if card and Locked(card) then
-            return
-        end
-        if card and card.session and card.session.rollID then
-            if self.rollChoice == 1 and NeedsSecondClick(card.session) and not card.session.isSimulated then
-                if RollStageUI.armedCard ~= card or GetTime() > (card.armUntil or 0) then
-                    RollStageUI:Arm(card)
-                    return
-                end
-                if GetTime() < (card.armedAt or 0) + ARM_DELAY then
-                    return
-                end
-            end
-            RollStageUI:Disarm()
-            Addon.RollEngine:CastLootRoll(card.session.rollID, self.rollChoice)
-        end
+        RollStageUI:Press(self:GetParent(), self)
     end)
 
     return btn
+end
+
+-- one path for a click and for a key (F1): the same lock, the same two-step safeguard, exactly one roll
+function RollStageUI:Press(card, btn)
+    -- a card that just slid into place under the mouse must not take a click meant for its neighbour
+    if not card or not btn or Locked(card) then
+        return false
+    end
+    if card.session and card.session.rollID then
+        if btn.rollChoice == 1 and NeedsSecondClick(card.session) and not card.session.isSimulated then
+            if RollStageUI.armedCard ~= card or GetTime() > (card.armUntil or 0) then
+                RollStageUI:Arm(card)
+                return false
+            end
+            if GetTime() < (card.armedAt or 0) + ARM_DELAY then
+                return false
+            end
+        end
+        RollStageUI:Disarm()
+        Addon.RollEngine:CastLootRoll(card.session.rollID, btn.rollChoice)
+        return true
+    end
+    return false
+end
+
+-- C5: the duel button rolls (or notes the debt) on a click only; never from a timer or an event
+local function DuelButtonClick(self)
+    local card = self:GetParent()
+    if not card or Locked(card) or not card.session then return end
+    local s = card.session
+    if s.finished then
+        if s.duel and not s.aborted and (s.bet or 0) > 0 and not s.debtNoted and Addon.Ledger then
+            Addon.Ledger:NoteFromDuel(s)
+            RollStageUI:UpdateCard(s, nil)
+        end
+        return
+    end
+    Addon.RollEngine:DuelRoll(s)
+end
+
+local function CreateDuelParts(card)
+    local btn = CreateFrame("Button", nil, card, BACKDROP_TPL)
+    btn:SetSize(150, 24)
+    btn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 8)
+    if btn.SetBackdrop then
+        btn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", tile = false, edgeSize = 1 })
+        btn:SetBackdropColor(0.25, 0.08, 0.08, 0.95)
+        btn:SetBackdropBorderColor(0.97, 0.44, 0.44, 0.9)
+    end
+    btn.text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    btn.text:SetPoint("CENTER")
+    btn:SetScript("OnClick", DuelButtonClick)
+    btn:Hide()
+    card.duelBtn = btn
+    local rival = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    rival:SetJustifyH("LEFT")
+    rival:SetWordWrap(false)
+    rival:Hide()
+    card.rivalText = rival
+    -- F1: a bar on the edge of the card that the keys act on
+    local mark = card:CreateTexture(nil, "OVERLAY")
+    mark:SetColorTexture(0.20, 0.84, 0.56, 0.95)
+    mark:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -3)
+    mark:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 1, 3)
+    mark:SetWidth(3)
+    mark:Hide()
+    card.keyMark = mark
 end
 
 local function ShowItemTooltip(card, owner)
@@ -393,6 +443,7 @@ local function CreateCard(parent)
     card.btnDE = CreateRollActionButton(card, Addon:L("ROLL_DE"), Addon.ROLL_COLORS.DE, "BTN_DE_TT", 3)
     card.btnPass = CreateRollActionButton(card, Addon:L("ROLL_PASS"), Addon.ROLL_COLORS.PASS, "BTN_PASS_TT", 0)
     card.btnNeed.labelKey, card.btnGreed.labelKey, card.btnDE.labelKey, card.btnPass.labelKey = "ROLL_NEED", "ROLL_GREED", "ROLL_DE", "ROLL_PASS"
+    CreateDuelParts(card)
 
     -- Participant lines (up to 5 shown cleanly)
     card.lines = {}
@@ -500,6 +551,11 @@ function RollStageUI:ReleaseCard(card)
     card.drawOff, card.drawCol, card.tgtOff, card.glideT = nil, nil, nil, nil
     card.clickLockUntil = nil
     card.armUntil = nil
+    card.duelBtn:Hide()
+    card.duelBtn:ClearAllPoints()
+    card.duelBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 8)
+    card.rivalText:Hide()
+    card.keyMark:Hide()
     card:SetAlpha(1)
     card:Hide()
 end
@@ -594,6 +650,7 @@ function RollStageUI:CloseCard(sessionId)
         Addon:ApplyBlizzardRollFrameVisibility()
         return
     end
+    Addon.RollEngine:CancelDuel(card.session)
     self:DismissCard(sessionId)
 end
 
@@ -1020,6 +1077,13 @@ local function ApplyDensity(card, session, model)
         card.subText:SetPoint("RIGHT", card, "RIGHT", -24, 0)
         card.subText:Show()
     end
+    if card.duelBtn:IsShown() then
+        card.duelBtn:ClearAllPoints()
+        card.duelBtn:SetPoint("RIGHT", card, "RIGHT", -24, 0)
+        card.subText:Hide()
+        card.rivalText:Hide()
+        card.titleText:SetPoint("RIGHT", card.duelBtn, "LEFT", -6, 0)
+    end
     card.timerBg:ClearAllPoints()
     card.timerBg:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 6, 3)
     card.timerBg:SetSize(width - 12, 2)
@@ -1087,6 +1151,8 @@ local function ApplyCardFonts(card)
     A:ApplyFont(card.titleText)
     A:ApplyFont(card.subText)
     A:ApplyFont(card.dejaText)
+    A:ApplyFont(card.rivalText)
+    A:ApplyFont(card.duelBtn.text)
     A:ApplyFont(card.choiceChip)
     A:ApplyFont(card.iconBtn.countText)
     for _, fs in ipairs(card.lines) do A:ApplyFont(fs) end
@@ -1101,6 +1167,8 @@ function RollStageUI:LayoutCard(card, session, model, animating)
     local compact = cfg.compactMode
     local padY = compact and 6 or 10
     local hideResult = card.deferResult and session.kind == "ITEM"
+    card.duelBtn:Hide()
+    card.rivalText:Hide()
 
     -- Style card backdrop (green highlight ONLY when YOU win, and not before the die has settled)
     if card.SetBackdrop then
@@ -1278,6 +1346,54 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             end
         end
 
+        -- C9a: a tie is settled by the tied players only
+        if session.kind ~= "DEATHROLL" and session.tie and not session.winner then
+            card.subText:SetText("|cfffbbf24" .. Addon:L("ROLL_TIEBREAK_VS", table.concat(session.tie.players, " vs ")) .. "|r")
+        end
+        -- C7/C5: the record against this opponent, and the duel stake
+        local topAnchor = card.subText
+        local extra = 0
+        local text
+        if session.kind == "DEATHROLL" then
+            text = Addon.Rivals and Addon.Rivals:CardLine(session)
+            if session.duel and (session.bet or 0) > 0 then
+                local stake = Addon:L("DUEL_STAKE", Addon:FormatMoney(session.bet))
+                text = text and (stake .. "  |  " .. text) or stake
+            end
+            if text then
+                card.rivalText:ClearAllPoints()
+                card.rivalText:SetPoint("TOPLEFT", card.subText, "BOTTOMLEFT", 0, -2)
+                card.rivalText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+                card.rivalText:SetText(text)
+                card.rivalText:Show()
+                topAnchor = card.rivalText
+                extra = LineHeight()
+            end
+        end
+        if session.kind == "DEATHROLL" and session.duel then
+            local label
+            if not session.finished and not session.aborted and Addon.RollEngine:IsMyDuelTurn(session) then
+                label = Addon:L("DUEL_ROLL", session.nextMax or session.maxVal)
+            elseif session.finished and not session.aborted and (session.bet or 0) > 0 and not session.debtNoted then
+                label = Addon:L("DUEL_NOTE_DEBT")
+            elseif not session.finished and not session.aborted then
+                card.rivalText:SetText((text and (text .. "  |  ") or "") .. Addon:L("DUEL_WAITING", Addon:StripRealm(session.opponent or "?")))
+                card.rivalText:Show()
+                if topAnchor == card.subText then
+                    card.rivalText:ClearAllPoints()
+                    card.rivalText:SetPoint("TOPLEFT", card.subText, "BOTTOMLEFT", 0, -2)
+                    card.rivalText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+                    topAnchor = card.rivalText
+                    extra = LineHeight()
+                end
+            end
+            if label then
+                card.duelBtn.text:SetText(label)
+                card.duelBtn:Show()
+                extra = extra + 30
+            end
+        end
+
         local rolls = session.rolls or {}
         local startIdx = max(1, #rolls - 4)
         local lineIdx = 0
@@ -1287,7 +1403,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             local fs = card.lines[lineIdx]
             fs:ClearAllPoints()
             if lineIdx == 1 then
-                fs:SetPoint("TOPLEFT", card.subText, "BOTTOMLEFT", 0, -6)
+                fs:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -6)
             else
                 fs:SetPoint("TOPLEFT", card.lines[lineIdx - 1], "BOTTOMLEFT", 0, -2)
             end
@@ -1295,6 +1411,8 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             local badge = ""
             if session.kind == "DEATHROLL" and r.value == 1 then
                 badge = " |cfff87171[" .. Addon:L("ROLL_BOOM") .. "]|r"
+            elseif r.ignored then
+                badge = " |cff94a3b8[" .. Addon:L("ROLL_TAG_IGNORED") .. "]|r"
             elseif session.kind == "CUSTOM" and session.winner == r.player then
                 badge = " |cff34d399[" .. Addon:L("ROLL_WINNER") .. "]|r"
             end
@@ -1306,7 +1424,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             card.lines[i]:Hide()
         end
 
-        card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8))
+        card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8) + extra)
         card:SetSize(width, card.fullHeight)
     end
     ApplyDensity(card, session, model)
@@ -1704,11 +1822,80 @@ function RollStageUI:ReflowCards()
         self.anchor.idle = nil
     end
     self:UpdatePassAllButton()
+    self:UpdateKeyTarget()
 end
 
 -- ---------------------------------------------------------------------------------------------------
 -- F2: "Pass the rest" - one click passes exactly the open rolls that are on screen at that moment
 -- ---------------------------------------------------------------------------------------------------
+-- ---------------------------------------------------------------------------------------------------
+-- F1: key bindings (Bindings.xml). A key acts on one marked card, only when the player really could click.
+-- ---------------------------------------------------------------------------------------------------
+local KEY_ACTIONS = { NEED = "btnNeed", GREED = "btnGreed", DE = "btnDE", PASS = "btnPass" }
+
+-- the card that offers buttons, is not minimized, not running out and not in the middle of a fade
+function RollStageUI:IsKeyEligible(card)
+    local s = card and card.session
+    if not s or s.kind ~= "ITEM" or s.settled or s.localRolled or s.minimized or s.myChoice then return false end
+    if not card.inUse or card.fadingOut or not card:IsShown() or not card.btnPass:IsShown() then return false end
+    if not self.anchor or not self.anchor:IsShown() then return false end
+    return IsAwaitingLocalChoice(card)
+end
+
+-- "top" follows the way the stack grows: the first card when it grows down, the last one when it grows up
+function RollStageUI:GetKeyTarget()
+    local up = (Addon:GetConfig().growDirection or "DOWN") == "UP"
+    local found
+    for _, card in ipairs(self.activeCards) do
+        if self:IsKeyEligible(card) then
+            found = card
+            if not up then break end
+        end
+    end
+    return found
+end
+
+local function AnyKeyBound()
+    if not GetBindingKey then return false end
+    for action in pairs(KEY_ACTIONS) do
+        if GetBindingKey("FOREVERROLL_" .. action) then return true end
+    end
+    return false
+end
+
+-- marks the target and locks the keys briefly whenever the target changes (the same pause as after a click)
+function RollStageUI:UpdateKeyTarget()
+    local target = self:GetKeyTarget()
+    local id = target and target.session.id or nil
+    if id ~= self.keyTargetId then
+        self.keyTargetId = id
+        self.keyLockUntil = GetTime() + ARM_DELAY
+    end
+    local show = AnyKeyBound()
+    for _, card in ipairs(self.activeCards) do
+        if show and card == target then card.keyMark:Show() else card.keyMark:Hide() end
+    end
+end
+
+function RollStageUI:KeyPress(action)
+    local field = KEY_ACTIONS[action]
+    if not field then return false end
+    local now = GetTime()
+    -- one press, one roll: a held key or a quick second press is dropped
+    if self.keyLastPress and now < self.keyLastPress + CLICK_LOCK_SECONDS then return false end
+    local target = self:GetKeyTarget()
+    if not target or target.session.id ~= self.keyTargetId or now < (self.keyLockUntil or 0) then
+        self:UpdateKeyTarget()
+        return false
+    end
+    local btn = target[field]
+    if not btn:IsShown() or not btn:IsEnabled() then return false end
+    self.keyLastPress = now
+    local rolled = self:Press(target, btn)
+    self:UpdateKeyTarget() -- the answered roll is no target any more: the marker moves on and the keys pause
+    return rolled
+end
+
 function RollStageUI:CollectPassable()
     local list = {}
     for _, card in ipairs(self.activeCards) do
@@ -1816,6 +2003,7 @@ function RollStageUI:ApplyMotionSetting()
 end
 
 function RollStageUI:RefreshLocale()
+    Addon:SetBindingLabels()
     if self.anchor and self.anchor.label then
         self.anchor.label:SetText(Addon:L("STAGE_ANCHOR"))
     end
@@ -2073,6 +2261,11 @@ end
 function RollStageUI:Initialize()
     Addon:ApplyColorMode()
     if self.anchor then return end
+
+    -- F1: Bindings.xml calls ForeverRollKeyFrame:Press("NEED" | "GREED" | "DE" | "PASS")
+    local keys = CreateFrame("Frame", "ForeverRollKeyFrame", UIParent)
+    keys.Press = function(_, action) RollStageUI:KeyPress(action) end
+    Addon:SetBindingLabels()
 
     local anchor = CreateFrame("Frame", "ForeverRollStageAnchor", UIParent)
     anchor:SetSize(360, 22)

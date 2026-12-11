@@ -326,7 +326,7 @@ if not FOREVER then GetItemInfo = C_Item.GetItemInfo GetItemQualityColor = C_Ite
 
 GetLootRollItemInfo = function(r)
   local i = ITEMS[r]
-  return 1, i.n, 1, i.q or 3, i.bop, true, true, i.de or false, 0, 0, 3
+  return 1, i.n, 1, i.q or 3, i.bop, not i.noNeed, true, i.de or false, 0, 0, 3
 end
 ACTIVE = {}
 GetActiveLootRollIDs = function() local o = {} for i, r in ipairs(ACTIVE) do o[i] = r end return o end
@@ -339,7 +339,17 @@ if FOREVER then C_Loot = { GetLootRollDuration = function(r) return ITEMS[r] and
 GetLootRollItemLink = function(r) return Link(ITEMS[r].id, ITEMS[r].n) end
 GetLootRollTimeLeft = function(r) return math.max(0, 60000 - (CLOCK - (ITEMS[r].t0 or 0)) * 1000) end
 ROLLED = nil
-RollOnLoot = function(r, c) ROLLED = { r, c } end
+ROLLED_N = 0
+RollOnLoot = function(r, c) ROLLED = { r, c } ROLLED_N = ROLLED_N + 1 end
+-- /roll made by the addon (C5): every call is recorded, the answer comes from the test as a chat line
+RANDOM_ROLLS = {}
+RandomRoll = function(a, b) RANDOM_ROLLS[#RANDOM_ROLLS + 1] = { a, b } end
+-- key bindings (F1): BOUND["FOREVERROLL_NEED"] = "N" pretends the player bound a key
+BOUND = {}
+GetBindingKey = function(name) return BOUND[name] end
+-- nothing may be sent to a chat without a click
+SENT_LINES = {}
+SendChatMessage = function(...) SENT_LINES[#SENT_LINES + 1] = { ... } end
 CONFIRMED = {}
 ConfirmLootRoll = function(r, t) CONFIRMED[#CONFIRMED + 1] = { r, t } end
 POPUPHIDES = {}
@@ -453,7 +463,7 @@ RID = 0
 function StartRoll(name, o)
   o = o or {}
   RID = RID + 1
-  ITEMS[RID] = { id = o.id or (1000 + RID), n = name or ("Item" .. RID), bop = o.bop, q = o.q, de = o.de, t0 = CLOCK }
+  ITEMS[RID] = { id = o.id or (1000 + RID), n = name or ("Item" .. RID), bop = o.bop, q = o.q, de = o.de, noNeed = o.noNeed, t0 = CLOCK }
   ACTIVE[#ACTIVE + 1] = RID
   Fire("START_LOOT_ROLL", RID, 60000)
   return RID

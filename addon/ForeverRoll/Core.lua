@@ -112,6 +112,7 @@ local DEFAULT_CONFIG = {
     showParticipantList = true,
     flashTaskbar = true,      -- flash the taskbar icon for a new roll while the game is in the background
     showItemPrice = true,     -- auction value from an installed price addon (optional)
+    showRivalLine = true, -- C7: the record against the opponent on a Deathroll card
     showPassAllButton = true, -- one click passes all open rolls on screen
     customAccent = { 0.20, 0.84, 0.56 }, -- E6: the accent of the "Custom" theme (r, g, b)
     fontScale = 100,    -- E5: 80-140 (percent)
@@ -277,6 +278,9 @@ function Addon:EnsureDB()
     end
     if type(ForeverRollDB.customRolls) ~= "table" then
         ForeverRollDB.customRolls = {}
+    end
+    if type(ForeverRollDB.ledger) ~= "table" then
+        ForeverRollDB.ledger = {} -- C6: debts between players (notes only), never pruned by the history limits
     end
 
     local cfg = ForeverRollDB.config
@@ -923,6 +927,96 @@ local function PrintStatus()
     Addon:Print(Addon:L("STATUS_ADDONS", #found > 0 and table.concat(found, ", ") or Addon:L("STATUS_NONE")))
 end
 
+-- money as whole copper: 1g = 10000c, 1s = 100c
+function Addon:FormatMoney(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    if copper <= 0 then return "0" .. self:L("MONEY_C") end
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    local out = {}
+    if g > 0 then out[#out + 1] = g .. self:L("MONEY_G") end
+    if s > 0 then out[#out + 1] = s .. self:L("MONEY_S") end
+    if c > 0 then out[#out + 1] = c .. self:L("MONEY_C") end
+    return table.concat(out, " ")
+end
+
+-- "150g", "2g50s", "15s", "30c" or a plain number (gold) -> whole copper, nil when it is not an amount
+function Addon:ParseMoney(text)
+    if type(text) ~= "string" then return nil end
+    text = strlower(text):gsub("%s+", "")
+    if text == "" then return nil end
+    if match(text, "^%d+$") then text = text .. "g" end
+    local total, rest = 0, text
+    local mult = { g = 10000, s = 100, c = 1 }
+    local seen = {}
+    while rest ~= "" do
+        local num, unit, tail = match(rest, "^(%d+)([gsc])(.*)$")
+        if not num or seen[unit] or #num > 9 then return nil end
+        seen[unit] = true
+        total = total + tonumber(num) * mult[unit]
+        rest = tail
+    end
+    if total <= 0 or total > 1000000000000 then return nil end
+    return total
+end
+
+-- the key binding names the game shows (global strings are how bindings are named); set again when the language changes
+function Addon:SetBindingLabels()
+    _G.BINDING_HEADER_FOREVERROLL = "ForeverRoll"
+    _G.BINDING_NAME_FOREVERROLL_NEED = self:L("BIND_NEED")
+    _G.BINDING_NAME_FOREVERROLL_GREED = self:L("BIND_GREED")
+    _G.BINDING_NAME_FOREVERROLL_DE = self:L("BIND_DE")
+    _G.BINDING_NAME_FOREVERROLL_PASS = self:L("BIND_PASS")
+end
+
+-- /fr duel [max] [stake] [name]   |   /fr debt [in|out <name> <amount> [note] | list]
+local function HandleDuelSlash(arg)
+    local max, stake, nameParts = nil, nil, {}
+    for tok in string.gmatch(arg or "", "%S+") do
+        if not max and match(tok, "^%d+$") then
+            max = tonumber(tok)
+        elseif not stake and #nameParts == 0 and Addon:ParseMoney(tok) then
+            stake = Addon:ParseMoney(tok)
+        else
+            nameParts[#nameParts + 1] = tok
+        end
+    end
+    local name = table.concat(nameParts, " ")
+    if name == "" and UnitIsPlayer and UnitIsPlayer("target") then name = Addon:GetUnitNameSafe("target") end
+    local ok, why = Addon.RollEngine:StartDuel(max or 100, stake or 0, name)
+    if not ok then Addon:Print(Addon:L("DUEL_ERR_" .. tostring(why))) end
+end
+
+local function HandleDebtSlash(arg)
+    arg = strtrim(arg or "")
+    local dir, rest = match(arg, "^(%S+)%s*(.*)$")
+    dir = dir and strlower(dir) or ""
+    if dir == "in" or dir == "out" then
+        -- the name may have blanks (Forever): the first word after it that is an amount ends the name
+        local words, copper, noteStart = {}, nil, nil
+        for w in string.gmatch(rest, "%S+") do words[#words + 1] = w end
+        for i = 2, #words do
+            if Addon:ParseMoney(words[i]) then copper, noteStart = Addon:ParseMoney(words[i]), i break end
+        end
+        local who = copper and table.concat(words, " ", 1, noteStart - 1)
+        local note = copper and table.concat(words, " ", noteStart + 1) or ""
+        if not who or who == "" or not copper then
+            Addon:Print(Addon:L("HELP_DEBT"))
+            return
+        end
+        local entry = Addon.Ledger:Add(who, copper, dir == "in" and "OWED_TO_ME" or "I_OWE", note)
+        Addon:Print(Addon:L(entry and "DEBT_ADDED" or "DEBT_ERR"))
+    elseif dir == "list" then
+        for _, d in ipairs(Addon.Ledger:OpenList()) do Addon:Print(Addon.Ledger:Describe(d)) end
+    else
+        local ui = Addon.HistoryUI
+        if ui then
+            local other = ui.activeTab ~= "DEBTS"
+            ui.activeTab = "DEBTS"
+            if other and ui.frame and ui.frame:IsShown() then ui:Refresh() else ui:Toggle() end
+        end
+    end
+end
+
 -- /fr profile | use <name> | new <name> | delete <name>
 local function HandleProfileSlash(arg)
     local sub, name = match(arg or "", "^%s*(%S*)%s*(.-)%s*$")
@@ -990,6 +1084,10 @@ local function HandleSlashCommand(rawMsg)
     elseif msg == "undo" then
         local ok = Addon.History and Addon.History:Undo()
         Addon:Print(Addon:L(ok and "HIST_UNDONE" or "HIST_UNDO_NONE"))
+    elseif msg == "duel" or msg:sub(1, 5) == "duel " then
+        HandleDuelSlash(strtrim(rawMsg or ""):sub(5))
+    elseif msg == "debt" or msg:sub(1, 5) == "debt " then
+        HandleDebtSlash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "last" then
         if Addon.RollStageUI then Addon.RollStageUI:RestoreLastCard() end
     else
@@ -1003,6 +1101,8 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_STATUS"))
         Addon:Print(Addon:L("HELP_LAST"))
         Addon:Print(Addon:L("HELP_PROFILE"))
+        Addon:Print(Addon:L("HELP_DUEL"))
+        Addon:Print(Addon:L("HELP_DEBT"))
         Addon:Print(Addon:L("HELP_UNDO"))
         Addon:Print(Addon:L("HELP_EXPORT"))
         Addon:Print(Addon:L("HELP_ALIASES"))

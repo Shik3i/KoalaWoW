@@ -765,9 +765,78 @@ function RollEngine:OnChatMsgLoot(msg)
     end
 end
 
+-- C9a: who won a /roll group. The highest roll wins; when several players share it, only those players roll again
+-- (a tie-break round, repeated while it ties) and nobody else counts. Returns the winner's name, or nil and the open
+-- tie-break { round, players, pending } while somebody still has to roll.
+function RollEngine.ResolveGroup(group)
+    local rolls = group.rolls or {}
+    local function key(r) return Addon:NormalizePlayerKey(r.player) end
+    local bestVal
+    for _, r in ipairs(rolls) do
+        if not r.tie and not r.ignored and (not bestVal or r.value > bestVal) then bestVal = r.value end
+    end
+    if not bestVal then return nil end
+    local contenders, seen = {}, {}
+    for _, r in ipairs(rolls) do
+        if not r.tie and not r.ignored and r.value == bestVal and not seen[key(r)] then
+            seen[key(r)] = true
+            contenders[#contenders + 1] = r
+        end
+    end
+    local round = 0
+    while #contenders >= 2 do
+        round = round + 1
+        local inSet = {}
+        for _, c in ipairs(contenders) do inSet[key(c)] = true end
+        local got, top = {}, nil
+        for _, r in ipairs(rolls) do
+            if r.tie == round and not r.ignored and inSet[key(r)] and not got[key(r)] then
+                got[key(r)] = r
+                if not top or r.value > top then top = r.value end
+            end
+        end
+        local players, pending = {}, {}
+        for _, c in ipairs(contenders) do
+            players[#players + 1] = c.player
+            if not got[key(c)] then pending[#pending + 1] = c.player end
+        end
+        if #pending > 0 then
+            return nil, { round = round, players = players, pending = pending }
+        end
+        local nextRound = {}
+        for _, c in ipairs(contenders) do
+            if got[key(c)].value == top then nextRound[#nextRound + 1] = got[key(c)] end
+        end
+        contenders = nextRound
+    end
+    return contenders[1] and contenders[1].player or nil
+end
+
+-- C5: the duel's two players, nobody else
+local function DuelKeys(dr)
+    return Addon:NormalizePlayerKey(Addon:GetPlayerName()), Addon:NormalizePlayerKey(dr.opponent or "")
+end
+
+function RollEngine:IsMyDuelTurn(dr)
+    if not dr or not dr.duel or dr.finished or dr.aborted then return false end
+    local last = dr.rolls[#dr.rolls]
+    if not last then return true end
+    return not Addon:IsLocalPlayer(last.player)
+end
+
 -- Only the two players of a chain take turns: nobody answers their own roll, nobody else joins in
 local function CanContinueDeathroll(dr, player)
     local key = Addon:NormalizePlayerKey(player)
+    if dr.duel then
+        local me, op = DuelKeys(dr)
+        -- Forever: only the first name was typed. The first player with that name who answers is the opponent.
+        if Addon.GetSurnameSeparator() and not op:find(" ", 1, true) and key ~= me and key:match("^%S+") == op then
+            dr.opponent, op = player, key
+        end
+        if key ~= me and key ~= op then return false end
+        local lastRoll = dr.rolls[#dr.rolls]
+        return not (lastRoll and Addon:NormalizePlayerKey(lastRoll.player) == key)
+    end
     local last = dr.rolls[#dr.rolls]
     if last and Addon:NormalizePlayerKey(last.player) == key then
         return false
@@ -783,6 +852,14 @@ local function CanContinueDeathroll(dr, player)
 end
 
 -- A chain nobody continues ends as aborted instead of staying on the stage forever
+-- the list of chains is short; a running duel is never pushed out by other people's rolls
+local function TrimDeathrolls(list)
+    local i = 1
+    while #list > 10 and i <= #list do
+        if list[i].duel and not list[i].finished then i = i + 1 else tremove(list, i) end
+    end
+end
+
 local function ScheduleDeathrollTimeout(dr)
     if not C_Timer or not C_Timer.After then
         return
@@ -826,6 +903,7 @@ function RollEngine:OnChatMsgSystem(msg)
     end
 
     local player = Addon:StripRealm(m[1])
+    local fullName = m[1]
     local value = tonumber(m[2])
     local minVal = tonumber(m[3])
     local maxVal = tonumber(m[4])
@@ -840,12 +918,20 @@ function RollEngine:OnChatMsgSystem(msg)
 
     -- Check if this continues an active Deathroll chain (minVal == 1 and maxVal == lastValue)
     if cfg.showDeathrolls and minVal == 1 then
+        -- a duel is asked first: its two players' rolls belong to it even when another chain has the same limit
+        local order = {}
         for i = #self.activeDeathrolls, 1, -1 do
-            local dr = self.activeDeathrolls[i]
+            if self.activeDeathrolls[i].duel then order[#order + 1] = self.activeDeathrolls[i] end
+        end
+        for i = #self.activeDeathrolls, 1, -1 do
+            if not self.activeDeathrolls[i].duel then order[#order + 1] = self.activeDeathrolls[i] end
+        end
+        for _, dr in ipairs(order) do
             if not dr.finished and (now - (dr.updatedAt or 0)) <= (cfg.deathrollTimeoutSec or 90) and dr.nextMax == maxVal and CanContinueDeathroll(dr, player) then
                 dr.updatedAt = now
                 tinsert(dr.rolls, {
                     player = player,
+                    full = fullName,
                     classFile = classFile,
                     value = value,
                     minVal = minVal,
@@ -853,12 +939,15 @@ function RollEngine:OnChatMsgSystem(msg)
                     timestamp = now,
                 })
                 dr.nextMax = value
+                if isOwn then dr.rollPendingUntil = nil end
                 if value == 1 then
                     dr.finished = true
                     dr.loser = player
                     -- Winner is the previous roller if available
                     if #dr.rolls >= 2 then
                         dr.winner = dr.rolls[#dr.rolls - 1].player
+                    elseif dr.duel then
+                        dr.winner = Addon:IsLocalPlayer(player) and dr.opponent or Addon:GetPlayerName()
                     end
                     Addon:PlayRollSound("FAIL1", isOwn)
                     if Addon.RollStageUI then
@@ -910,23 +999,29 @@ function RollEngine:OnChatMsgSystem(msg)
     end
 
     targetGroup.updatedAt = now
-    tinsert(targetGroup.rolls, {
+    -- the first roll of every player counts. Rolling again counts only as a tie-break roll of a tied player (C9a);
+    -- every other repeated roll is kept and shown, but ignored
+    local newRoll = {
         player = player,
+        full = fullName,
         classFile = classFile,
         value = value,
         minVal = minVal,
         maxVal = maxVal,
         timestamp = now,
-    })
-
-    -- Track highest roller as current leader
-    local best = targetGroup.rolls[1]
+    }
+    local _, openTie = RollEngine.ResolveGroup(targetGroup)
+    local playerKey = Addon:NormalizePlayerKey(player)
     for _, r in ipairs(targetGroup.rolls) do
-        if r.value > best.value then
-            best = r
+        if Addon:NormalizePlayerKey(r.player) == playerKey then newRoll.ignored = true break end
+    end
+    for _, p in ipairs(openTie and openTie.pending or {}) do
+        if Addon:NormalizePlayerKey(p) == playerKey then
+            newRoll.tie, newRoll.ignored = openTie.round, nil
         end
     end
-    targetGroup.winner = best and best.player or nil
+    tinsert(targetGroup.rolls, newRoll)
+    targetGroup.winner, targetGroup.tie = RollEngine.ResolveGroup(targetGroup)
 
     -- A roll can open a Deathroll if it narrows the range (a roll of the full maximum gives the next
     -- player nothing to answer: /roll 100 after a 100 is a group roll, not a duel)
@@ -943,6 +1038,7 @@ function RollEngine:OnChatMsgSystem(msg)
             rolls = {
                 {
                     player = player,
+                    full = fullName,
                     classFile = classFile,
                     value = value,
                     minVal = minVal,
@@ -952,9 +1048,7 @@ function RollEngine:OnChatMsgSystem(msg)
             },
         }
         tinsert(self.activeDeathrolls, drSeed)
-        while #self.activeDeathrolls > 10 do
-            tremove(self.activeDeathrolls, 1)
-        end
+        TrimDeathrolls(self.activeDeathrolls)
     end
 
     if value == maxVal and maxVal >= 100 then
@@ -971,6 +1065,61 @@ function RollEngine:OnChatMsgSystem(msg)
         Addon.RollStageUI:ShowCard(targetGroup, animVal)
         Addon.RollStageUI:ScheduleAutoHide(targetGroup.id)
     end
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- C5: duel. /fr duel [max] [stake] [name]: a Deathroll between you and one named player. The card has a
+-- button "Roll 1-N" that rolls exactly when it is your turn. The stake is a note between the two players only.
+-- ---------------------------------------------------------------------------------------------------
+function RollEngine:StartDuel(maxVal, stake, opponent)
+    maxVal = math.floor(tonumber(maxVal) or 0)
+    if maxVal < 2 or maxVal > 1000000 then return false, "RANGE" end
+    if type(opponent) ~= "string" or opponent == "" then return false, "NONAME" end
+    opponent = Addon:StripRealm(opponent)
+    if Addon:IsLocalPlayer(opponent) then return false, "SELF" end
+    if not Addon:GetConfig().showDeathrolls then return false, "OFF" end
+    for _, dr in ipairs(self.activeDeathrolls) do
+        if dr.duel and not dr.finished then return false, "BUSY" end
+    end
+    local now = Now()
+    local dr = {
+        id = Addon:NextId("dr"),
+        kind = "DEATHROLL",
+        duel = true,
+        opponent = opponent,
+        bet = math.floor(tonumber(stake) or 0),
+        minVal = 1,
+        maxVal = maxVal,
+        nextMax = maxVal,
+        startedAt = now,
+        updatedAt = now,
+        finished = false,
+        rolls = {},
+    }
+    tinsert(self.activeDeathrolls, dr)
+    TrimDeathrolls(self.activeDeathrolls)
+    ScheduleDeathrollTimeout(dr)
+    if Addon.RollStageUI then Addon.RollStageUI:ShowCard(dr, nil) end
+    return true
+end
+
+-- closing the card of a running duel ends it without a result
+function RollEngine:CancelDuel(dr)
+    if not dr or not dr.duel or dr.finished then return end
+    dr.finished, dr.aborted = true, true
+    if #dr.rolls > 0 and Addon.History then Addon.History:RecordCustomRollSession(dr) end
+end
+
+-- the button: exactly one RandomRoll per click, only on your turn, with the current upper limit. Called from the
+-- button's OnClick and nowhere else.
+function RollEngine:DuelRoll(dr)
+    if not dr or not dr.duel or not self:IsMyDuelTurn(dr) then return false end
+    if dr.rollPendingUntil and GetTime() < dr.rollPendingUntil then return false end
+    local limit = dr.nextMax or dr.maxVal
+    if not RandomRoll or limit < 2 then return false end
+    dr.rollPendingUntil = GetTime() + 3 -- the answer in the chat frees the button again (or three seconds)
+    RandomRoll(1, limit)
+    return true
 end
 
 -- Solo Simulators for testing layout, animations & history

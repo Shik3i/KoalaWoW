@@ -525,6 +525,7 @@ function ConfigUI:Initialize()
     AddCheckbox(p1, 0, -198, "CFG_SHOW_DEATHROLLS", "showDeathrolls")
     AddCheckbox(p1, 0, -222, "CFG_TRACK_DIRECT_LOOT", "trackDirectLoot")
     AddCheckbox(p1, 0, -246, "CFG_LOG_OPEN_WORLD", "logOpenWorld", "CFG_LOG_OPEN_WORLD_TT")
+    AddCheckbox(p1, 270, -166, "CFG_SHOW_RIVAL_LINE", "showRivalLine")
     AddCheckbox(p1, 270, -142, "CFG_YIELD_FLAREUI", "yieldRollsToFlareUI", "CFG_YIELD_FLAREUI_TT", function()
         Addon:GetConfig().flareUIAsked = true
         Addon:ApplyBlizzardRollFrameVisibility()
