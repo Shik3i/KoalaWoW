@@ -185,11 +185,21 @@ local function TournamentMenu(cr)
     })
 end
 
+-- C11: an entry of the award list can be deleted (undo brings it back); one that is being given right now stays
+local function AwardMenu(cr)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L("ML_HIST_DELETE"), action = function()
+            if Addon.History:DeleteAward(cr) then Addon:Print(Addon:L("HIST_DELETED_UNDO")) end
+        end },
+    })
+end
+
 local function LeftRowMouseUp(row, button)
     if button ~= "RightButton" then return end
     if row.run then RunMenu(row.run) elseif row.debt then DebtMenu(row.debt)
     elseif row.wish then WishMenu(row.wish) elseif row.note then NoteMenu(row.note)
-    elseif row.cr and row.cr.kind == "TOURNAMENT" then TournamentMenu(row.cr) end
+    elseif row.cr and row.cr.kind == "TOURNAMENT" then TournamentMenu(row.cr)
+    elseif row.cr and row.cr.kind == "AWARD" then AwardMenu(row.cr) end
 end
 
 local function RightRowMouseUp(row, button)
@@ -454,12 +464,14 @@ function HistoryUI:BuildCustomLists()
     local needle = strlower(self.searchText or "")
     local list = {}
     for _, cr in ipairs(ForeverRollDB.customRolls or {}) do
-        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL" and cr.kind ~= "RAID" and cr.kind ~= "TOURNAMENT")
+        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "RAID" and cr.kind == "AWARD") or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL" and cr.kind ~= "RAID" and cr.kind ~= "TOURNAMENT" and cr.kind ~= "AWARD")
         local nameOk = needle == ""
         if kindOk and not nameOk then
             for _, r in ipairs(cr.rolls or {}) do
                 if strlower(tostring(r.player or "")):find(needle, 1, true) then nameOk = true break end
             end
+            -- C11: an award is found by the winner and the item
+            if cr.kind == "AWARD" and (strlower(tostring(cr.winnerFull or cr.winner or "")):find(needle, 1, true) or strlower(tostring(cr.itemName or "")):find(needle, 1, true)) then nameOk = true end
             -- C9b: a tournament is found by the names of its players
             for _, name in ipairs(cr.kind == "TOURNAMENT" and cr.tournament and cr.tournament.players or {}) do
                 if strlower(tostring(name)):find(needle, 1, true) then nameOk = true break end
@@ -565,6 +577,9 @@ function HistoryUI:BindLeftWindow()
                     -- C9b: a tournament: the players, and who won
                     local tn = cr.tournament or {}
                     row.title:SetText("|cffa78bfa" .. Addon:L("TOUR_HIST_TITLE", #(tn.players or {})) .. "|r" .. abortedTag)
+                elseif cr.kind == "AWARD" then
+                    -- C11: the item and who got it
+                    row.title:SetText("|cff34d399" .. Addon:L("ML_HIST_TITLE", tostring(cr.itemName or cr.itemLink or "?"), tostring(cr.winnerFull or cr.winner or "?")) .. "|r")
                 elseif cr.kind == "RAID" then
                     -- C10: the item and the ranges of the two specs
                     row.title:SetText("|cffff9a3d" .. Addon:L("RAID_TITLE") .. "|r " .. tostring(cr.itemName or Addon:L("RAID_ITEM_NONE")) .. abortedTag)
@@ -574,6 +589,8 @@ function HistoryUI:BindLeftWindow()
                 local res = (cr.kind == "RAID" and type(cr.sr) == "table" and cr.sr.state == "APPLIED") and ("  |  " .. Addon:L("SR_TAG_HIST")) or ""
                 if cr.kind == "TOURNAMENT" then
                     row.sub:SetText(HistoryUI.FormatWhen(cr.startedAt) .. (cr.winner and ("  |  " .. Addon:L("TOUR_HIST_WON", cr.winner)) or ""))
+                elseif cr.kind == "AWARD" then
+                    row.sub:SetText(HistoryUI.FormatWhen(cr.startedAt) .. "  |  " .. Addon.MasterLoot.StateText(cr))
                 else
                     row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))) .. res)
                 end
@@ -747,7 +764,7 @@ function HistoryUI:BindRightWindow()
             row:SetPoint("TOPLEFT", self.rightView, "TOPLEFT", 2, -(top[i] - self.rightY))
             if drops then
                 BindDropRow(row, data, heights[i])
-            elseif cr and cr.kind == "TOURNAMENT" then
+            elseif cr and (cr.kind == "TOURNAMENT" or cr.kind == "AWARD") then
                 BindTournamentRow(row, data)
             elseif cr then
                 BindRollRow(row, cr, data, i)
@@ -1042,6 +1059,9 @@ function HistoryUI:RenderCustomTab()
     end
     local list, top, heights, y = {}, {}, {}, 4
     local entries = selected.rolls or {}
+    if selected.kind == "AWARD" then
+        entries = Addon.MasterLoot.Lines(selected) -- C11: what was given to whom, when, and how it ended
+    end
     if selected.kind == "TOURNAMENT" and type(selected.tournament) == "table" then
         -- C9b: the bracket as lines (the same text as in the window), then the winner
         local tn = selected.tournament

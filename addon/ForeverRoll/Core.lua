@@ -119,6 +119,7 @@ local DEFAULT_CONFIG = {
     showPassAllButton = true, -- one click passes all open rolls on screen
     wishlistEnabled = true,   -- C14: a roll for an item of the wish list gets a golden card, a sound and the top place
     softResShow = true,       -- C12: a loot card says who reserved the item (soft reserve list); only a hint
+    masterLootHelp = true,    -- C11: the raid roll card offers "give to <winner>" while the master looter has the loot window open
     showUpgradeHint = true,   -- C15: item level against the equipped piece on the card
     passHints = false,        -- F3: "Pass" is marked when a rule says so (the click stays yours)
     classHints = false,       -- C3: a neutral mark at a Need roll the class does not usually make (local only)
@@ -1128,6 +1129,8 @@ local function HandleSlashCommand(rawMsg)
         Addon.Wishlist:Slash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "note" or msg:sub(1, 5) == "note " then
         Addon.Notes:Slash(strtrim(rawMsg or ""):sub(5))
+    elseif msg == "ml" or msg == "masterloot" then
+        Addon.MasterLoot:ShowList() -- C11: the award list of this session
     elseif msg == "sr" or msg:sub(1, 3) == "sr " then
         Addon.SoftRes:Slash(strtrim(rawMsg or ""):sub(3)) -- C12: soft reserve import window
     elseif msg == "last" then
@@ -1152,6 +1155,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_WISH"))
         Addon:Print(Addon:L("HELP_NOTE"))
         Addon:Print(Addon:L("HELP_SR"))
+        Addon:Print(Addon:L("HELP_ML"))
         Addon:Print(Addon:L("HELP_UNDO"))
         Addon:Print(Addon:L("HELP_EXPORT"))
         Addon:Print(Addon:L("HELP_ALIASES"))

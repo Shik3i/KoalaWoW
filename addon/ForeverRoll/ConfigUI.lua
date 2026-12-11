@@ -526,6 +526,7 @@ function ConfigUI:Initialize()
     AddCheckbox(p1, 0, -222, "CFG_TRACK_DIRECT_LOOT", "trackDirectLoot")
     AddCheckbox(p1, 0, -246, "CFG_LOG_OPEN_WORLD", "logOpenWorld", "CFG_LOG_OPEN_WORLD_TT")
     AddCheckbox(p1, 270, -166, "CFG_SHOW_RIVAL_LINE", "showRivalLine")
+    AddCheckbox(p1, 270, -214, "CFG_MASTERLOOT", "masterLootHelp", "CFG_MASTERLOOT_TT") -- C11
     AddCheckbox(p1, 270, -190, "CFG_SHOW_ACH", "showAchievements", "CFG_SHOW_ACH_TT", function()
         if Addon.Achievements then Addon.Achievements:OnOptionChanged() end
     end)

@@ -10,6 +10,7 @@ local _, Addon = ...
 --   * while the round runs, rolls in the two ranges belong to it: duels cannot start with such a limit meanwhile
 --   * C12: an item that came as a link with an id and is on the soft reserve list limits the round to the players who
 --     reserved it. The list is taken once, when the round starts (s.sr); other rolls are shown and marked "not reserved"
+--   * C11: a finished round with a winner goes onto the award list (MasterLoot.lua); the master looter's card may offer "give to <winner>"
 -- The round ends by a timer of its own (never by the card), so closing or hiding the card changes nothing in the count.
 local ipairs, type, tostring, tonumber = ipairs, type, tostring, tonumber
 local tinsert, sort, concat = table.insert, table.sort, table.concat
@@ -278,6 +279,8 @@ function RaidRoll:Changed(s, animate)
     if #s.rolls > 0 and Addon.History then
         Addon.History:RecordCustomRollSession(s)
     end
+    -- C11: a round that ended with a winner goes onto the award list, its card may offer "give to <winner>"
+    if s.finished and Addon.MasterLoot then Addon.MasterLoot:OnRaidEnded(s) end
     if Addon.RollStageUI then
         Addon.RollStageUI:UpdateCard(s, animate)
         if s.finished and not s.hideScheduled then

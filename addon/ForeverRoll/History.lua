@@ -301,6 +301,10 @@ function History:RecordItemRoll(session)
     if session.winner then
         self.recentWonLinks[session.itemLink] = Now()
     end
+    -- C11: the leader / master looter keeps a list of who got what (a failing check never disturbs the history)
+    if entry.outcome == "WON" and entry.winner and Addon.MasterLoot then
+        pcall(Addon.MasterLoot.OnItemEntry, Addon.MasterLoot, entry)
+    end
 
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
         Addon.HistoryUI:Refresh()
@@ -484,6 +488,40 @@ function History:RecordTournament(t)
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
 end
 
+-- C11: the award list. One compact entry per decided / given item in the /roll tab (kind AWARD, like the tournament: no
+-- rolls, no stake, nothing the statistics or the achievements read). `a` carries the fields; a second call with the same
+-- id updates the entry (the state goes OPEN -> PENDING -> GIVEN | FAILED). Returns the stored entry.
+local AWARD_FIELDS = { "itemLink", "itemName", "itemID", "winner", "winnerFull", "winnerKey", "rollValue", "spec", "rollType",
+    "reserved", "source", "raidId", "state", "reason", "givenAt", "multi" }
+function History:RecordAward(a)
+    if type(a) ~= "table" or not a.id then return nil end
+    Addon:EnsureDB()
+    local now = Now()
+    local entry
+    for _, existing in ipairs(ForeverRollDB.customRolls) do
+        if existing.id == a.id and existing.kind == "AWARD" then entry = existing break end
+    end
+    local fresh = not entry
+    if fresh then
+        entry = { id = a.id, kind = "AWARD", minVal = 1, maxVal = 100, startedAt = now, finished = true, char = Addon:GetPlayerName(), rolls = {} }
+    end
+    entry.updatedAt = now
+    for _, k in ipairs(AWARD_FIELDS) do
+        if a[k] ~= nil or a.clear and a.clear[k] then entry[k] = a[k] end
+    end
+    if fresh then
+        tinsert(ForeverRollDB.customRolls, 1, entry)
+        self:PruneHistory()
+    end
+    if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
+    return entry
+end
+
+-- the entry changed (state, reason): the list shows it
+function History:AwardChanged()
+    if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
+end
+
 -- ---------------------------------------------------------------------------------------------------
 -- Pins, deletion and retention (F9, F10, E18). This is the player's own data: nothing is removed without a way
 -- back. Every removal (also the automatic ones) goes onto an undo stack that lives until logout.
@@ -659,6 +697,21 @@ function History:DeleteTournament(entry)
     return false
 end
 
+-- C11: an entry of the award list can be deleted; undo brings it back where it was. An award that is being given right now
+-- (PENDING) stays: its result is still on its way.
+function History:DeleteAward(entry)
+    if not entry or entry.kind ~= "AWARD" or entry.state == "PENDING" then return false end
+    for i, cr in ipairs(ForeverRollDB.customRolls) do
+        if cr == entry then
+            tremove(ForeverRollDB.customRolls, i)
+            PushUndo(self, { kind = "AWARD", entry = entry, index = i })
+            RefreshUI()
+            return true
+        end
+    end
+    return false
+end
+
 -- brings back the last removal. Returns the kind that was restored, or nil.
 function History:Undo()
     Addon:EnsureDB()
@@ -684,7 +737,7 @@ function History:Undo()
             tinsert(runs, run)
         end
         table.sort(runs, function(a, b) return (a.startedAt or 0) > (b.startedAt or 0) end)
-    elseif op.kind == "TOURNAMENT" then
+    elseif op.kind == "TOURNAMENT" or op.kind == "AWARD" then
         tinsert(ForeverRollDB.customRolls, math.min(op.index, #ForeverRollDB.customRolls + 1), op.entry)
     elseif op.kind == "DEBT" then
         -- C6: a deleted debt comes back where it was

@@ -1380,6 +1380,7 @@ if eventFrame then
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:EnsureActiveRun() end
             if Addon.RaidRoll then Addon.RaidRoll:Initialize() end
+            if Addon.MasterLoot then Addon.MasterLoot:Initialize() end -- C11: the loot window and the result of an award
             if Addon.Tournament then Addon.Tournament:Initialize() end -- C9b: a tournament that runs survives the /reload
             if Addon.PartyTracker then Addon.PartyTracker:Initialize() end
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
@@ -1411,6 +1412,7 @@ if eventFrame then
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
             if Addon.Notes then Addon.Notes:OnRosterUpdate() end
             if Addon.RaidRoll then Addon.RaidRoll:OnGroupChanged() end
+            if Addon.MasterLoot then Addon.MasterLoot:OnGroupChanged() end -- C11: the winner may have left
             if Addon.Tournament then Addon.Tournament:OnGroupChanged() end -- C9b
             if Addon.SoftRes then Addon.SoftRes:OnGroupChanged() end -- C12: the names are matched against the new group
         elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then

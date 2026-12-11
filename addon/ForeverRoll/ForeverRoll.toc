@@ -28,6 +28,7 @@ LootSource.lua
 PriceSource.lua
 RollEngine.lua
 RaidRoll.lua
+MasterLoot.lua
 Tournament.lua
 DiceWidget.lua
 RollStageUI.lua

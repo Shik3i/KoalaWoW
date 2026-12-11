@@ -179,6 +179,32 @@ local function DuelButtonClick(self)
     Addon.RollEngine:DuelRoll(s)
 end
 
+-- C11: "give to <winner>" on the card of a finished raid roll (master looter with the loot window open). A click opens the
+-- confirmation of MasterLoot; nothing is given from here.
+local function GiveButtonClick(self)
+    local card = self:GetParent()
+    if not card or Locked(card) or not card.session or card.session.kind ~= "RAID" then return end
+    Addon.MasterLoot:OnGiveClick(card.session)
+    RollStageUI:UpdateCard(card.session, nil)
+end
+
+local function CreateGiveButton(card)
+    local btn = CreateFrame("Button", nil, card, BACKDROP_TPL)
+    btn:SetSize(200, 22)
+    btn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 36)
+    if btn.SetBackdrop then
+        btn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", tile = false, edgeSize = 1 })
+        btn:SetBackdropColor(0.05, 0.20, 0.14, 0.95)
+        btn:SetBackdropBorderColor(0.20, 0.83, 0.60, 0.9)
+    end
+    btn.text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    btn.text:SetPoint("CENTER")
+    btn.text:SetWordWrap(false)
+    btn:SetScript("OnClick", GiveButtonClick)
+    btn:Hide()
+    card.giveBtn = btn
+end
+
 local function CreateDuelParts(card)
     local btn = CreateFrame("Button", nil, card, BACKDROP_TPL)
     btn:SetSize(150, 24)
@@ -523,6 +549,7 @@ local function CreateCard(parent)
     card.btnPass = CreateRollActionButton(card, Addon:L("ROLL_PASS"), Addon.ROLL_COLORS.PASS, "BTN_PASS_TT", 0)
     card.btnNeed.labelKey, card.btnGreed.labelKey, card.btnDE.labelKey, card.btnPass.labelKey = "ROLL_NEED", "ROLL_GREED", "ROLL_DE", "ROLL_PASS"
     CreateDuelParts(card)
+    CreateGiveButton(card)
 
     -- Participant lines (up to 5 shown cleanly; the raid roll card has a sixth one for "+N")
     card.lines = {}
@@ -652,6 +679,9 @@ function RollStageUI:ReleaseCard(card)
     card.duelBtn:SetWidth(150)
     card.duelBtn:ClearAllPoints()
     card.duelBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 8)
+    card.giveBtn:Hide() -- C11: a reused card carries nothing of its last raid roll
+    card.giveBtn:SetEnabled(true)
+    card.giveBtn.text:SetText("")
     card.rivalText:Hide()
     card.keyMark:Hide()
     card.wishGlow:Hide() -- a reused card carries nothing of its last roll
@@ -1323,6 +1353,7 @@ local function ApplyCardFonts(card)
     A:ApplyFont(card.srText)
     A:ApplyFont(card.rivalText)
     A:ApplyFont(card.duelBtn.text)
+    A:ApplyFont(card.giveBtn.text)
     A:ApplyFont(card.choiceChip)
     A:ApplyFont(card.iconBtn.countText)
     for _, fs in ipairs(card.lines) do A:ApplyFont(fs) end
@@ -1428,7 +1459,20 @@ local function LayoutRaid(card, session, width, compact)
     card.duelBtn:SetEnabled(enabled)
     card.duelBtn:Show()
 
+    -- C11: the master looter's button sits in a row of its own above the announcement button (full cards only)
+    local giveText, giveEnabled = nil, false
+    if not dense and Addon.MasterLoot then giveText, giveEnabled = Addon.MasterLoot:CardButton(session) end
+    if giveText then
+        card.giveBtn.text:SetText(giveText)
+        card.giveBtn:SetWidth(min(width - 20, max(150, ceil(card.giveBtn.text:GetStringWidth()) + 16)))
+        card.giveBtn:SetEnabled(giveEnabled)
+        card.giveBtn:Show()
+    else
+        card.giveBtn:Hide()
+    end
+
     card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8) + (running and 8 or 0) + 30
+        + (giveText and 28 or 0)
         + (resLines > 0 and (resLines * LineHeight() + 4) or 0))
     card:SetSize(width, card.fullHeight)
 end
@@ -1442,6 +1486,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
     local padY = compact and 6 or 10
     local hideResult = card.deferResult and session.kind == "ITEM"
     card.duelBtn:Hide()
+    card.giveBtn:Hide()
     card.rivalText:Hide()
     card.srText:Hide()
     for _, b in ipairs(card.lineBtns) do b.p, b.unusual = nil, nil b:Hide() end

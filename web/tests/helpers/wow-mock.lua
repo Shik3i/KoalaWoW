@@ -610,4 +610,54 @@ function LH_Complete(d)
   if FOREVER then Fire("LOOT_HISTORY_UPDATE_DROP", d.enc, d.key) else Fire("LOOT_HISTORY_ROLL_COMPLETE") end
 end
 
+-- C11: the loot window and the master looter, installed on demand (MockMasterLoot): a client or a test that does not call it
+-- has none of these functions, like a group that does not use master loot.
+--   LootOpen(links, names)   the loot window with these items (a slot per link); names: the loot candidates (kept when nil)
+--   LootShut()               the window closes; LootClear(slot) takes the item out of a slot (as the game does)
+--   LOOT.mode                what GiveMasterLoot does: "ok" (slot cleared) | "error" (UI_ERROR_MESSAGE, item stays) | "silent"
+--   LOOT.gives               every GiveMasterLoot call: { slot, index, name, link }
+LOOT = { open = false, slots = {}, names = {}, mode = "ok", gives = {}, method = 2, master = true, error = "Player is too far away." }
+function MockMasterLoot(o)
+  o = o or {}
+  Enum = Enum or {}
+  Enum.LootMethod = { Freeforall = 0, Roundrobin = 1, Masterlooter = 2, Group = 3, Needbeforegreed = 4, Personal = 5 }
+  C_PartyInfo = C_PartyInfo or {}
+  C_PartyInfo.GetLootMethod = function() return LOOT.method, 0, nil end
+  IsMasterLooter = function() return LOOT.master end
+  if not UnitIsGroupLeader then UnitIsGroupLeader = function() return LOOT.leader or false end end
+  GetNumLootItems = function() return #LOOT.slots end
+  LootSlotHasItem = function(i) return LOOT.slots[i] ~= nil and LOOT.slots[i].link ~= nil end
+  GetLootSlotLink = function(i) return LOOT.slots[i] and LOOT.slots[i].link or nil end
+  GetLootSlotType = function(i) return (LOOT.slots[i] and LOOT.slots[i].link) and 1 or 0 end
+  GetMasterLootCandidate = function(slot, i)
+    local list = LOOT.slots[slot] and LOOT.slots[slot].names or LOOT.names
+    local n = list[i]
+    if n then return n, "Warrior", "WARRIOR" end
+  end
+  GiveMasterLoot = function(slot, index)
+    local sl = LOOT.slots[slot]
+    local list = sl and sl.names or LOOT.names
+    LOOT.gives[#LOOT.gives + 1] = { slot = slot, index = index, name = list[index], link = sl and sl.link }
+    if LOOT.mode == "ok" then
+      if sl and sl.link and list[index] then LootClear(slot) end
+    elseif LOOT.mode == "error" then
+      Fire("UI_ERROR_MESSAGE", 50, LOOT.error)
+    end
+  end
+end
+function LootOpen(links, names)
+  LOOT.slots, LOOT.open = {}, true
+  if names then LOOT.names = names end
+  for i, l in ipairs(links or {}) do LOOT.slots[i] = { link = l } end
+  Fire("LOOT_OPENED", false, false)
+end
+function LootClear(slot)
+  if LOOT.slots[slot] then LOOT.slots[slot].link = nil end
+  Fire("LOOT_SLOT_CLEARED", slot)
+end
+function LootShut()
+  LOOT.open, LOOT.slots = false, {}
+  Fire("LOOT_CLOSED")
+end
+
 ADDON = {}
