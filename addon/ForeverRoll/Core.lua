@@ -305,9 +305,15 @@ function Addon:IsContextAllowed()
     return true
 end
 
-function Addon:ApplyBlizzardRollFrameVisibility()
+-- Blizzard roll frames may only be suppressed when ForeverRoll will actually show a
+-- clickable card for the roll; otherwise the roll would silently time out (auto-pass).
+function Addon:ShouldReplaceBlizzardRollFrames()
     local cfg = self:GetConfig()
-    local replace = cfg.enabled and cfg.replaceBlizzardRollFrames
+    return (cfg.enabled and cfg.replaceBlizzardRollFrames and cfg.showItemRolls and self:IsContextAllowed()) and true or false
+end
+
+function Addon:ApplyBlizzardRollFrameVisibility()
+    local replace = self:ShouldReplaceBlizzardRollFrames()
 
     if UIParent then
         if replace then
@@ -320,17 +326,52 @@ function Addon:ApplyBlizzardRollFrameVisibility()
             end
         end
     end
+    self.blizzRollFramesSuppressed = replace
 
     if replace then
-        if GroupLootContainer and GroupLootContainer.Hide then
-            GroupLootContainer:Hide()
-        end
+        -- Only hide Blizzard frames for rolls that already have a ForeverRoll card;
+        -- frames for untracked rolls stay visible so they remain clickable.
+        local active = self.RollEngine and self.RollEngine.activeItemRolls or {}
+        local anyVisible = false
         for i = 1, 4 do
             local gf = _G and _G["GroupLootFrame" .. i]
-            if gf and gf.Hide then
-                gf:Hide()
+            if gf and gf.IsShown and gf:IsShown() then
+                if gf.rollID and active[gf.rollID] then
+                    gf:Hide()
+                else
+                    anyVisible = true
+                end
             end
         end
+        if not anyVisible and GroupLootContainer and GroupLootContainer.Hide then
+            GroupLootContainer:Hide()
+        end
+    end
+end
+
+-- Opens the Blizzard roll frame for a roll ForeverRoll will not display itself,
+-- used when UIParent's START_LOOT_ROLL handler was unregistered at event time.
+function Addon:OpenBlizzardRollFrame(rollID, rollTime)
+    if not rollID or not GroupLootFrame_OpenNewFrame then
+        return
+    end
+    local function Open()
+        -- UIParent may still receive the current event after being re-registered: never open twice
+        for i = 1, 4 do
+            local gf = _G and _G["GroupLootFrame" .. i]
+            if gf and gf.IsShown and gf:IsShown() and gf.rollID == rollID then
+                return
+            end
+        end
+        if GetLootRollTimeLeft and (GetLootRollTimeLeft(rollID) or 0) <= 0 then
+            return
+        end
+        pcall(GroupLootFrame_OpenNewFrame, rollID, rollTime)
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, Open)
+    else
+        Open()
     end
 end
 

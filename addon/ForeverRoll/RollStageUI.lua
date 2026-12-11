@@ -255,6 +255,27 @@ function RollStageUI:ReleaseCard(card)
     card:Hide()
 end
 
+-- A card awaits the local player's Need/Greed/DE/Pass choice (Blizzard frames are suppressed meanwhile)
+local function IsAwaitingLocalChoice(card)
+    local s = card and card.session
+    if not s or s.kind ~= "ITEM" or s.settled or s.localRolled then
+        return false
+    end
+    if s.expiresAt and GetTime and GetTime() > s.expiresAt then
+        return false -- roll timer ran out; nothing left to click
+    end
+    return Addon:GetConfig().replaceBlizzardRollFrames and true or false
+end
+
+function RollStageUI:HasPendingChoiceCard()
+    for _, card in ipairs(self.activeCards) do
+        if IsAwaitingLocalChoice(card) then
+            return true
+        end
+    end
+    return false
+end
+
 function RollStageUI:FindActiveCard(sessionId)
     for idx, card in ipairs(self.activeCards) do
         if card.session and card.session.id == sessionId then
@@ -270,6 +291,7 @@ function RollStageUI:DismissCard(sessionId)
         tremove(self.activeCards, idx)
         self:ReleaseCard(card)
         self:ReflowCards()
+        self:UpdateCombatVisibility()
     end
 end
 
@@ -592,13 +614,22 @@ function RollStageUI:ShowCard(session, animateRollValue)
     if existing then
         self:PopulateCard(existing, session, animateRollValue)
         self:ReflowCards()
+        self:UpdateCombatVisibility()
         return
     end
 
+    -- Evict oldest cards over the limit, but never one still awaiting the player's roll choice
+    -- (the limit may be exceeded temporarily rather than losing a clickable roll)
     local maxCards = cfg.maxVisibleCards or 4
-    while #self.activeCards >= maxCards do
-        local oldest = tremove(self.activeCards, 1)
-        self:ReleaseCard(oldest)
+    local idx = 1
+    while #self.activeCards >= maxCards and idx <= #self.activeCards do
+        local candidate = self.activeCards[idx]
+        if IsAwaitingLocalChoice(candidate) then
+            idx = idx + 1
+        else
+            tremove(self.activeCards, idx)
+            self:ReleaseCard(candidate)
+        end
     end
 
     local card = self:AcquireCard()
@@ -606,6 +637,7 @@ function RollStageUI:ShowCard(session, animateRollValue)
     card:Show()
     tinsert(self.activeCards, card)
     self:ReflowCards()
+    self:UpdateCombatVisibility()
 end
 
 function RollStageUI:UpdateCard(session, animateRollValue)
@@ -613,6 +645,7 @@ function RollStageUI:UpdateCard(session, animateRollValue)
     if card then
         self:PopulateCard(card, session, animateRollValue)
         self:ReflowCards()
+        self:UpdateCombatVisibility()
     end
 end
 
@@ -705,7 +738,8 @@ end
 function RollStageUI:UpdateCombatVisibility()
     if not self.anchor then return end
     local cfg = Addon:GetConfig()
-    if cfg.hideInCombat and InCombatLockdown and InCombatLockdown() then
+    -- Never hide the stage while a roll still needs the player's choice
+    if cfg.hideInCombat and InCombatLockdown and InCombatLockdown() and not self:HasPendingChoiceCard() then
         self.anchor:Hide()
     else
         self.anchor:Show()

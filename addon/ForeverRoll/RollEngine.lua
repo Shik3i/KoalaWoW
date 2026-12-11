@@ -255,12 +255,19 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
 end
 
 function RollEngine:OnStartLootRoll(rollID, rollTime)
+    -- UIParent handled (or skipped) this event before us, based on the suppression state at that moment
+    local wasSuppressed = Addon.blizzRollFramesSuppressed
+    Addon:ApplyBlizzardRollFrameVisibility()
+
+    if wasSuppressed and not Addon:ShouldReplaceBlizzardRollFrames() then
+        -- ForeverRoll will not offer roll buttons for this roll: make sure the player still gets a Blizzard frame
+        Addon:OpenBlizzardRollFrame(rollID, rollTime)
+    end
+
     local cfg = Addon:GetConfig()
     if not Addon:IsContextAllowed() or not cfg.showItemRolls then
         return
     end
-
-    Addon:ApplyBlizzardRollFrameVisibility()
 
     local texture, name, count, quality, bop, canNeed, canGreed, canDisenchant, reasonNeed, reasonGreed, reasonDisenchant
     if GetLootRollItemInfo then
@@ -297,6 +304,10 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
     tinsert(self.recentItemSessions, session)
     while #self.recentItemSessions > 25 do
         tremove(self.recentItemSessions, 1)
+    end
+    if not wasSuppressed and Addon:ShouldReplaceBlizzardRollFrames() then
+        -- UIParent already opened a Blizzard frame for this roll; hide the duplicate now that it is tracked
+        Addon:ApplyBlizzardRollFrameVisibility()
     end
 
     if Addon.RollStageUI then
@@ -805,6 +816,7 @@ if eventFrame then
             if Addon.History then Addon.History:OnZoneOrInstanceChanged() end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
         elseif event == "GROUP_ROSTER_UPDATE" then
+            Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then
                 local run = Addon.History:EnsureActiveRun()
                 Addon.History:UpdateRunRoster(run)
