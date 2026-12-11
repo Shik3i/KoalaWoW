@@ -315,7 +315,13 @@ SOUNDKIT = {
 -- items and item APIs. ITEMINFO[id] = { name, quality, texture } for "cached" items.
 ITEMS = {}
 ITEMINFO = {}
-function Link(id, n, color) return "|c" .. (color or "ff0070dd") .. "|Hitem:" .. id .. "::::::::60:::::::|h[" .. n .. "]|h|r" end
+-- Forever colours item links by the name of the quality (|cnIQ3:), Era with the hex value
+local QUALITY_OF_HEX = { ff9d9d9d = 0, ffffffff = 1, ff1eff00 = 2, ff0070dd = 3, ffa335ee = 4, ffff8000 = 5 }
+function Link(id, n, color)
+  color = color or "ff0070dd"
+  local named = FOREVER and QUALITY_OF_HEX[color]
+  return "|c" .. (named and ("nIQ" .. named .. ":") or color) .. "|Hitem:" .. id .. "::::::::60:::::::|h[" .. n .. "]|h|r"
+end
 local function itemInfo(l)
   local id = tonumber(tostring(l):match("item:(%d+)"))
   local i = id and ITEMINFO[id]

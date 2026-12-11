@@ -40,6 +40,7 @@ const PRE = `
       local d = t:sub(p + 1, p + 1)
       if d == "|" then i = p + 2
       elseif d == "c" and t:find("^%x%x%x%x%x%x%x%x", p + 2) then color = color + 1 i = p + 10
+      elseif d == "c" and t:find("^nIQ%d:", p + 2) then color = color + 1 i = p + 7 -- Forever: named quality colour
       elseif d == "r" then color = color - 1 i = p + 2
       elseif d == "H" then local e = t:find("|h", p + 2, true) if not e then return false end link = link + 1 i = e + 2
       elseif d == "h" then link = link - 1 i = p + 2
