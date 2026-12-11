@@ -488,6 +488,7 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
         texture = texture or "Interface\\Icons\\INV_Misc_QuestionMark",
         count = count or 1,
         quality = quality or 1,
+        qualityKnown = quality ~= nil or nil, -- F3: a guess of "1" is no reason to suggest Pass
         bop = bop,
         canNeed = canNeed,
         canGreed = canGreed,
@@ -508,6 +509,11 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     session.noCard = mode == "BLIZZARD" or nil
     session.compactRow = (mode == "COMPACT" or (session.quality or 1) < (cfg.minCardQuality or 0)) or nil
 
+    -- C14: an item of the wish list always gets a full card (never a slim row) and the top place; C15 / F3: hints
+    session.wish = (not session.isSimulated and session.itemID and Addon.Wishlist and Addon.Wishlist:IsWished(session.itemID)) or nil
+    if session.wish and not session.noCard then session.compactRow = nil end
+    if Addon.ItemRules then Addon.ItemRules:Evaluate(session) end
+
     -- the result belongs to the run the item dropped in, also when the player has left the instance by then
     session.run = Addon.History and Addon.History:EnsureActiveRun() or nil
 
@@ -520,7 +526,17 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     if Addon.RollStageUI then
         Addon.RollStageUI:ShowCard(session)
     end
-    Addon:PlayRollSound("NEWROLL", true)
+    if session.wish then
+        if not session.restored then
+            Addon:PlayRollSound("WISH", true) -- its own tone instead of the "new roll" tone
+            -- no card here (Blizzard mode, another addon's window): a hint in the chat window, only for the player
+            if session.noCard or Addon:ItemCardsSuppressed() then
+                Addon:Print(Addon:L("WISH_HINT", session.itemLink))
+            end
+        end
+    else
+        Addon:PlayRollSound("NEWROLL", true)
+    end
     Addon:FlashTaskbar()
 
     -- Safe fallback cleanup only well after the roll timer expires; what it saves is a guess
@@ -1268,6 +1284,9 @@ if eventFrame then
     eventFrame:RegisterEvent("CHAT_MSG_SYSTEM")
     eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    -- C15: item data that was requested has arrived (both events exist in both clients)
+    pcall(eventFrame.RegisterEvent, eventFrame, "GET_ITEM_INFO_RECEIVED")
+    pcall(eventFrame.RegisterEvent, eventFrame, "ITEM_DATA_LOAD_RESULT")
     -- Forever confirms disenchant rolls with their own event; Era has no such event
     pcall(eventFrame.RegisterEvent, eventFrame, "CONFIRM_DISENCHANT_ROLL")
     -- Forever hands over the own Need roll right after the click (rollID, roll, isWinning); Era has no such event
@@ -1296,6 +1315,7 @@ if eventFrame then
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:OnZoneOrInstanceChanged() end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
+            if Addon.Notes then Addon.Notes:OnRosterUpdate() end
             if Addon.RollStageUI then Addon.RollStageUI:SetCombatState(nil) end
             RollEngine:RecoverOpenRolls()
             if Addon.MaybeAskRollOwner then Addon:MaybeAskRollOwner() end
@@ -1306,6 +1326,9 @@ if eventFrame then
                 Addon.History:UpdateRunRoster(Addon.History:EnsureActiveRun())
             end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
+            if Addon.Notes then Addon.Notes:OnRosterUpdate() end
+        elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+            if Addon.ItemRules and type(arg1) == "number" then Addon.ItemRules:OnItemInfo(arg1) end
         elseif event == "ENCOUNTER_END" then
             if Addon.History then
                 Addon.History:OnEncounterEnd(arg2, arg5 == 1)

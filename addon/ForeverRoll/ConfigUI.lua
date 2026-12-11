@@ -668,6 +668,19 @@ function ConfigUI:Initialize()
     ConfigUI.resetBtn = resetBtn
     ConfigUI.actionButtons[#ConfigUI.actionButtons].armKey = "resetConfirmArmed"
 
+    -- hints and lists (C14, C15, F3, C3, C4, F11, C19): the new options of this part
+    local redrawCards = function()
+        if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
+    end
+    AddHeader(p4, 0, -258, "SEC_HINTS")
+    AddCheckbox(p4, 0, -280, "CFG_WISHLIST", "wishlistEnabled", "CFG_WISHLIST_TT")
+    AddCheckbox(p4, 0, -304, "CFG_UPGRADE_HINT", "showUpgradeHint", "CFG_UPGRADE_HINT_TT")
+    AddCheckbox(p4, 0, -328, "CFG_PASS_HINTS", "passHints", "CFG_PASS_HINTS_TT")
+    AddCheckbox(p4, 0, -352, "CFG_CLASS_HINTS", "classHints", "CFG_CLASS_HINTS_TT", redrawCards)
+    AddCheckbox(p4, 300, -280, "CFG_SHOW_RECAP", "showRecap", "CFG_SHOW_RECAP_TT")
+    AddCheckbox(p4, 300, -304, "CFG_PLAYER_TOOLTIPS", "playerTooltips", "CFG_PLAYER_TOOLTIPS_TT", redrawCards)
+    AddCheckbox(p4, 300, -328, "CFG_JOIN_HINT", "groupJoinHint", "CFG_JOIN_HINT_TT")
+
     -- TAB 5: Advanced (motion, buttons, badges, times, tones)
     local p5 = self.panels[5]
     AddHeader(p5, 0, 0, "SEC_MOTION")
@@ -736,7 +749,7 @@ function ConfigUI:Initialize()
     end)
 
     AddHeader(p6, 300, 0, "SEC_SOUND_CHOICE")
-    for i, kind in ipairs({ "NEWROLL", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1" }) do
+    for i, kind in ipairs({ "NEWROLL", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1", "WISH" }) do
         local y = -26 - (i - 1) * 30
         AddCycleButton(p6, 300, y, 224, "SND_" .. kind, "soundChoices." .. kind, Addon.SOUND_CHOICES, function(v)
             return Addon:L("SNDCHOICE_" .. tostring(v))

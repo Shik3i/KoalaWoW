@@ -62,6 +62,8 @@ function M:RegisterEvent(e)
 end
 function M:UnregisterEvent(e) for i, f in ipairs(EV[e] or {}) do if f == self then table.remove(EV[e], i) return end end end
 function M:GetParent() return self._parent end
+-- the last border colour (r, g, b, a) so that tests can read what a card or button was given
+function M:SetBackdropBorderColor(r, g, b, a) self._bc = { r, g, b, a } end
 function M:SetEnabled(b) self._en = b end
 function M:IsEnabled() return self._en ~= false end
 function M:SetSize(w, h) self._w = w self._h = h end
@@ -171,7 +173,10 @@ ColorPickerFrame = {
 -- what the player drags to in the picker / cancels
 function PickColor(r, g, b) ColorPickerFrame.rgb = { r, g, b } PICKER_OPEN.swatchFunc() end
 function CancelPicker() PICKER_OPEN.cancelFunc() end
-GameTooltip = { SetOwner = function() end, SetText = function() end, AddLine = function() end, Show = function() end, Hide = function() end,
+-- the tooltip remembers what it was given (TIP_LINES) so that tests can read it
+TIP_LINES, TIP_SHOWN = {}, false
+GameTooltip = { SetOwner = function() TIP_LINES = {} TIP_SHOWN = false end, SetText = function(_, t) TIP_LINES[#TIP_LINES + 1] = t end,
+  AddLine = function(_, t) TIP_LINES[#TIP_LINES + 1] = t end, Show = function() TIP_SHOWN = true end, Hide = function() TIP_SHOWN = false end,
   SetLootRollItem = function() end, SetHyperlink = function() end }
 GameTooltip_ShowCompareItem = function() COMPARED = COMPARED + 1 end
 CLICKED_LINKS = {}
@@ -317,11 +322,29 @@ local function itemInfo(l)
   if not i then return nil end
   return i[1], l, i[2], 60, 1, "Armor", "Cloth", 1, "INVTYPE_CHEST", i[3], 100, 4, 1, 1, 0
 end
+-- item data of the item APIs: ITEMDATA[id] = { loc = equipLoc, class = classID, sub = subClassID, ilvl = n, uncached = true }
+-- (no ilvl = the client has not loaded the item: the item level is nil, the load is requested)
+ITEMDATA, LOADREQ, EQUIPPED, PLEVEL, DEAD, CHAT_LOCKDOWN = {}, {}, {}, 60, false, false
+local function instantInfo(l)
+  local id = tonumber(tostring(l):match("item:(%d+)"))
+  local d = ITEMDATA[id] or {}
+  return id, "Armor", "Cloth", d.loc or "INVTYPE_CHEST", 134400, d.class or 4, d.sub or 1
+end
 C_Item = {
+  GetDetailedItemLevelInfo = function(l)
+    local id = tonumber(tostring(l):match("item:(%d+)"))
+    local d = id and ITEMDATA[id]
+    if not d or d.uncached or not d.ilvl then return nil end
+    return d.ilvl, false, d.ilvl
+  end,
+  RequestLoadItemDataByID = function(id) LOADREQ[#LOADREQ + 1] = id end,
   GetItemInfo = itemInfo,
   GetItemQualityColor = function(q) local c = ({ [3] = { 0, 0.44, 0.87 }, [4] = { 0.64, 0.21, 0.93 } })[q] or { 1, 1, 1 } return c[1], c[2], c[3], "ffffffff" end,
-  GetItemInfoInstant = function(l) local id = tonumber(tostring(l):match("item:(%d+)")) return id, "Armor", "Cloth", "INVTYPE_CHEST", 134400, 4, 1 end,
+  GetItemInfoInstant = instantInfo,
 }
+GetInventoryItemLink = function(u, slot) return EQUIPPED[slot] end
+UnitLevel = function() return PLEVEL end
+UnitIsDeadOrGhost = function() return DEAD end
 if not FOREVER then GetItemInfo = C_Item.GetItemInfo GetItemQualityColor = C_Item.GetItemQualityColor end
 
 GetLootRollItemInfo = function(r)
@@ -350,6 +373,8 @@ GetBindingKey = function(name) return BOUND[name] end
 -- nothing may be sent to a chat without a click
 SENT_LINES = {}
 SendChatMessage = function(...) SENT_LINES[#SENT_LINES + 1] = { ... } end
+-- both clients: C_ChatInfo.SendChatMessage and the lockdown query (verified in ChatInfoDocumentation.lua)
+C_ChatInfo = { SendChatMessage = function(...) SENT_LINES[#SENT_LINES + 1] = { ... } end, InChatMessagingLockdown = function() return CHAT_LOCKDOWN end }
 CONFIRMED = {}
 ConfirmLootRoll = function(r, t) CONFIRMED[#CONFIRMED + 1] = { r, t } end
 POPUPHIDES = {}

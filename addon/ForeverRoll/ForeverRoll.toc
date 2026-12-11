@@ -15,6 +15,10 @@ Migration.lua
 Integration.lua
 History.lua
 Ledger.lua
+Wishlist.lua
+Notes.lua
+ItemRules.lua
+Recap.lua
 PartyTracker.lua
 LootSource.lua
 PriceSource.lua

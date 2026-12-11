@@ -54,6 +54,7 @@ function History:UpdateRunRoster(run)
     local current = self:RefreshRosterCache()
     run.roster = run.roster or {}
     for key, class in pairs(current) do
+        if run.roster[key] == nil then self.version = (self.version or 0) + 1 end -- C19: the player statistics are stale
         run.roster[key] = class
     end
 end
@@ -168,7 +169,8 @@ function History:EnsureActiveRun()
 end
 
 function History:OnZoneOrInstanceChanged()
-    self:EnsureActiveRun()
+    local run = self:EnsureActiveRun()
+    if Addon.Recap then Addon.Recap:OnZone(run) end -- C4
 end
 
 -- "<instance> has been reset": a run of that instance ends, the next entry starts a new one
@@ -290,6 +292,7 @@ function History:RecordItemRoll(session)
     end
 
     self:IndexEntry(session, entry)
+    self.version = (self.version or 0) + 1
 
     if session.winner then
         self.recentWonLinks[session.itemLink] = Now()
@@ -502,6 +505,7 @@ function History:PruneHistory()
     end
     if #removed > 0 then
         self.itemIndex = nil
+        self:InvalidateRivals()
         MarkRuns(removed, true)
         PushUndo(self, { kind = "PRUNE", runs = removed })
         if #removed > byCount then
@@ -552,6 +556,7 @@ function History:DeleteEntry(run, entry)
             entry.deleted = true
             PushUndo(self, { kind = "ENTRY", runId = run.id, entry = entry, index = i })
             self.itemIndex = nil
+            self:InvalidateRivals()
             RefreshUI()
             return true
         end
@@ -570,6 +575,7 @@ function History:DeleteRun(run)
             MarkRuns({ run }, true)
             PushUndo(self, { kind = "RUN", run = run, index = i })
             self.itemIndex = nil
+            self:InvalidateRivals()
             RefreshUI()
             return true
         end
@@ -607,6 +613,10 @@ function History:Undo()
         table.insert(ForeverRollDB.ledger, math.min(op.index, #ForeverRollDB.ledger + 1), op.entry)
     elseif op.kind == "DEBT_STATE" then
         op.entry.settledAt = op.before
+    elseif op.kind == "WISH" then
+        Addon.Wishlist:Restore(op.charKey, op.entry) -- C14
+    elseif op.kind == "NOTE" then
+        Addon.Notes:Restore(op.key, op.entry) -- C19
     elseif op.kind == "CLEAR" then
         -- what was recorded since stays on top, the old runs follow
         MarkRuns(op.runs, nil)
@@ -961,6 +971,7 @@ end
 -- ---------------------------------------------------------------------------------------------------
 function History:InvalidateRivals()
     self.rivalCache = nil
+    self.version = (self.version or 0) + 1 -- C19: statistics per player are built again when asked for
 end
 
 -- the identity of a player in a stored roll: the full name as the chat gave it when that carried a realm

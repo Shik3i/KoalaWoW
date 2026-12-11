@@ -55,6 +55,7 @@ local function NeedsSecondClick(session)
 end
 
 local FitLabel -- defined with the layout code below
+local MarkPass -- F3, defined with the layout code below
 
 function RollStageUI:Disarm()
     local card = self.armedCard
@@ -158,6 +159,11 @@ local function DuelButtonClick(self)
     local card = self:GetParent()
     if not card or Locked(card) or not card.session then return end
     local s = card.session
+    if s.kind == "RECAP" then
+        Addon.Recap:Post(s) -- C4: one click = one message (the state is checked again there)
+        RollStageUI:UpdateCard(s, nil)
+        return
+    end
     if s.finished then
         if s.duel and not s.aborted and (s.bet or 0) > 0 and not s.debtNoted and Addon.Ledger then
             Addon.Ledger:NoteFromDuel(s)
@@ -253,6 +259,67 @@ local function RevealOnUpdate(frame, elapsed)
     end
 end
 
+local function CardMouseUp(self, button)
+    local s = self.session
+    if button ~= "LeftButton" or not s or Locked(self) then return end
+    if s.minimized and not s.settled then
+        RollStageUI:ExpandCard(s.id)
+    elseif s.kind == "ITEM" and s.settled and IsShiftKeyDown and IsShiftKeyDown() then
+        RollStageUI:InsertResultIntoChat(s)
+    end
+end
+
+-- F11: a participant line shows what is known about the player. The line only listens to the mouse over it: a click or a
+-- drag on it goes to the card exactly as if the line were not there, so it never swallows a click.
+local function LineEnter(self)
+    local card, p = self.card, self.p
+    local cfg = Addon:GetConfig()
+    if not cfg.playerTooltips or not p or not self.fs:IsShown() or not GameTooltip or not GameTooltip.SetOwner then return end
+    local lines = Addon.Notes and Addon.Notes:TooltipLines(p.name)
+    if not lines then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(Addon:FormatPlayerName(p.name, p.classFile), 1, 1, 1)
+    for _, text in ipairs(lines) do GameTooltip:AddLine(text, 0.8, 0.84, 0.9, true) end
+    if self.unusual then GameTooltip:AddLine(Addon:L("CLASSHINT_TT"), 0.58, 0.64, 0.72, true) end
+    GameTooltip:AddLine(Addon:L("PTIP_ALT"), 0.45, 0.5, 0.58, true)
+    GameTooltip:Show()
+end
+
+local function LineLeave()
+    if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+end
+
+local function LineMouseUp(self, button)
+    -- Alt-click: the note command for this player is put into the chat edit box (never sent)
+    if button == "LeftButton" and self.p and IsAltKeyDown and IsAltKeyDown() and ChatFrameUtil and ChatFrameUtil.OpenChat
+        and not Addon:IsLocalPlayer(self.p.name) then
+        ChatFrameUtil.OpenChat("/fr note \"" .. tostring(self.p.name) .. "\" ")
+        return
+    end
+    CardMouseUp(self.card, button)
+end
+
+local function LineDragStart(self) StartStageDrag(self.card) end
+local function LineDragStop() StopStageDrag() end
+
+local function CreateLineButtons(card)
+    card.lineBtns = {}
+    for i = 1, #card.lines do
+        local b = CreateFrame("Button", nil, card)
+        b.card, b.fs = card, card.lines[i]
+        b:SetScript("OnEnter", LineEnter)
+        b:SetScript("OnLeave", LineLeave)
+        b:SetScript("OnMouseUp", LineMouseUp)
+        if b.RegisterForDrag then
+            b:RegisterForDrag("LeftButton")
+            b:SetScript("OnDragStart", LineDragStart)
+            b:SetScript("OnDragStop", LineDragStop)
+        end
+        b:Hide()
+        card.lineBtns[i] = b
+    end
+end
+
 local function CreateCard(parent)
     local card = CreateFrame("Frame", nil, parent, BACKDROP_TPL)
     card:SetSize(360, 118)
@@ -275,15 +342,7 @@ local function CreateCard(parent)
 
     -- plain click on the card body: a minimized roll opens again (F7: Shift-click on a finished card
     -- puts its result into the chat edit box; nothing is ever sent)
-    card:SetScript("OnMouseUp", function(self, button)
-        local s = self.session
-        if button ~= "LeftButton" or not s or Locked(self) then return end
-        if s.minimized and not s.settled then
-            RollStageUI:ExpandCard(s.id)
-        elseif s.settled and IsShiftKeyDown and IsShiftKeyDown() then
-            RollStageUI:InsertResultIntoChat(s)
-        end
-    end)
+    card:SetScript("OnMouseUp", CardMouseUp)
 
     -- Close (X) button
     local closeBtn = CreateFrame("Button", nil, card)
@@ -353,8 +412,12 @@ local function CreateCard(parent)
         if self:IsMouseOver() then ShowItemTooltip(card, self) end
     end)
     iconBtn:SetScript("OnClick", function()
-        if card.session and card.session.itemLink and HandleModifiedItemClick then
-            HandleModifiedItemClick(card.session.itemLink)
+        if card.session and card.session.itemLink then
+            if IsAltKeyDown and IsAltKeyDown() and card.session.kind == "ITEM" then
+                RollStageUI:ToggleWish(card.session) -- C14
+            elseif HandleModifiedItemClick then
+                HandleModifiedItemClick(card.session.itemLink)
+            end
         end
     end)
     card.iconBtn = iconBtn
@@ -386,6 +449,8 @@ local function CreateCard(parent)
         local s = card.session
         if s and s.minimized and not s.settled then
             RollStageUI:ExpandCard(s.id)
+        elseif s and s.itemLink and IsAltKeyDown and IsAltKeyDown() and s.kind == "ITEM" then
+            RollStageUI:ToggleWish(s) -- C14
         elseif s and s.itemLink and HandleModifiedItemClick then
             HandleModifiedItemClick(s.itemLink)
         end
@@ -453,6 +518,23 @@ local function CreateCard(parent)
         fs:SetWordWrap(false)
         card.lines[i] = fs
     end
+
+    CreateLineButtons(card)
+
+    -- C14: a golden glow behind the card of a wish list item; it pulses (pre-allocated, played only with motion)
+    local glow = card:CreateTexture(nil, "BACKGROUND")
+    glow:SetPoint("TOPLEFT", card, "TOPLEFT", 2, -2)
+    glow:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -2, 2)
+    glow:SetColorTexture(1.0, 0.82, 0.20, 0.22)
+    glow:Hide()
+    card.wishGlow = glow
+    local pulse = glow:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    local pa = pulse:CreateAnimation("Alpha")
+    pa:SetFromAlpha(0.35)
+    pa:SetToAlpha(1.0)
+    pa:SetDuration(0.9)
+    card.wishPulse = pulse
 
     -- reveal of the participant lines after the die has settled (D2)
     local revealer = CreateFrame("Frame", nil, card)
@@ -552,10 +634,16 @@ function RollStageUI:ReleaseCard(card)
     card.clickLockUntil = nil
     card.armUntil = nil
     card.duelBtn:Hide()
+    card.duelBtn:SetEnabled(true)
+    card.duelBtn:SetWidth(150)
     card.duelBtn:ClearAllPoints()
     card.duelBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 8)
     card.rivalText:Hide()
     card.keyMark:Hide()
+    card.wishGlow:Hide() -- a reused card carries nothing of its last roll
+    if card.wishPulse:IsPlaying() then card.wishPulse:Stop() end
+    for _, b in ipairs(card.lineBtns) do b.p, b.unusual = nil, nil b:Hide() end
+    MarkPass(card, false) -- the next roll on this card does not inherit a marked Pass button
     card:SetAlpha(1)
     card:Hide()
 end
@@ -670,6 +758,9 @@ end
 -- else won and a roll everybody passed have their own times (0 = stays)
 function RollStageUI:AutoHideDelay(session)
     local cfg = Addon:GetConfig()
+    if session and session.kind == "RECAP" then
+        return 120 -- time to read it and to click "post"; the mouse over the card holds it back
+    end
     if session and session.settled then
         if session.outcome == "ALL_PASSED" then
             return cfg.autoHideAllPassed or 3
@@ -810,8 +901,14 @@ local function BuildLines(session, limit)
     local room = fold and (limit - 1) or limit
     local shown, hidden = SelectParticipantLines(source, room)
     local lines = {}
+    -- C3: only when switched on; a hint for the player, never shown to anybody else
+    local classHints = Addon:GetConfig().classHints and Addon.ItemRules
     for i, p in ipairs(shown) do
         lines[i] = { p = p }
+        if classHints and p.rollType == "NEED" and session.itemLink then
+            local class = p.classFile or (Addon.History and Addon.History:FindClassInActiveRun(p.name))
+            if classHints:UnusualNeed(class, session.itemLink) then lines[i].unusual = true end
+        end
     end
     if hidden > 0 then
         lines[#lines + 1] = { text = "|cff94a3b8" .. Addon:L("ROLL_MORE_PARTICIPANTS", hidden) .. "|r" }
@@ -890,13 +987,21 @@ function RollStageUI:BuildCardModel(session)
         m.dice = { "d100", Addon.ROLL_COLORS.NEED, 0.12 }
     end
 
-    -- C2: what this item has been so far (the index is built once, never per frame)
-    if not session.settled and not session.isSimulated and session.itemID and Addon.History and Addon.History.GetItemStat then
-        local st = Addon.History:GetItemStat(session.itemID)
-        if st and st.seen > 0 then
-            m.deja = Addon:L("DEJA_LINE", st.seen, st.rolled, st.won)
+    -- the line under the buttons: wish list (C14), pass suggestion (F3), upgrade (C15), what this item has been so far (C2;
+    -- the index is built once, never per frame). Computed once per roll, nothing here asks the client.
+    local parts = {}
+    if not session.settled and not session.isSimulated then
+        if session.wish then parts[#parts + 1] = "|cffffd24d" .. Addon:L("WISH_TAG") .. "|r" end
+        if session.passReason then parts[#parts + 1] = "|cffffffff" .. Addon:L("PASSHINT_" .. session.passReason) .. "|r" end
+        if session.upgrade ~= nil and Addon.ItemRules then parts[#parts + 1] = Addon.ItemRules:UpgradeText(session.upgrade) end
+        if session.itemID and Addon.History and Addon.History.GetItemStat then
+            local st = Addon.History:GetItemStat(session.itemID)
+            if st and st.seen > 0 then
+                parts[#parts + 1] = Addon:L("DEJA_LINE", st.seen, st.rolled, st.won)
+            end
         end
     end
+    if #parts > 0 then m.deja = table.concat(parts, "  |  ") end
 
     m.lines = {}
     m.hidden = 0
@@ -1098,7 +1203,8 @@ local function LineText(entry)
     local tagColor = ROLL_TAG_COLORS[p.rollType] or "|cffcbd5e1"
     local valStr = p.rollValue and (" " .. tostring(p.rollValue)) or ""
     local winBadge = p.isWinner and " |cff34d399[" .. Addon:L("ROLL_WINNER") .. "]|r" or ""
-    return Addon:FormatPlayerName(p.name, p.classFile) .. " - " .. tagColor .. GetRollLabel(p.rollType) .. valStr .. "|r" .. winBadge
+    local mark = entry.unusual and " |cff94a3b8(*)|r" or ""
+    return Addon:FormatPlayerName(p.name, p.classFile) .. " - " .. tagColor .. GetRollLabel(p.rollType) .. valStr .. "|r" .. mark .. winBadge
 end
 
 -- the minimized roll: icon, name and remaining time on one slim chip; the Blizzard frame has the buttons
@@ -1159,6 +1265,39 @@ local function ApplyCardFonts(card)
     for _, b in ipairs({ card.btnNeed, card.btnGreed, card.btnDE, card.btnPass }) do A:ApplyFont(b.text) end
 end
 
+-- F3: "Pass" is marked (a bright border) when a rule suggests it; only a mark, the click and the keys are the player's
+MarkPass = function(card, on)
+    local btn = card.btnPass
+    on = on and true or false
+    if (btn.passMarked or false) == on then return end
+    btn.passMarked = on
+    if btn.SetBackdropBorderColor then
+        local c = btn.baseColor
+        if on then
+            btn:SetBackdropBorderColor(1, 1, 1, 1)
+            btn:SetBackdropColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5, 0.98)
+        else
+            btn:SetBackdropBorderColor(c[1], c[2], c[3], 0.85)
+            btn:SetBackdropColor(c[1] * 0.25, c[2] * 0.25, c[3] * 0.25, 0.92)
+        end
+    end
+end
+
+-- F11: the participant lines that are shown get a line button (hover only; clicks and drags go on to the card)
+local function SyncLineButtons(card, session, model, hideResult)
+    if session.kind ~= "ITEM" or model.minimized or hideResult or Dense(session) or not Addon:GetConfig().playerTooltips then return end
+    for i, entry in ipairs(model.lines or {}) do
+        local b = card.lineBtns[i]
+        if b and entry.p and card.lines[i] and i <= (card.revealCount or 0) then
+            b.p, b.unusual = entry.p, entry.unusual
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", card.lines[i], "TOPLEFT", 0, 0)
+            b:SetPoint("BOTTOMRIGHT", card.lines[i], "BOTTOMRIGHT", 0, 0)
+            b:Show()
+        end
+    end
+end
+
 function RollStageUI:LayoutCard(card, session, model, animating)
     local cfg = Addon:GetConfig()
     ApplyCardFonts(card)
@@ -1169,6 +1308,20 @@ function RollStageUI:LayoutCard(card, session, model, animating)
     local hideResult = card.deferResult and session.kind == "ITEM"
     card.duelBtn:Hide()
     card.rivalText:Hide()
+    for _, b in ipairs(card.lineBtns) do b.p, b.unusual = nil, nil b:Hide() end
+    -- C14: the card of a wish list item has a golden border and a glow (pulsing with motion)
+    local wishNow = session.kind == "ITEM" and session.wish and not session.settled and true or false
+    if wishNow then
+        card.wishGlow:Show()
+        if Motion() then
+            if not card.wishPulse:IsPlaying() then card.wishPulse:Play() end
+        elseif card.wishPulse:IsPlaying() then
+            card.wishPulse:Stop()
+        end
+    else
+        card.wishGlow:Hide()
+        if card.wishPulse:IsPlaying() then card.wishPulse:Stop() end
+    end
 
     -- Style card backdrop (green highlight ONLY when YOU win, and not before the die has settled)
     if card.SetBackdrop then
@@ -1178,6 +1331,9 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         elseif session.kind == "DEATHROLL" and session.finished then
             card:SetBackdropColor(0.18, 0.06, 0.08, cfg.alpha or 0.94)
             card:SetBackdropBorderColor(0.92, 0.28, 0.30, 0.95)
+        elseif wishNow then
+            card:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.94)
+            card:SetBackdropBorderColor(1.0, 0.82, 0.20, 1.0)
         else
             card:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.94)
             card:SetBackdropBorderColor(theme.border[1], theme.border[2], theme.border[3], 0.92)
@@ -1247,6 +1403,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             if b.greed.show then card.btnGreed:Show() else card.btnGreed:Hide() end
             if b.de.show then card.btnDE:Show() else card.btnDE:Hide() end
             card.btnPass:Show()
+            MarkPass(card, session.passReason ~= nil)
             LayoutButtonsFull(card, width)
             if RollStageUI.armedCard == card then
                 card.btnNeed.text:SetText("|cfffbbf24" .. Addon:L("BTN_NEED_SURE") .. "|r")
@@ -1256,6 +1413,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             card.btnGreed:Hide()
             card.btnDE:Hide()
             card.btnPass:Hide()
+            MarkPass(card, false)
         end
         if not showButtons and RollStageUI.armedCard == card then
             RollStageUI:Disarm()
@@ -1328,7 +1486,10 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         card.titleText:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -padY)
         card.titleText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
 
-        if session.kind == "DEATHROLL" then
+        if session.kind == "RECAP" then
+            card.titleText:SetText("|cfffbbf24" .. Addon:L("RECAP_TITLE", session.instanceName or "?") .. "|r")
+            card.subText:SetText("")
+        elseif session.kind == "DEATHROLL" then
             card.titleText:SetText("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r (" .. tostring(session.minVal) .. "-" .. tostring(session.maxVal) .. ")")
             if session.aborted then
                 card.subText:SetText("|cff94a3b8" .. Addon:L("ROLL_DEATHROLL_ABORTED") .. "|r")
@@ -1397,6 +1558,31 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         local rolls = session.rolls or {}
         local startIdx = max(1, #rolls - 4)
         local lineIdx = 0
+        if session.kind == "RECAP" then
+            -- C4: the lines are made from the data each time, so a change of language is followed
+            for _, text in ipairs(Addon.Recap:Lines(session.recapData or { items = 0 })) do
+                if lineIdx >= 5 then break end
+                lineIdx = lineIdx + 1
+                local fs = card.lines[lineIdx]
+                fs:ClearAllPoints()
+                if lineIdx == 1 then
+                    fs:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -6)
+                else
+                    fs:SetPoint("TOPLEFT", card.lines[lineIdx - 1], "BOTTOMLEFT", 0, -2)
+                end
+                fs:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+                fs:SetText(text)
+                fs:Show()
+                fs.revealable = false
+            end
+            rolls = {}
+            local st = Addon.Recap:PostState(session)
+            card.duelBtn.text:SetText(Addon:L(st == "OK" and "RECAP_POST" or ("RECAP_" .. st)))
+            card.duelBtn:SetWidth(190)
+            card.duelBtn:SetEnabled(st == "OK")
+            card.duelBtn:Show()
+            extra = extra + 30
+        end
         for i = startIdx, #rolls do
             lineIdx = lineIdx + 1
             local r = rolls[i]
@@ -1428,6 +1614,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         card:SetSize(width, card.fullHeight)
     end
     ApplyDensity(card, session, model)
+    SyncLineButtons(card, session, model, hideResult)
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -1460,6 +1647,11 @@ function RollStageUI:AnimateCard(card, session, model, animateRollValue)
                 myCustomRoll = r.value
             end
         end
+    end
+    if session.kind == "RECAP" then
+        local best = session.recapData and session.recapData.best -- the die shows the highest roll of the run
+        dice:SetStaticState(best and best.value or "-", Addon.ROLL_COLORS.CUSTOM, 0.15)
+        return
     end
     local showVal = animateRollValue or myCustomRoll or (lastRoll and lastRoll.value) or "?"
     local dieColor = Addon.ROLL_COLORS.CUSTOM
@@ -1595,9 +1787,11 @@ function RollStageUI:ShowCard(session, animateRollValue)
     -- (the limit may be exceeded temporarily rather than losing a clickable roll)
     local maxCards = cfg.maxVisibleCards or 4
     local idx = 1
+    -- the recap never makes room by removing a card: an open roll keeps its window (C4)
+    if session.kind == "RECAP" then idx = #self.activeCards + 1 end
     while #self.activeCards >= maxCards and idx <= #self.activeCards do
         local candidate = self.activeCards[idx]
-        if IsAwaitingLocalChoice(candidate) then
+        if IsAwaitingLocalChoice(candidate) or (candidate.session and candidate.session.wish and not candidate.session.settled) then
             idx = idx + 1
         else
             tremove(self.activeCards, idx)
@@ -1612,9 +1806,44 @@ function RollStageUI:ShowCard(session, animateRollValue)
         card.fadeIn:Play()
     end
     tinsert(self.activeCards, card)
+    self:OrderForWish()
     self:ReflowCards()
     self:UpdateCombatVisibility()
     Addon:ApplyBlizzardRollFrameVisibility()
+end
+
+-- C14: cards of wish list items take the top place; the order inside both groups stays as it was. The slots that
+-- change get the same click and key pause as any other moved card (ReflowCards).
+function RollStageUI:OrderForWish()
+    local up = (Addon:GetConfig().growDirection or "DOWN") == "UP"
+    local wish, rest = {}, {}
+    for _, card in ipairs(self.activeCards) do
+        local s = card.session
+        if s and s.wish and not s.settled then wish[#wish + 1] = card else rest[#rest + 1] = card end
+    end
+    if #wish == 0 or #rest == 0 then return end
+    local first, second = wish, rest
+    if up then first, second = rest, wish end -- "top" is the far end when the stack grows upward
+    local n = 0
+    for _, card in ipairs(first) do n = n + 1 self.activeCards[n] = card end
+    for _, card in ipairs(second) do n = n + 1 self.activeCards[n] = card end
+end
+
+-- Alt-click on the icon or the title: the item goes onto the wish list or off it again
+function RollStageUI:ToggleWish(session)
+    if not session or not session.itemLink or not Addon.Wishlist then return end
+    local result = Addon.Wishlist:Toggle(session.itemLink)
+    local name = tostring(session.itemLink)
+    if result == "ADDED" then Addon:Print(Addon:L("WISH_ADDED", name))
+    elseif result == "REMOVED" then Addon:Print(Addon:L("WISH_REMOVED_UNDO", name))
+    else Addon:Print(Addon:L("WISH_ERR")) end
+    if result then
+        session.wish = Addon.Wishlist:IsWished(session.itemID) or nil
+        if session.wish and session.compactRow and not session.noCard then session.compactRow = nil end
+        self:UpdateCard(session, nil)
+        self:OrderForWish()
+        self:ReflowCards()
+    end
 end
 
 function RollStageUI:UpdateCard(session, animateRollValue)
@@ -1901,7 +2130,7 @@ function RollStageUI:CollectPassable()
     for _, card in ipairs(self.activeCards) do
         local s = card.session
         if s and card:IsShown() and card.btnPass:IsShown() and s.kind == "ITEM" and not s.isSimulated and s.rollID
-            and not s.settled and not s.localRolled and not s.minimized and IsAwaitingLocalChoice(card) then
+            and not s.wish and not s.settled and not s.localRolled and not s.minimized and IsAwaitingLocalChoice(card) then
             list[#list + 1] = card
         end
     end

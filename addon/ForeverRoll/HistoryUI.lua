@@ -155,9 +155,23 @@ local function DebtMenu(debt)
     })
 end
 
+-- C14 / C19: remove an entry of the wish list or a note (undo brings it back); nothing else happens by itself
+local function WishMenu(wish)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L("WISH_REMOVE"), action = function() Addon.Wishlist:Remove(wish.id) Addon:Print(Addon:L("HIST_DELETED_UNDO")) end },
+    })
+end
+
+local function NoteMenu(note)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L("NOTE_DELETE"), action = function() Addon.Notes:Delete(note.key) Addon:Print(Addon:L("HIST_DELETED_UNDO")) end },
+    })
+end
+
 local function LeftRowMouseUp(row, button)
     if button ~= "RightButton" then return end
-    if row.run then RunMenu(row.run) elseif row.debt then DebtMenu(row.debt) end
+    if row.run then RunMenu(row.run) elseif row.debt then DebtMenu(row.debt)
+    elseif row.wish then WishMenu(row.wish) elseif row.note then NoteMenu(row.note) end
 end
 
 local function RightRowMouseUp(row, button)
@@ -177,11 +191,18 @@ local function LeftRowClick(row)
     elseif row.debt then
         HistoryUI.selectedDebtId = row.debt.id
         HistoryUI:Refresh()
+    elseif row.wish then
+        HistoryUI.selectedListKey = "w" .. tostring(row.wish.id)
+        HistoryUI:Refresh()
+    elseif row.note then
+        HistoryUI.selectedListKey = "n" .. tostring(row.note.key)
+        HistoryUI:Refresh()
     end
 end
 
 local function ResetRow(row)
     row.run, row.entry, row.cr, row.roll, row.index, row.debt = nil, nil, nil, nil, nil, nil
+    row.wish, row.note = nil, nil
     row:Hide()
 end
 
@@ -237,7 +258,17 @@ local function HideTooltip()
 end
 
 local function ItemIconClick(self)
-    if self.itemLink and HandleModifiedItemClick then
+    if not self.itemLink then return end
+    if IsAltKeyDown and IsAltKeyDown() and Addon.Wishlist then
+        -- C14: Alt-click on an item of the history puts it on the wish list or takes it off
+        local result = Addon.Wishlist:Toggle(self.itemLink)
+        local name = tostring(self.itemLink)
+        if result == "ADDED" then Addon:Print(Addon:L("WISH_ADDED", name))
+        elseif result == "REMOVED" then Addon:Print(Addon:L("WISH_REMOVED_UNDO", name))
+        else Addon:Print(Addon:L("WISH_ERR")) end
+        return
+    end
+    if HandleModifiedItemClick then
         HandleModifiedItemClick(self.itemLink)
     end
 end
@@ -442,6 +473,16 @@ function HistoryUI:BindLeftWindow()
                 SetRowColors(row, run.id == self.selectedRunId)
                 row.title:SetText((run.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (run.instanceName or Addon:L("HIST_OPEN_WORLD")))
                 row.sub:SetText(RunSubText(run, e.hits))
+            elseif e.wish then
+                row.wish = e.wish
+                SetRowColors(row, self.selectedListKey == "w" .. tostring(e.wish.id))
+                row.title:SetText("|cffffd24d" .. Addon.Wishlist:Describe(e.wish) .. "|r")
+                row.sub:SetText(Addon:L("LIST_WISH") .. "  |  " .. HistoryUI.FormatWhen(e.wish.addedAt))
+            elseif e.note then
+                row.note = e.note
+                SetRowColors(row, self.selectedListKey == "n" .. tostring(e.note.key))
+                row.title:SetText("|cff93c5fd" .. tostring(e.note.entry.name or "?") .. "|r")
+                row.sub:SetText(Addon:L("LIST_NOTE") .. "  |  " .. HistoryUI.FormatWhen(e.note.entry.createdAt))
             elseif e.debt then
                 local d = e.debt
                 row.debt = d
@@ -641,8 +682,8 @@ end
 
 -- the active tab is highlighted (and its label coloured, so it also reads on clients without LockHighlight)
 function HistoryUI:UpdateTabs()
-    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats, DEBTS = self.tabDebts }
-    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS", DEBTS = "HIST_TAB_DEBTS" }
+    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats, DEBTS = self.tabDebts, WISH = self.tabWish }
+    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS", DEBTS = "HIST_TAB_DEBTS", WISH = "HIST_TAB_WISH" }
     for key, btn in pairs(tabs) do
         local active = key == self.activeTab
         if active and btn.LockHighlight then btn:LockHighlight() elseif btn.UnlockHighlight then btn:UnlockHighlight() end
@@ -679,6 +720,14 @@ function HistoryUI:Refresh()
         self:RenderStats()
         return
     end
+    if self.activeTab == "WISH" then
+        self.rightView:Hide()
+        self.rightBar:Hide()
+        self.filterBar:Hide()
+        self.leftView:Show()
+        self:RenderWishTab()
+        return
+    end
     if self.activeTab == "DEBTS" then
         self.rightView:Hide()
         self.rightBar:Hide()
@@ -711,6 +760,31 @@ local function EmptyBoth(self, textKey)
     self:BindLeftWindow()
     self:BindRightWindow()
     self.emptyText:SetText(Addon:L(textKey))
+    self.emptyText:Show()
+end
+
+-- C14 / C19: the wish list of this character and the notes about players (own data, nothing here is removed by itself)
+function HistoryUI:RenderWishTab()
+    local list = {}
+    for _, w in ipairs(Addon.Wishlist:List()) do list[#list + 1] = { wish = w } end
+    for _, n in ipairs(Addon.Notes:List()) do list[#list + 1] = { note = n } end
+    self.leftList, self.rightList, self.rightTotal = list, {}, 4
+    self.rightRun, self.rightCustom = nil, nil
+    self:BindLeftWindow()
+    self:BindRightWindow()
+    self.emptyText:ClearAllPoints()
+    self.emptyText:SetPoint("CENTER", self.rightView, "CENTER", 0, 0)
+    local text = Addon:L(#list == 0 and "LIST_EMPTY" or "LIST_HINT")
+    for _, e in ipairs(list) do
+        if e.wish and self.selectedListKey == "w" .. tostring(e.wish.id) then
+            text = (e.wish.link or Addon.Wishlist:Describe(e.wish)) .. "\n\n" .. text
+            break
+        elseif e.note and self.selectedListKey == "n" .. tostring(e.note.key) then
+            text = tostring(e.note.entry.name or "?") .. ": " .. tostring(e.note.entry.text or "") .. "\n\n" .. text
+            break
+        end
+    end
+    self.emptyText:SetText(text)
     self.emptyText:Show()
 end
 
@@ -1001,9 +1075,9 @@ function HistoryUI:Initialize()
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -6, -6)
 
-    local function MakeTab(x, text, tabKey)
+    local function MakeTab(x, w, text, tabKey)
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(108, 24)
+        b:SetSize(w, 24)
         b:SetPoint("TOPLEFT", f, "TOPLEFT", x, -44)
         b:SetText(text)
         b:SetScript("OnClick", function()
@@ -1013,10 +1087,11 @@ function HistoryUI:Initialize()
         end)
         return b
     end
-    self.tabRuns = MakeTab(16, Addon:L("HIST_TAB_RUNS"), "RUNS")
-    self.tabCustom = MakeTab(126, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
-    self.tabStats = MakeTab(236, Addon:L("HIST_TAB_STATS"), "STATS")
-    self.tabDebts = MakeTab(346, Addon:L("HIST_TAB_DEBTS"), "DEBTS")
+    self.tabRuns = MakeTab(16, 98, Addon:L("HIST_TAB_RUNS"), "RUNS")
+    self.tabCustom = MakeTab(116, 84, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
+    self.tabStats = MakeTab(202, 90, Addon:L("HIST_TAB_STATS"), "STATS")
+    self.tabDebts = MakeTab(294, 76, Addon:L("HIST_TAB_DEBTS"), "DEBTS")
+    self.tabWish = MakeTab(372, 84, Addon:L("HIST_TAB_WISH"), "WISH")
 
     local undoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     undoBtn:SetSize(210, 24)

@@ -114,10 +114,17 @@ local DEFAULT_CONFIG = {
     showItemPrice = true,     -- auction value from an installed price addon (optional)
     showRivalLine = true, -- C7: the record against the opponent on a Deathroll card
     showPassAllButton = true, -- one click passes all open rolls on screen
+    wishlistEnabled = true,   -- C14: a roll for an item of the wish list gets a golden card, a sound and the top place
+    showUpgradeHint = true,   -- C15: item level against the equipped piece on the card
+    passHints = false,        -- F3: "Pass" is marked when a rule says so (the click stays yours)
+    classHints = false,       -- C3: a neutral mark at a Need roll the class does not usually make (local only)
+    showRecap = true,         -- C4: the run recap card after leaving an instance
+    playerTooltips = true,    -- F11: a tooltip on the participant lines
+    groupJoinHint = true,     -- C19: "played with X before" when somebody joins the group (once per player and group)
     customAccent = { 0.20, 0.84, 0.56 }, -- E6: the accent of the "Custom" theme (r, g, b)
     fontScale = 100,    -- E5: 80-140 (percent)
     fontFace = "DEFAULT", -- E4: DEFAULT (the client font) or the name of a LibSharedMedia font (only read when present)
-    soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT" }, -- E8
+    soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT", WISH = "DEFAULT" }, -- E8
     colorblind = false,  -- E7: blue/yellow/purple plus symbols; a win is not shown by green alone
     retainDays = 0,        -- E18: runs older than this many days are removed (0 = never; a removal can be undone)
     keepEpicWins = true,   -- E18: runs with an epic win of yours are never removed automatically
@@ -161,7 +168,9 @@ end
 Addon.DEFAULT_PROFILE = "Default"
 
 local charKeyCache
-local function CharKey()
+local CharKey
+function Addon:GetCharKey() return CharKey() end
+function CharKey()
     if charKeyCache then return charKeyCache end
     -- the full name: on Forever two characters can share the first name
     local name = Addon.GetUnitNameSafe and Addon:GetUnitNameSafe("player")
@@ -281,6 +290,13 @@ function Addon:EnsureDB()
     end
     if type(ForeverRollDB.ledger) ~= "table" then
         ForeverRollDB.ledger = {} -- C6: debts between players (notes only), never pruned by the history limits
+    end
+    -- C14 / C19: like the debt book these are the player's own data, not history: no limit, no prune, no "clear history"
+    if type(ForeverRollDB.wishlist) ~= "table" then
+        ForeverRollDB.wishlist = {} -- [character key] = { [itemID] = { id, name, link, addedAt } }
+    end
+    if type(ForeverRollDB.notes) ~= "table" then
+        ForeverRollDB.notes = {} -- [player key] = { name, text, createdAt }
     end
 
     local cfg = ForeverRollDB.config
@@ -646,7 +662,7 @@ end
 -- Only SOUNDKIT names that exist in both clients. isOwn: the roll belongs to the local player.
 -- At most one sound per SOUND_GAP seconds: inside that window only a more important sound gets through.
 local SOUND_GAP = 0.5
-local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NEWROLL = 1 }
+local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NEWROLL = 1, WISH = 2 }
 local lastSoundAt, lastSoundPrio = -100, 0
 
 -- E8: sounds the player can pick per event (all SOUNDKIT keys exist on both clients)
@@ -685,6 +701,8 @@ local function ResolveSound(kind, cfg, ignoreSwitches)
         return (sk and sk.ACHIEVEMENT_MENU_OPEN) or 13832
     elseif kind == "FAIL1" and (on or cfg.soundOnFail1) then
         return (sk and sk.IG_QUEST_LOG_ABANDON_QUEST) or 846
+    elseif kind == "WISH" then
+        return (sk and sk.READY_CHECK) or 8960 -- C14: its own tone, it replaces the "new roll" tone
     elseif kind == "ROLL" then
         return (sk and sk.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
     elseif kind == "NEWROLL" and (on or cfg.soundNewRoll) then
@@ -1088,6 +1106,10 @@ local function HandleSlashCommand(rawMsg)
         HandleDuelSlash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "debt" or msg:sub(1, 5) == "debt " then
         HandleDebtSlash(strtrim(rawMsg or ""):sub(5))
+    elseif msg == "wish" or msg:sub(1, 5) == "wish " then
+        Addon.Wishlist:Slash(strtrim(rawMsg or ""):sub(5))
+    elseif msg == "note" or msg:sub(1, 5) == "note " then
+        Addon.Notes:Slash(strtrim(rawMsg or ""):sub(5))
     elseif msg == "last" then
         if Addon.RollStageUI then Addon.RollStageUI:RestoreLastCard() end
     else
@@ -1103,6 +1125,8 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_PROFILE"))
         Addon:Print(Addon:L("HELP_DUEL"))
         Addon:Print(Addon:L("HELP_DEBT"))
+        Addon:Print(Addon:L("HELP_WISH"))
+        Addon:Print(Addon:L("HELP_NOTE"))
         Addon:Print(Addon:L("HELP_UNDO"))
         Addon:Print(Addon:L("HELP_EXPORT"))
         Addon:Print(Addon:L("HELP_ALIASES"))
