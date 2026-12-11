@@ -10,8 +10,11 @@
 Locales.lua
 Compat.lua
 Core.lua
+Migration.lua
+Integration.lua
 History.lua
 PartyTracker.lua
+LootSource.lua
 RollEngine.lua
 DiceWidget.lua
 RollStageUI.lua

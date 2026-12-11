@@ -288,6 +288,7 @@ function RollStageUI:ReleaseCard(card)
     card.timerElapsed = nil
     card.lastShownSec = nil
     card.slotOffset = nil
+    card.slotCol = nil
     card.clickLockUntil = nil
     card:Hide()
 end
@@ -411,6 +412,92 @@ local function CardTimerOnUpdate(self, elapsed)
         self.lastShownSec = sec
         self.subText:SetText("|cffcbd5e1" .. Addon:L("ROLL_SECONDS_LEFT", sec) .. "|r")
     end
+end
+
+-- Overflow mode: one slim row per card (icon, name, buttons or result) so that every open card stays on screen.
+local CONDENSED_HEIGHT = 30
+
+local function RestoreFullLayout(card)
+    card.condensedApplied = false
+    card.iconBtn:SetSize(38, 38)
+    card.iconBtn:ClearAllPoints()
+    card.iconBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -10)
+    card.subText:ClearAllPoints()
+    card.subText:SetPoint("TOPLEFT", card.titleText, "BOTTOMLEFT", 0, -3)
+    card.subText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
+    card.subText:Show()
+    card.timerBg:ClearAllPoints()
+    card.timerBg:SetPoint("TOPLEFT", card.subText, "BOTTOMLEFT", 0, -4)
+    card.timerBg:SetHeight(4)
+    card.timerFill:SetHeight(4)
+    card.btnNeed:ClearAllPoints()
+    card.btnNeed:SetPoint("TOPLEFT", card.iconBtn, "BOTTOMLEFT", 0, -8)
+    card.btnGreed:ClearAllPoints()
+    card.btnGreed:SetPoint("LEFT", card.btnNeed, "RIGHT", 4, 0)
+    card.btnDE:ClearAllPoints()
+    card.btnDE:SetPoint("LEFT", card.btnGreed, "RIGHT", 4, 0)
+    card.btnPass:ClearAllPoints()
+    card.btnPass:SetPoint("LEFT", card.btnDE, "RIGHT", 4, 0)
+    card.dice:Show()
+    card.closeBtn:ClearAllPoints()
+    card.closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -5, -5)
+end
+
+local function ApplyDensity(card, session)
+    if not RollStageUI.condensed then
+        if card.condensedApplied then
+            RestoreFullLayout(card)
+        end
+        return
+    end
+    card.condensedApplied = true
+    local width = Addon:GetConfig().cardWidth or 360
+    card:SetSize(width, CONDENSED_HEIGHT)
+    for i = 1, #card.lines do
+        card.lines[i]:Hide()
+    end
+    card.dice:Hide()
+    card.closeBtn:ClearAllPoints()
+    card.closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -4, -7)
+
+    local isItem = session.kind == "ITEM"
+    local left = 8
+    if isItem then
+        card.iconBtn:Show()
+        card.iconBtn:SetSize(22, 22)
+        card.iconBtn:ClearAllPoints()
+        card.iconBtn:SetPoint("LEFT", card, "LEFT", 6, 0)
+        left = 34
+    else
+        card.iconBtn:Hide()
+    end
+    card.titleText:ClearAllPoints()
+    card.titleText:SetPoint("LEFT", card, "LEFT", left, 0)
+
+    card.subText:ClearAllPoints()
+    if isItem and card.btnNeed:IsShown() then
+        local btns = { card.btnNeed, card.btnGreed, card.btnDE, card.btnPass }
+        for _, b in ipairs(btns) do
+            b:SetSize(46, 22)
+        end
+        card.btnPass:ClearAllPoints()
+        card.btnPass:SetPoint("RIGHT", card, "RIGHT", -24, 0)
+        for i = 3, 1, -1 do
+            btns[i]:ClearAllPoints()
+            btns[i]:SetPoint("RIGHT", btns[i + 1], "LEFT", -3, 0)
+        end
+        card.titleText:SetPoint("RIGHT", card.btnNeed, "LEFT", -6, 0)
+        card.subText:Hide()
+    else
+        card.titleText:SetPoint("RIGHT", card, "CENTER", 30, 0)
+        card.subText:SetPoint("LEFT", card, "CENTER", 36, 0)
+        card.subText:SetPoint("RIGHT", card, "RIGHT", -24, 0)
+        card.subText:Show()
+    end
+    card.timerBg:ClearAllPoints()
+    card.timerBg:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 6, 3)
+    card.timerBg:SetSize(width - 12, 2)
+    card.timerFill:SetHeight(2)
 end
 
 function RollStageUI:PopulateCard(card, session, animateRollValue)
@@ -582,7 +669,8 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
 
         local baseH = showButtons and 84 or 62
         local listH = lineCount > 0 and (lineCount * 14 + 8) or 0
-        card:SetSize(width, max(76, baseH + listH + (compact and 0 or 6)))
+        card.fullHeight = max(76, baseH + listH + (compact and 0 or 6))
+        card:SetSize(width, card.fullHeight)
 
     else
         -- CUSTOM or DEATHROLL card
@@ -676,11 +764,16 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
             card.lines[i]:Hide()
         end
 
-        card:SetSize(width, max(78, 52 + lineIdx * 14 + (compact and 0 or 8)))
+        card.fullHeight = max(78, 52 + lineIdx * 14 + (compact and 0 or 8))
+        card:SetSize(width, card.fullHeight)
     end
+    ApplyDensity(card, session)
 end
 
 function RollStageUI:ShowCard(session, animateRollValue)
+    if session.kind == "ITEM" and Addon:ItemCardsSuppressed() then
+        return -- FlareUI's window offers the roll; history and counters still run
+    end
     if not self.anchor then self:Initialize() end
     local cfg = Addon:GetConfig()
     local existing = self:FindActiveCard(session.id)
@@ -716,6 +809,9 @@ function RollStageUI:ShowCard(session, animateRollValue)
 end
 
 function RollStageUI:UpdateCard(session, animateRollValue)
+    if session.kind == "ITEM" and Addon:ItemCardsSuppressed() then
+        return
+    end
     local card = self:FindActiveCard(session.id)
     if card then
         self:PopulateCard(card, session, animateRollValue)
@@ -760,39 +856,107 @@ local function StageOnUpdate(anchor, elapsed)
     end
 end
 
--- Every card hangs on the anchor at its own offset. Normally the stack is compact. While the mouse is
--- on the stage placed cards keep their slot (never move up) and new cards are appended below them.
+-- Free room around the anchor in anchor units: along the growth direction, and to the right / left
+function RollStageUI:MeasureSpace(up)
+    local anchor = self.anchor
+    local bottom, top, left, right = anchor:GetBottom(), anchor:GetTop(), anchor:GetLeft(), anchor:GetRight()
+    if not (bottom and top and left and right and UIParent) then
+        return nil
+    end
+    local es = anchor:GetEffectiveScale()
+    if not es or es <= 0 then
+        return nil
+    end
+    local screenH = UIParent:GetHeight() * UIParent:GetEffectiveScale() / es
+    local screenW = UIParent:GetWidth() * UIParent:GetEffectiveScale() / es
+    return up and (screenH - top) or bottom, screenW - right, left
+end
+
+local COLUMN_GAP = 8
+
+-- Every card hangs on the anchor at its own (column, offset). Normally the stack is compact. While the
+-- mouse is on the stage placed cards keep their slot (never move up) and new cards are appended after
+-- them. A stack that does not fit the screen switches to slim rows and then to further columns.
 function RollStageUI:ReflowCards()
     if not self.anchor then return end
     local cfg = Addon:GetConfig()
     local up = (cfg.growDirection or "DOWN") == "UP"
     local gap = cfg.compactMode and 4 or 8
+    local width = cfg.cardWidth or 360
     local paused = self:IsMouseOnStage()
-    local compactCursor, cursor = 0, 0
+    local room, roomRight, roomLeft = self:MeasureSpace(up)
+
+    if room then
+        local fullSum = 0
+        for _, card in ipairs(self.activeCards) do
+            fullSum = fullSum + (card.fullHeight or card:GetHeight() or 0) + gap
+        end
+        local want = fullSum + gap > room
+        if want ~= (self.condensed and true or false) and (want or not paused) then
+            self.condensed = want
+            -- the rows change their height, so the buttons move inside EVERY card (also those whose slot stays)
+            local lockUntil = GetTime() + CLICK_LOCK_SECONDS
+            for _, card in ipairs(self.activeCards) do
+                if card.session then
+                    self:PopulateCard(card, card.session, nil)
+                    if card:IsShown() then
+                        card.clickLockUntil = lockUntil
+                    end
+                end
+            end
+        end
+    end
+
+    local rowGap = self.condensed and 2 or gap
+    -- columns go to the side with more room first and continue on the other side when that is full
+    local step = width + COLUMN_GAP
+    local nRight = roomRight and (1 + floor(max(0, roomRight) / step)) or 99
+    local nLeft = roomLeft and (1 + floor(max(0, roomLeft) / step)) or 99
+    local firstSide = (roomRight and roomLeft and roomRight < roomLeft and roomRight < step) and -1 or 1
+    local nFirst, nSecond = nRight, nLeft
+    if firstSide == -1 then nFirst, nSecond = nLeft, nRight end
+    local function ColumnX(c)
+        if c < nFirst then
+            return firstSide * c * step
+        end
+        return -firstSide * (c - nFirst + 1) * step
+    end
+    local limit = room and (room - gap) or nil
+
+    -- compact positions (what the stack would be without the pause) and the positions really used
+    local cCol, cOff = 0, 0
+    local col, off = 0, 0
     local deferred = false
     local now = GetTime()
 
     for _, card in ipairs(self.activeCards) do
         local h = card:GetHeight() or 0
-        local offset = cursor
-        if paused and card.slotOffset and card.slotOffset > cursor then
-            offset = card.slotOffset
+        if limit and cOff > 0 and cOff + h > limit then
+            cCol, cOff = cCol + 1, 0
         end
-        if offset ~= compactCursor then
+        local wantCol, wantOff = col, off
+        if paused and card.slotOffset and (card.slotCol or 0) * 1e6 + card.slotOffset > col * 1e6 + off then
+            wantCol, wantOff = card.slotCol or 0, card.slotOffset
+        end
+        if limit and wantOff > 0 and wantOff + h > limit then
+            wantCol, wantOff = wantCol + 1, 0
+        end
+        if wantCol ~= cCol or wantOff ~= cOff then
             deferred = true
         end
-        if card.slotOffset and card.slotOffset ~= offset and card:IsShown() then
+        if card.slotOffset and (card.slotOffset ~= wantOff or (card.slotCol or 0) ~= wantCol) and card:IsShown() then
             card.clickLockUntil = now + CLICK_LOCK_SECONDS
         end
-        card.slotOffset = offset
+        card.slotCol, card.slotOffset = wantCol, wantOff
         card:ClearAllPoints()
+        local x = ColumnX(wantCol)
         if up then
-            card:SetPoint("BOTTOMLEFT", self.anchor, "TOPLEFT", 0, gap + offset)
+            card:SetPoint("BOTTOMLEFT", self.anchor, "TOPLEFT", x, gap + wantOff)
         else
-            card:SetPoint("TOPLEFT", self.anchor, "BOTTOMLEFT", 0, -gap - offset)
+            card:SetPoint("TOPLEFT", self.anchor, "BOTTOMLEFT", x, -gap - wantOff)
         end
-        cursor = offset + h + gap
-        compactCursor = compactCursor + h + gap
+        col, off = wantCol, wantOff + h + rowGap
+        cOff = cOff + h + rowGap
     end
 
     if deferred then

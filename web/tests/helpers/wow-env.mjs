@@ -173,6 +173,11 @@ export function createWowEnv({ client, locale, blizzLast = false, savedVariables
     lua.lua_pushstring(L, to_luastring(v));
     lua.lua_setglobal(L, to_luastring(k));
   }
+  // the client's own lists: events (Events.lua), global API names (GlobalAPI.lua), SOUNDKIT keys
+  for (const [global, file] of [["KNOWN_EVENTS", "events"], ["KNOWN_API", "globalapi"], ["KNOWN_SOUNDKIT", "soundkit"]]) {
+    const names = JSON.parse(fs.readFileSync(path.join(FIXTURES, `${file}.${client}.json`), "utf8"));
+    env.run(`${global} = {} for _, n in ipairs({ ${names.map((n) => JSON.stringify(n)).join(",")} }) do ${global}[n] = true end`, global);
+  }
   // 2. mock, SavedVariables, addon files in TOC order
   env.run(fs.readFileSync(MOCK), "wow-mock.lua");
   if (savedVariables) env.run(`ForeverRollDB = ${savedVariables}`, "savedVariables");

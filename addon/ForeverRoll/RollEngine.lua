@@ -1,6 +1,6 @@
 local _, Addon = ...
 
-local tinsert, tremove, sort = table.insert, table.remove, table.sort
+local tinsert, tremove, sort, concat = table.insert, table.remove, table.sort, table.concat
 local pairs, ipairs, tonumber, tostring, type, pcall = pairs, ipairs, tonumber, tostring, type, pcall
 local gsub, match, find, format = string.gsub, string.match, string.find, string.format
 local time = time
@@ -101,6 +101,8 @@ local PATTERNS = { LINES = {} }
 
 local function InitPatterns()
     PATTERNS.RANDOM_ROLL = CompileGlobalString(RANDOM_ROLL_RESULT)
+    -- there is no event for an instance reset: the client only says it in the system chat
+    PATTERNS.INSTANCE_RESET = CompileGlobalString(INSTANCE_RESET_SUCCESS)
 
     local lines = {}
     local function add(gs, kind, rollType, selfPlayer)
@@ -197,11 +199,23 @@ local function FindOrAddParticipant(session, playerName)
     return p
 end
 
-local function FindSessionByItemLink(itemLink)
+local function FindSessionByItemLink(itemLink, lootID)
     if not itemLink then
         return nil
     end
     local targetID = Addon:GetItemIDFromLink(itemLink)
+
+    -- Era: the |HlootHistory:rollID| link names the roll exactly (two identical items stay apart).
+    -- On Forever the number is the encounter id and says nothing about the roll.
+    if lootID and Addon.LootSource and not Addon.LootSource:IsForever() then
+        for i = #RollEngine.recentItemSessions, 1, -1 do
+            local s = RollEngine.recentItemSessions[i]
+            if s.rollID == lootID and not s.isSimulated and (s.itemLink == itemLink or (targetID and s.itemID == targetID))
+                and (Now() - (s.startedAt or 0)) < 180 then
+                return s
+            end
+        end
+    end
 
     -- Prefer active non-settled session first
     for _, session in pairs(RollEngine.activeItemRolls) do
@@ -249,19 +263,70 @@ function RollEngine:CastLootRoll(rollID, rollChoice)
     end
 end
 
+-- what history and badges were last built from: a change means the entry and the counters are stale
+local function ParticipantSignature(session)
+    local parts = {}
+    for i, p in ipairs(session.participants or {}) do
+        parts[i] = (p.name or "") .. ":" .. tostring(p.rollType) .. ":" .. tostring(p.rollValue) .. ":" .. (p.isWinner and "w" or "")
+    end
+    sort(parts)
+    return concat(parts, "|") .. "#" .. tostring(session.winner) .. tostring(session.outcome)
+end
+
+-- A settled roll got new participant data (late chat lines, the history API after the WON line).
+-- History entry, counters and card follow; no sound, no second settle, nothing is counted twice
+-- (RecordItemRoll overwrites its entry, RecordItemRollResult takes back its earlier contribution).
+function RollEngine:RefreshSettled(session)
+    if not session or not session.settled or session.isSimulated then
+        return
+    end
+    local sig = ParticipantSignature(session)
+    if sig == session.recordedSig then
+        return
+    end
+    session.recordedSig = sig
+    if Addon.RollStageUI then
+        Addon.RollStageUI:UpdateCard(session, nil)
+    end
+    if Addon.History then
+        Addon.History:RecordItemRoll(session)
+    end
+    if Addon.PartyTracker then
+        Addon.PartyTracker:RecordItemRollResult(session)
+    end
+end
+
 -- Settles a roll. `inferred` marks a guess made without a result line; a real result may replace it
 -- later (an "all passed" guess can turn into a win, a guessed winner into the real one).
-function RollEngine:SettleItemSession(session, outcome, winnerName, winType, winRoll, inferred)
+-- `fromAPI`: the result comes from the loot history API. It wins over chat lines (also over a guess)
+-- and an identical result that arrives twice changes nothing.
+function RollEngine:SettleItemSession(session, outcome, winnerName, winType, winRoll, inferred, fromAPI)
     if not session then
         return
     end
     if session.settled then
+        if session.settledByAPI and not fromAPI then
+            self:RefreshSettled(session)
+            return
+        end
         local replacesGuess = session.inferred and not inferred
         local passedToWon = session.outcome == "ALL_PASSED" and outcome == "WON"
-        if not (replacesGuess or passedToWon) then
+        local apiDiffers = false
+        if fromAPI then
+            local sameWinner = (session.winner == nil and winnerName == nil)
+                or (session.winner ~= nil and winnerName ~= nil and Addon:NormalizePlayerKey(session.winner) == Addon:NormalizePlayerKey(winnerName))
+            apiDiffers = session.inferred or session.outcome ~= (outcome or "WON") or not sameWinner
+                or (winRoll ~= nil and session.winRoll ~= winRoll)
+            if not apiDiffers then
+                session.settledByAPI = true
+            end
+        end
+        if not (replacesGuess or passedToWon or apiDiffers) then
+            self:RefreshSettled(session)
             return
         end
     end
+    session.settledByAPI = fromAPI and true or nil
     session.settled = true
     session.settledAt = Now()
     session.outcome = outcome or "WON"
@@ -311,6 +376,7 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
     if Addon.PartyTracker then
         Addon.PartyTracker:RecordItemRollResult(session)
     end
+    session.recordedSig = ParticipantSignature(session)
 end
 
 function RollEngine:FindSessionByRollID(rollID)
@@ -354,6 +420,18 @@ function RollEngine:CountOpenRolls()
     return open, covered, handed
 end
 
+-- ids of the open (unsettled) real rolls, ascending
+function RollEngine:ListOpenRolls()
+    local ids = {}
+    for rollID, session in pairs(self.activeItemRolls) do
+        if not session.settled and not session.isSimulated then
+            ids[#ids + 1] = rollID
+        end
+    end
+    sort(ids)
+    return ids
+end
+
 -- best candidate by choice (Need > Greed > Disenchant), then by roll
 local ROLL_PRIORITY = { NEED = 3, GREED = 2, DE = 1, PASS = 0 }
 local function FindBestParticipant(session)
@@ -370,12 +448,16 @@ local function FindBestParticipant(session)
     return best
 end
 
-function RollEngine:OnStartLootRoll(rollID, rollTime)
+-- rollTime: milliseconds left; totalTime (only when a roll is picked up again after /reload): full duration
+function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     if type(rollID) ~= "number" then
         return
     end
     if type(rollTime) ~= "number" then
         rollTime = nil
+    end
+    if type(totalTime) ~= "number" or totalTime < (rollTime or 0) then
+        totalTime = rollTime
     end
     local cfg = Addon:GetConfig()
     if not Addon:IsContextAllowed() or not cfg.showItemRolls then
@@ -392,9 +474,10 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
         id = "item_" .. tostring(rollID) .. "_" .. tostring(Now()),
         kind = "ITEM",
         rollID = rollID,
-        rollTime = (rollTime or 60000) / 1000,
+        rollTime = (totalTime or 60000) / 1000,
         startedAt = Now(),
         expiresAt = (GetTime and GetTime() or 0) + ((rollTime or 60000) / 1000),
+        restored = totalTime ~= nil and totalTime ~= rollTime or nil,
         itemLink = itemLink or ("[" .. (name or "Item") .. "]"),
         itemName = name or "Unknown Item",
         itemID = Addon:GetItemIDFromLink(itemLink),
@@ -426,7 +509,7 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
 
     -- Safe fallback cleanup only well after the roll timer expires; what it saves is a guess
     if C_Timer and C_Timer.After then
-        C_Timer.After((session.rollTime or 60) + 20, function()
+        C_Timer.After(((rollTime or 60000) / 1000) + 20, function()
             if not session.settled then
                 local best = FindBestParticipant(session)
                 if best then
@@ -439,6 +522,38 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
                 self.activeItemRolls[rollID] = nil
             end
         end)
+    end
+end
+
+-- After /reload the client still lists the running rolls and Blizzard reopens its frames, but no
+-- START_LOOT_ROLL comes again. Rolls this addon already knows (also decided ones) are left alone, so a
+-- normal zone change adds nothing.
+function RollEngine:RecoverOpenRolls()
+    if not GetActiveLootRollIDs then
+        return
+    end
+    local ok, ids = pcall(GetActiveLootRollIDs)
+    if not ok or type(ids) ~= "table" then
+        return
+    end
+    local restored = false
+    for _, id in ipairs(ids) do
+        id = SafeRead(id)
+        if type(id) == "number" and not self.activeItemRolls[id] and not self:FindSessionByRollID(id) then
+            local left = GetLootRollTimeLeft and GetLootRollTimeLeft(id)
+            if type(left) == "number" and left > 0 then
+                local total = C_Loot and C_Loot.GetLootRollDuration and C_Loot.GetLootRollDuration(id)
+                -- Era has no duration call: assume the longest usual roll time, never less than what is left
+                if type(total) ~= "number" then
+                    total = math.max(left, 60000)
+                end
+                self:OnStartLootRoll(id, left, total)
+                restored = true
+            end
+        end
+    end
+    if restored and Addon.LootSource then
+        Addon.LootSource:Rescan() -- the history knows whether the player already chose
     end
 end
 
@@ -471,48 +586,88 @@ function RollEngine:OnConfirmLootRoll(rollID, rollType)
     end
 end
 
+-- Records one player's roll; returns true when the value is new (sounds and the die animation follow that,
+-- so a chat line and the history API reporting the same roll act once).
+function RollEngine:ApplyRoll(session, player, rollType, value)
+    local p = FindOrAddParticipant(session, player)
+    local isNew = value ~= nil and p.rollValue ~= value
+    if rollType then p.rollType = rollType end
+    if value ~= nil then p.rollValue = value end
+    local isMe = Addon:IsLocalPlayer(player)
+    if isMe then
+        session.localRolled = true
+    end
+    if isNew then
+        if value == 100 then Addon:PlayRollSound("CRIT100", isMe) end
+        if value == 1 then Addon:PlayRollSound("FAIL1", isMe) end
+    end
+    return isNew, isMe, p
+end
+
 function RollEngine:HandleLootLine(entry, cap)
     local isSelf = entry.selfPlayer
     local player = isSelf and Addon:GetPlayerName() or cap.player
 
     if entry.kind == "ALL_PASSED" then
-        local session = FindSessionByItemLink(cap.item)
+        local session = FindSessionByItemLink(cap.item, cap.lootID)
         if session then
             self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil)
         end
     elseif entry.kind == "WON" then
-        local session = FindSessionByItemLink(cap.item)
+        local session = FindSessionByItemLink(cap.item, cap.lootID)
         if session and player then
             self:SettleItemSession(session, "WON", player, entry.rollType, cap.roll)
         end
     elseif entry.kind == "ROLLED" then
-        local session = FindSessionByItemLink(cap.item)
+        local session = FindSessionByItemLink(cap.item, cap.lootID)
         if session and player then
-            local p = FindOrAddParticipant(session, player)
-            p.rollType = entry.rollType
-            p.rollValue = cap.roll
-            local isMe = Addon:IsLocalPlayer(player)
-            if isMe then
-                session.localRolled = true
-            end
-            if cap.roll == 100 then Addon:PlayRollSound("CRIT100", isMe) end
-            if cap.roll == 1 then Addon:PlayRollSound("FAIL1", isMe) end
-            if Addon.RollStageUI then
-                Addon.RollStageUI:UpdateCard(session, isMe and cap.roll or nil)
+            local isNew, isMe = self:ApplyRoll(session, player, entry.rollType, cap.roll)
+            if session.settled then
+                self:RefreshSettled(session)
+            elseif Addon.RollStageUI then
+                Addon.RollStageUI:UpdateCard(session, (isMe and isNew) and cap.roll or nil)
             end
         end
     elseif entry.kind == "CHOICE" then
-        local session = FindSessionByItemLink(cap.item)
+        local session = FindSessionByItemLink(cap.item, cap.lootID)
         if session and player then
             local p = FindOrAddParticipant(session, player)
             p.rollType = entry.rollType
             if Addon:IsLocalPlayer(player) then
                 session.localRolled = true
             end
-            if Addon.RollStageUI then
+            if session.settled then
+                self:RefreshSettled(session)
+            elseif Addon.RollStageUI then
                 Addon.RollStageUI:UpdateCard(session, nil)
             end
         end
+    end
+end
+
+-- Result of a roll as the loot history API reports it. entries: { name, class, rollType, roll, isWinner }.
+-- The API has priority over chat lines; applying the same data again changes nothing.
+function RollEngine:ApplyHistoryResult(session, entries, done, allPassed)
+    if not session or session.isSimulated then
+        return
+    end
+    local winnerEntry, animate = nil, nil
+    for _, e in ipairs(entries) do
+        if e.name and e.name ~= "" and (e.rollType or e.roll) then
+            local isNew, isMe, p = self:ApplyRoll(session, e.name, e.rollType, e.roll)
+            if e.class and not p.classFile then p.classFile = e.class end
+            if isMe and isNew and not session.settled then animate = e.roll end
+        end
+        if e.isWinner then winnerEntry = e end
+    end
+    if winnerEntry then
+        self:SettleItemSession(session, "WON", winnerEntry.name, winnerEntry.rollType, winnerEntry.roll, nil, true)
+    elseif done and allPassed then
+        self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil, nil, true)
+    elseif session.settled then
+        self:RefreshSettled(session)
+    elseif Addon.RollStageUI then
+        Addon.RollStageUI:UpdateCard(session, animate)
     end
 end
 
@@ -599,7 +754,17 @@ end
 
 function RollEngine:OnChatMsgSystem(msg)
     msg = SafeRead(msg)
-    if type(msg) ~= "string" or not Addon:IsContextAllowed() or not PATTERNS.RANDOM_ROLL then
+    if type(msg) ~= "string" then
+        return
+    end
+    if PATTERNS.INSTANCE_RESET then
+        local reset = MatchCompiled(PATTERNS.INSTANCE_RESET, msg)
+        if reset and reset[1] then
+            if Addon.History then Addon.History:OnInstanceReset(reset[1]) end
+            return
+        end
+    end
+    if not Addon:IsContextAllowed() or not PATTERNS.RANDOM_ROLL then
         return
     end
     local m = MatchCompiled(PATTERNS.RANDOM_ROLL, msg)
@@ -676,7 +841,7 @@ function RollEngine:OnChatMsgSystem(msg)
 
     if not targetGroup then
         targetGroup = {
-            id = "custom_" .. tostring(now) .. "_" .. tostring(math.random(1000, 9999)),
+            id = Addon:NextId("custom"),
             kind = "CUSTOM",
             minVal = minVal,
             maxVal = maxVal,
@@ -714,7 +879,7 @@ function RollEngine:OnChatMsgSystem(msg)
     -- player nothing to answer: /roll 100 after a 100 is a group roll, not a duel)
     if cfg.showDeathrolls and minVal == 1 and maxVal >= 20 and value > 1 and value < maxVal then
         local drSeed = {
-            id = "dr_" .. tostring(now) .. "_" .. tostring(math.random(1000, 9999)),
+            id = Addon:NextId("dr"),
             kind = "DEATHROLL",
             minVal = 1,
             maxVal = maxVal,
@@ -889,6 +1054,7 @@ end
 local eventFrame = CreateFrame and CreateFrame("Frame")
 if eventFrame then
     eventFrame:RegisterEvent("ADDON_LOADED")
+    eventFrame:RegisterEvent("PLAYER_LOGIN")
     eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
     eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     eventFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -908,6 +1074,8 @@ if eventFrame then
         arg1, arg2, arg3, arg4, arg5 = SafeRead(arg1), SafeRead(arg2), SafeRead(arg3), SafeRead(arg4), SafeRead(arg5)
         if event == "ADDON_LOADED" and arg1 == Addon.name then
             Addon:EnsureDB()
+            Addon:RebuildRosterIndex()
+            Addon:MigrateDB() -- postponed to PLAYER_LOGIN while the own name is not available yet
             InitPatterns()
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:EnsureActiveRun() end
@@ -915,16 +1083,24 @@ if eventFrame then
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
             if Addon.HistoryUI then Addon.HistoryUI:Initialize() end
             if Addon.ConfigUI then Addon.ConfigUI:Initialize() end
+            if Addon.LootSource then Addon.LootSource:Initialize() end
+        elseif event == "PLAYER_LOGIN" then
+            Addon:RebuildRosterIndex()
+            Addon:MigrateDB()
         elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+            Addon:RebuildRosterIndex()
+            Addon:MigrateDB()
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:OnZoneOrInstanceChanged() end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
             if Addon.RollStageUI then Addon.RollStageUI:SetCombatState(nil) end
+            RollEngine:RecoverOpenRolls()
+            if Addon.MaybeAskRollOwner then Addon:MaybeAskRollOwner() end
         elseif event == "GROUP_ROSTER_UPDATE" then
+            Addon:RebuildRosterIndex()
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then
-                local run = Addon.History:EnsureActiveRun()
-                Addon.History:UpdateRunRoster(run)
+                Addon.History:UpdateRunRoster(Addon.History:EnsureActiveRun())
             end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
         elseif event == "ENCOUNTER_END" then

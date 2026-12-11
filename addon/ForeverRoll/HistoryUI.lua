@@ -326,7 +326,8 @@ function HistoryUI:RenderCustomTab()
         end
 
         local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
-        row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100))
+        local abortedTag = cr.aborted and (" |cff94a3b8[" .. Addon:L("HIST_ABORTED") .. "]|r") or ""
+        row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
         row.sub:SetText(format("%s  |  %s", Addon:FormatTimestamp(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
         row:SetScript("OnClick", function()
             self.selectedCustomId = cr.id

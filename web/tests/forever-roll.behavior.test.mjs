@@ -179,7 +179,7 @@ matrix("B1: choices feed the party counters and a pass is counted", (env) => {
   const r = env.run("return StartRoll('Passed')");
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_PASSED, LOOTHISTORY_ID, ${JSON.stringify(MIRA)}, ItemLink(${r})))`);
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ALL_PASSED, LOOTHISTORY_ID, ItemLink(${r})))`);
-  assert.equal(env.eval("ADDON.PartyTracker.members.mira.pass"), 1);
+  assert.equal(env.eval("ADDON.PartyTracker.members['mira wald'].pass"), 1);
   assert.equal(env.eval(`Session(${r}).outcome`), "ALL_PASSED");
   assert.equal(env.eval("ADDON.History:GetStats().totalItems"), 1);
 });
@@ -213,7 +213,7 @@ matrix("B3: a guessed result is marked inferred and a later winner corrects an '
   assert.equal(env.eval("ForeverRollDB.runs[1].items[1].outcome"), "WON");
   assert.equal(env.eval("ForeverRollDB.runs[1].items[1].winner"), MIRA);
   assert.equal(env.eval("ForeverRollDB.runs[1].items[1].inferred"), null, "no longer inferred");
-  assert.equal(env.eval("ADDON.PartyTracker.members.mira.wins"), 1);
+  assert.equal(env.eval("ADDON.PartyTracker.members['mira wald'].wins"), 1);
 });
 
 matrix("B3: an inferred winner is replaced by the real one", (env) => {
@@ -247,7 +247,7 @@ matrix("B10: direct epic loot is saved (item data uncached and cached) with qual
   assert.equal(env.eval("ForeverRollDB.runs[1].items[1].texture"), 133071);
   assert.equal(env.eval("ForeverRollDB.runs[1].items[1].itemName"), "RareHelm");
   // the party counter follows the saved item
-  assert.equal(env.eval("ADDON.PartyTracker.members.koala.directLoot"), 2);
+  assert.equal(env.eval("ADDON.PartyTracker.members['koala bär'].directLoot"), 2);
 });
 
 matrix("B10: direct loot of other players and stacks is parsed", (env) => {
@@ -265,21 +265,21 @@ matrix("B11: gray items and won rolls do not inflate the direct-loot counter", (
   env.login();
   env.run("Party(2) Fire('GROUP_ROSTER_UPDATE')");
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ITEM_SELF, Link(790, "Junk", "ff9d9d9d")))`);
-  assert.equal(env.eval("#ForeverRollDB.runs[1].items"), 0);
-  assert.equal(env.eval("ADDON.PartyTracker.members.koala"), null, "gray loot is not counted at all");
+  assert.equal(env.eval("#ForeverRollDB.runs"), 0, "gray loot is not saved (and no empty run is written)");
+  assert.equal(env.eval("ADDON.PartyTracker.members['koala bär']"), null, "gray loot is not counted at all");
   // won roll, then the loot line of the same item
   const r = env.run("return StartRoll('Won')");
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_YOU_WON, LOOTHISTORY_ID, ItemLink(${r})))`);
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ITEM_SELF, ItemLink(${r})))`);
   assert.equal(env.eval("#ForeverRollDB.runs[1].items"), 1);
-  assert.equal(env.eval("ADDON.PartyTracker.members.koala.directLoot"), 0);
-  assert.equal(env.eval("ADDON.PartyTracker.members.koala.wins"), 1);
+  assert.equal(env.eval("ADDON.PartyTracker.members['koala bär'].directLoot"), 0);
+  assert.equal(env.eval("ADDON.PartyTracker.members['koala bär'].wins"), 1);
 });
 
 matrix("B10: the class of the local player is known without a group (roster, simulators)", (env) => {
   env.login();
   assert.equal(env.eval("ADDON.History:FindClassInActiveRun(PNAME)"), "DRUID");
-  assert.equal(env.eval("ForeverRollDB.runs[1].roster.koala"), "DRUID");
+  assert.equal(env.eval("ADDON.History:GetActiveRun().roster['koala bär']"), "DRUID");
   env.run("ADDON.RollEngine:SimulateDeathroll()");
   assert.equal(env.eval("ADDON.RollStageUI.activeCards[1].session.rolls[1].classFile"), "DRUID");
 });
@@ -475,9 +475,9 @@ matrix("B18: only a kill sets the boss, it expires and ends with the next fight"
   env.login();
   env.run(`Party(4) Fire('GROUP_ROSTER_UPDATE') INST = { true, "party", "Todesminen", 36 } Fire("ZONE_CHANGED_NEW_AREA")`);
   env.fire("ENCOUNTER_END", 1, "Vancleef", 1, 5, 0); // wipe
-  assert.equal(env.eval("ForeverRollDB.runs[1].lastBoss"), null);
+  assert.equal(env.eval("ADDON.History:GetCurrentBoss()"), null);
   env.fire("ENCOUNTER_END", 1, "Vancleef", 1, 5, 1); // kill
-  assert.equal(env.eval("ForeverRollDB.runs[1].lastBoss"), "Vancleef");
+  assert.equal(env.eval("ADDON.History:GetCurrentBoss()"), "Vancleef");
   const r = env.run("return StartRoll('Drop')");
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Mira Wald", ItemLink(${r})))`);
   assert.equal(env.eval("ForeverRollDB.runs[1].items[1].boss"), "Vancleef");
@@ -559,9 +559,9 @@ matrix("B22: 'hide in combat' reacts to the combat event itself", (env) => {
 
 matrix("B23: the simulators leave history and statistics untouched", (env) => {
   env.login();
-  const before = env.run("local s = ADDON.History:GetStats() return { s.totalItems, s.myWins, s.avgRoll, s.crit100, s.fail1, s.drWins, s.drLosses, #ForeverRollDB.customRolls, #ForeverRollDB.runs[1].items }");
+  const before = env.run("local s = ADDON.History:GetStats() return { s.totalItems, s.myWins, s.avgRoll, s.crit100, s.fail1, s.drWins, s.drLosses, #ForeverRollDB.customRolls, #ForeverRollDB.runs }");
   env.run("local RE = ADDON.RollEngine RE:SimulateItemRoll() RE:SimulateCustomRoll() RE:SimulateDeathroll() Advance(10)");
-  const after = env.run("local s = ADDON.History:GetStats() return { s.totalItems, s.myWins, s.avgRoll, s.crit100, s.fail1, s.drWins, s.drLosses, #ForeverRollDB.customRolls, #ForeverRollDB.runs[1].items }");
+  const after = env.run("local s = ADDON.History:GetStats() return { s.totalItems, s.myWins, s.avgRoll, s.crit100, s.fail1, s.drWins, s.drLosses, #ForeverRollDB.customRolls, #ForeverRollDB.runs }");
   assert.deepEqual(after, before);
   const text = env.eval(`ADDON:L("HIST_NO_RUNS")`);
   assert.doesNotMatch(text, /imulat/, "the empty text must not invite to simulate");
@@ -673,7 +673,7 @@ matrix("B28: an empty filter result is not reported as 'no runs recorded'", (env
   env.login();
   env.run("Party(4) Fire('GROUP_ROSTER_UPDATE')");
   env.run("ADDON.HistoryUI:Toggle()");
-  assert.equal(env.eval("ADDON.HistoryUI.emptyText._t"), env.eval(`ADDON:L("HIST_RUN_EMPTY")`), "the first run has no items yet");
+  assert.equal(env.eval("ADDON.HistoryUI.emptyText._t"), env.eval(`ADDON:L("HIST_NO_RUNS")`), "nothing is recorded yet");
   const r = env.run("return StartRoll('Filter')");
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Mira Wald", ItemLink(${r})))`);
   env.run("ADDON.HistoryUI.searchText = 'no such item' ADDON.HistoryUI:Refresh()");
@@ -728,18 +728,18 @@ matrix("B28: the party counters survive /reload within the same group", (env, { 
   env.run("Party(4) Fire('GROUP_ROSTER_UPDATE')");
   const r = env.run("return StartRoll('Keep')");
   env.run(`Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Mira Wald", ItemLink(${r})))`);
-  assert.equal(env.eval("ADDON.PartyTracker.members.mira.wins"), 1);
+  assert.equal(env.eval("ADDON.PartyTracker.members['mira wald'].wins"), 1);
   const sv = env.dumpSavedVariables();
   withEnv({ client, locale, savedVariables: sv }, (env2) => {
     env2.login();
     env2.run("Party(4) Fire('GROUP_ROSTER_UPDATE')");
-    assert.equal(env2.eval("ADDON.PartyTracker.members.mira.wins"), 1, "counters restored");
+    assert.equal(env2.eval("ADDON.PartyTracker.members['mira wald'].wins"), 1, "counters restored");
   });
   // a different group starts fresh
   withEnv({ client, locale, savedVariables: sv }, (env3) => {
     env3.login();
     env3.run(`PARTY = { party1 = "Fremd Eins", party2 = "Fremd Zwei" } GROUP = 3 Fire('GROUP_ROSTER_UPDATE')`);
-    assert.equal(env3.eval("ADDON.PartyTracker.members.mira"), null);
+    assert.equal(env3.eval("ADDON.PartyTracker.members['mira wald']"), null);
   });
 });
 

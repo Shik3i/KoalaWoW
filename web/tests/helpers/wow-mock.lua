@@ -43,7 +43,8 @@ function M:SetScript(k, f) self._s[k] = f end
 function M:GetScript(k) return self._s[k] end
 function M:HookScript(k, f) local o = self._s[k] self._s[k] = function(...) if o then o(...) end f(...) end end
 function M:RegisterEvent(e)
-  if not FOREVER and e == "CONFIRM_DISENCHANT_ROLL" then error("Frame:RegisterEvent(): Attempt to register unknown event \"" .. e .. "\"") end
+  -- the client rejects every event that is not in its own list (res_*/Resources/Events.lua)
+  if not KNOWN_EVENTS[e] then error("Frame:RegisterEvent(): Attempt to register unknown event \"" .. e .. "\"") end
   EV[e] = EV[e] or {}
   for _, f in ipairs(EV[e]) do if f == self then return end end
   table.insert(EV[e], self)
@@ -57,6 +58,9 @@ function M:SetWidth(w) self._w = w end
 function M:SetHeight(h) self._h = h end
 function M:GetWidth() return self._w or 200 end
 function M:GetHeight() return self._h or 20 end
+function M:SetScale(v) self._scale = v end
+function M:GetScale() return self._scale or 1 end
+function M:GetEffectiveScale() local p = self._parent return (self._scale or 1) * (p and p:GetEffectiveScale() or 1) end
 function M:GetStringWidth() return 50 end
 function M:GetStringHeight() return math.max(1, math.ceil(#(self._t or "") / 60)) * 12 end
 function M:IsMouseOver() return HOVER[self] or false end
@@ -102,6 +106,7 @@ local function new(parent)
   end })
 end
 UIParent = new()
+UIParent._w, UIParent._h = 1920, 1080
 Minimap = new()
 CreateFrame = function(_, name, parent)
   local f = new(parent or UIParent)
@@ -110,6 +115,7 @@ CreateFrame = function(_, name, parent)
   return f
 end
 function Fire(e, ...)
+  if not KNOWN_EVENTS[e] then error("Fire(): '" .. tostring(e) .. "' is not an event of this client", 2) end
   local l = {}
   for i, f in ipairs(EV[e] or {}) do l[i] = f end
   for _, f in ipairs(l) do local h = f._s.OnEvent if h then h(f, e, ...) end end
@@ -136,6 +142,24 @@ function AbsTop(f)
   return relY + t[5] + (1 - vcomp(t[1])) * f:GetHeight()
 end
 
+-- screen rectangle in pixels (origin bottom-left) resolved from the first anchor
+local function hfrac(pt) if pt:find("LEFT") then return 0 elseif pt:find("RIGHT") then return 1 end return 0.5 end
+function ScreenRect(f)
+  if f == UIParent then return 0, 0, UIParent._w, UIParent._h end
+  local es = f:GetEffectiveScale()
+  local w, h = f:GetWidth() * es, f:GetHeight() * es
+  local t = (f._pts or {})[1]
+  if not t then return 0, 0, w, h end
+  local rl, rb, rw, rh = ScreenRect(t[2] or UIParent)
+  local px = rl + hfrac(t[3]) * rw + t[4] * es
+  local py = rb + vcomp(t[3]) * rh + t[5] * es
+  return px - hfrac(t[1]) * w, py - vcomp(t[1]) * h, w, h
+end
+function M:GetLeft() local l, _, _, _ = ScreenRect(self) return l / self:GetEffectiveScale() end
+function M:GetBottom() local _, b = ScreenRect(self) return b / self:GetEffectiveScale() end
+function M:GetRight() local l, _, w = ScreenRect(self) return (l + w) / self:GetEffectiveScale() end
+function M:GetTop() local _, b, _, h = ScreenRect(self) return (b + h) / self:GetEffectiveScale() end
+
 UISpecialFrames = {}
 SlashCmdList = {}
 PRINTS = {}
@@ -156,7 +180,19 @@ INST = { false, "none", "World", 0 }
 COMBAT = false
 PNAME = "Koala Bär"
 GetLocale = function() return LOCALE end
-UnitName = function(u) if u == "player" then return PNAME end return PARTY[u] end
+-- Forever: first name and surname are two return values; Era: name and realm (nil on the own realm)
+Constants = FOREVER and { CharacterNameSeparatorConsts = { CHARACTERNAME_SURNAME_SEPARATOR = " ", CHARACTERNAME_REALMNAME_SEPARATOR = "-" } } or {}
+UnitName = function(u)
+  local full = u == "player" and PNAME or PARTY[u]
+  if not full then return nil end
+  if FOREVER then
+    local sep = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
+    local first, rest = full:match("^(.-)[ %-](.+)$")
+    if first then return first, rest end
+    return full, nil
+  end
+  return full, nil
+end
 UnitClass = function(u)
   local cf = u == "player" and "DRUID" or PARTYCLASS[u] or "WARRIOR"
   return cf:sub(1, 1) .. cf:sub(2):lower(), cf
@@ -204,6 +240,9 @@ GetLootRollItemInfo = function(r)
   local i = ITEMS[r]
   return 1, i.n, 1, i.q or 3, i.bop, true, true, i.de or false, 0, 0, 3
 end
+ACTIVE = {}
+GetActiveLootRollIDs = function() local o = {} for i, r in ipairs(ACTIVE) do o[i] = r end return o end
+if FOREVER then C_Loot = { GetLootRollDuration = function(r) return ITEMS[r] and ITEMS[r].dur or 60000 end } end
 GetLootRollItemLink = function(r) return Link(ITEMS[r].id, ITEMS[r].n) end
 GetLootRollTimeLeft = function(r) return math.max(0, 60000 - (CLOCK - (ITEMS[r].t0 or 0)) * 1000) end
 ROLLED = nil
@@ -300,16 +339,29 @@ end
 LOOTHISTORY_ID = 47332353
 FAILS = {}
 function CK(name, got, want) if got ~= want then FAILS[#FAILS + 1] = name .. ": got " .. tostring(got) .. ", want " .. tostring(want) end end
+-- a roll that was already running before a /reload: known to the client, but no START_LOOT_ROLL comes again
+function ReloadRoll(name, elapsed, o)
+  o = o or {}
+  RID = RID + 1
+  ITEMS[RID] = { id = o.id or (1000 + RID), n = name, bop = o.bop, q = o.q, t0 = CLOCK - (elapsed or 0), dur = o.dur }
+  ACTIVE[#ACTIVE + 1] = RID
+  return RID
+end
 function Login()
+  local function blizzReopens() for _, r in ipairs(ACTIVE) do OpenBlizz(r) end end
   Fire("ADDON_LOADED", "ForeverRoll")
+  -- the older tests record in the open world: the option is off by default, so these runs switch it on
+  if not KEEP_DEFAULTS then ADDON:GetConfig().logOpenWorld = true end
+  if not BLIZZ_LAST then blizzReopens() end
   Fire("PLAYER_ENTERING_WORLD")
-  if BLIZZ_LAST then HookBlizzardEvents() end
+  if BLIZZ_LAST then HookBlizzardEvents() blizzReopens() end
 end
 RID = 0
 function StartRoll(name, o)
   o = o or {}
   RID = RID + 1
   ITEMS[RID] = { id = o.id or (1000 + RID), n = name or ("Item" .. RID), bop = o.bop, q = o.q, t0 = CLOCK }
+  ACTIVE[#ACTIVE + 1] = RID
   Fire("START_LOOT_ROLL", RID, 60000)
   return RID
 end
@@ -352,5 +404,76 @@ function Snap(r)
     localRolled = s.localRolled and true or false, inferred = s.inferred and true or false, parts = p }
 end
 function Roll(name, v, max, min) Fire('CHAT_MSG_SYSTEM', Fmt(RANDOM_ROLL_RESULT, name, v, min or 1, max or 100)) end
+
+-- loot history API of both clients ------------------------------------------------------------------
+-- LHDROPS[i] = { roll = rollID, enc = encounterID, key = lootListKey, players = { {name, class, t, roll, win, me} }, done }
+-- t: "NEED" | "GREED" | "DE" | "PASS" | nil (nothing chosen yet)
+LHDROPS = {}
+LH_ENC = 5001
+local ERA_TYPE = { PASS = 0, NEED = 1, GREED = 2, DE = 3 }
+local FOREVER_STATE = { NEED = 0, GREED = 3, PASS = 5 }
+Enum = Enum or {}
+Enum.EncounterLootDropRollState = { NeedMainSpec = 0, NeedOffSpec = 1, Transmog = 2, Greed = 3, NoRoll = 4, Pass = 5 }
+function LH_Add(r, players, o)
+  o = o or {}
+  -- o.key / o.start: a repeated lootListKey / startTime of a second kill (start = false: field absent)
+  local start = o.start; if start == nil then start = 0 end
+  local d = { roll = r, enc = o.enc or LH_ENC, key = o.key or (#LHDROPS + 1), start = start, players = players, done = o.done or false }
+  LHDROPS[#LHDROPS + 1] = d
+  return d
+end
+local function winnerOf(d) for i, p in ipairs(d.players) do if p.win then return i, p end end end
+if FOREVER then
+  local function infoFor(d)
+    local infos, win = {}, nil
+    for _, p in ipairs(d.players) do
+      local st = p.t and FOREVER_STATE[p.t] or 4
+      if p.t == "NEED" and p.offspec then st = 1 end
+      infos[#infos + 1] = { playerName = p.name, playerGUID = "Player-" .. p.name, playerClass = p.class or "MAGE", isSelf = p.me or false, state = st, isWinner = p.win or false, roll = p.roll }
+      if p.win then win = infos[#infos] end
+    end
+    local allPassed = d.done and not win
+    for _, p in ipairs(d.players) do if p.t ~= "PASS" then allPassed = false end end
+    return { lootListKey = d.key, itemHyperlink = GetLootRollItemLink(d.roll), playerRollState = 4, winner = win, isTied = false, allPassed = allPassed, rollInfos = infos, startTime = d.start or nil, duration = 60 }
+  end
+  C_LootHistory = {
+    GetSortedInfoForDrop = function(enc, key)
+      for i = #LHDROPS, 1, -1 do local d = LHDROPS[i] if d.enc == enc and d.key == key then return infoFor(d) end end
+    end,
+    GetAllEncounterInfos = function()
+      local out, seen = {}, {}
+      for _, d in ipairs(LHDROPS) do if not seen[d.enc] then seen[d.enc] = true out[#out + 1] = { encounterID = d.enc, encounterName = "Boss", startTime = 0, duration = 60 } end end
+      return out
+    end,
+    GetSortedDropsForEncounter = function(enc)
+      local out = {}
+      for _, d in ipairs(LHDROPS) do if d.enc == enc then out[#out + 1] = infoFor(d) end end
+      return out
+    end,
+  }
+else
+  C_LootHistory = {
+    GetNumItems = function() return #LHDROPS end,
+    GetItem = function(i)
+      local d = LHDROPS[i]
+      if not d then return end
+      return d.roll, GetLootRollItemLink(d.roll), #d.players, d.done, (winnerOf(d))
+    end,
+    GetPlayerInfo = function(i, j)
+      local p = LHDROPS[i] and LHDROPS[i].players[j]
+      if not p then return end
+      return p.name, p.class or "MAGE", p.t and ERA_TYPE[p.t] or nil, p.roll, p.win or false, p.me or false
+    end,
+  }
+end
+-- announce a change of one drop the way the client does
+function LH_Changed(d, playerIdx)
+  if FOREVER then Fire("LOOT_HISTORY_UPDATE_DROP", d.enc, d.key)
+  else Fire("LOOT_HISTORY_ROLL_CHANGED", d.key, playerIdx or 1) end
+end
+function LH_Complete(d)
+  d.done = true
+  if FOREVER then Fire("LOOT_HISTORY_UPDATE_DROP", d.enc, d.key) else Fire("LOOT_HISTORY_ROLL_COMPLETE") end
+end
 
 ADDON = {}

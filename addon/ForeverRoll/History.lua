@@ -6,7 +6,7 @@ local strlower, strfind = string.lower, string.find
 local time = time
 
 local History = {
-    activeRunId = nil,
+    active = nil, -- current run (in memory until its first entry is saved)
     recentWonLinks = {},
 }
 Addon.History = History
@@ -19,10 +19,8 @@ local function MakeRunId(instanceName, instanceID, startedAt)
     return tostring(instanceID or 0) .. "_" .. tostring(startedAt or Now()) .. "_" .. tostring(instanceName or "World")
 end
 
-function History:UpdateRunRoster(run)
-    if not run then
-        return
-    end
+-- classes of the current group, independent of any run
+function History:RefreshRosterCache()
     local roster = {}
     local numMembers = GetNumGroupMembers and GetNumGroupMembers() or 0
     if numMembers > 0 then
@@ -40,13 +38,24 @@ function History:UpdateRunRoster(run)
             end
         end
     end
-    local pName = Addon:GetPlayerName()
-    local pClass = Addon:GetUnitClassFile("player")
-    local pKey = Addon:NormalizePlayerKey(pName)
+    local pKey = Addon:NormalizePlayerKey(Addon:GetPlayerName())
     if pKey ~= "" and not roster[pKey] then
-        roster[pKey] = pClass or "WARRIOR"
+        roster[pKey] = Addon:GetUnitClassFile("player") or "WARRIOR"
     end
-    run.roster = roster
+    self.rosterCache = roster
+    return roster
+end
+
+-- members only join a run's roster, they are never removed (their loot stays in the run)
+function History:UpdateRunRoster(run)
+    if not run then
+        return
+    end
+    local current = self:RefreshRosterCache()
+    run.roster = run.roster or {}
+    for key, class in pairs(current) do
+        run.roster[key] = class
+    end
 end
 
 function History:FindRunById(runId)
@@ -61,12 +70,46 @@ function History:FindRunById(runId)
     return nil
 end
 
+-- A run lives in memory until its first entry is saved; empty runs never reach the SavedVariables.
+local RUN_CONTINUE_SECONDS = 2 * 3600
+
+local function RosterOverlapOK(run, current)
+    local saved, nSaved, nCurrent, common = run.roster or {}, 0, 0, 0
+    for _ in pairs(saved) do nSaved = nSaved + 1 end
+    for key in pairs(current) do
+        nCurrent = nCurrent + 1
+        if saved[key] then common = common + 1 end
+    end
+    if nSaved == 0 or nCurrent == 0 then
+        return true
+    end
+    return common / nSaved >= 0.5 or common / nCurrent >= 0.5
+end
+
+function History:GetActiveRun()
+    return self.active
+end
+
+function History:CommitRun(run)
+    if not run or run.committed then
+        return
+    end
+    Addon:EnsureDB()
+    run.committed = true
+    tinsert(ForeverRollDB.runs, 1, run)
+    self:PruneHistory()
+end
+
+-- Finds or opens the run for the current place. Returns nil in the open world unless that is logged.
 function History:EnsureActiveRun()
     Addon:EnsureDB()
     local inInstance, instanceType = false, "none"
     if IsInInstance then
         inInstance, instanceType = IsInInstance()
     end
+    local cfg = Addon:GetConfig()
+    local current = self:RefreshRosterCache()
+    local now = Now()
 
     local instanceName = Addon:L("HIST_OPEN_WORLD")
     local difficultyName = ""
@@ -80,25 +123,31 @@ function History:EnsureActiveRun()
         difficultyName = diffName or ""
         instanceID = instID or 0
     end
-
-    local now = Now()
-    local existing = self:FindRunById(self.activeRunId)
-    if existing and existing.instanceID == instanceID and existing.instanceName == instanceName then
-        -- Reuse if updated within last 90 minutes
-        if (now - (existing.updatedAt or existing.startedAt or 0)) < 5400 then
-            existing.updatedAt = now
-            self:UpdateRunRoster(existing)
-            return existing
-        end
+    local isWorld = instanceID == 0
+    if isWorld and not cfg.logOpenWorld then
+        return nil -- the last instance run stays remembered for a quick re-entry (ghost run, short trip outside)
     end
 
-    -- Check top run to avoid duplicating on /reload
-    local top = ForeverRollDB.runs[1]
-    if top and top.instanceID == instanceID and top.instanceName == instanceName and (now - (top.updatedAt or 0)) < 3600 then
-        self.activeRunId = top.id
-        top.updatedAt = now
-        self:UpdateRunRoster(top)
-        return top
+    local function continues(run)
+        return run and not run.ended and run.instanceID == instanceID and run.instanceName == instanceName
+            and (now - (run.updatedAt or run.startedAt or 0)) < (isWorld and 5400 or RUN_CONTINUE_SECONDS)
+            and RosterOverlapOK(run, current)
+    end
+
+    local run = self.active
+    if not continues(run) then
+        run = nil
+        local top = ForeverRollDB.runs[1]
+        if continues(top) then
+            run = top
+            top.committed = true
+        end
+    end
+    if run then
+        self.active = run
+        run.updatedAt = now
+        self:UpdateRunRoster(run)
+        return run
     end
 
     local newRun = {
@@ -109,19 +158,33 @@ function History:EnsureActiveRun()
         instanceID = instanceID,
         startedAt = now,
         updatedAt = now,
-        lastBoss = nil,
+        char = Addon:GetPlayerName(),
         roster = {},
         items = {},
     }
     self:UpdateRunRoster(newRun)
-    tinsert(ForeverRollDB.runs, 1, newRun)
-    self.activeRunId = newRun.id
-    self:PruneHistory()
+    self.active = newRun
     return newRun
 end
 
 function History:OnZoneOrInstanceChanged()
     self:EnsureActiveRun()
+end
+
+-- "<instance> has been reset": a run of that instance ends, the next entry starts a new one
+function History:OnInstanceReset(instanceName)
+    if type(instanceName) ~= "string" or instanceName == "" then
+        return
+    end
+    local run = self.active
+    if run and run.instanceID ~= 0 and run.instanceName == instanceName then
+        run.ended = true
+        self.active = nil
+    end
+    local top = ForeverRollDB and ForeverRollDB.runs and ForeverRollDB.runs[1]
+    if top and top.instanceID ~= 0 and top.instanceName == instanceName then
+        top.ended = true
+    end
 end
 
 -- Only a kill names the boss, and only for a few minutes or until the next fight starts
@@ -131,35 +194,35 @@ function History:OnEncounterEnd(encounterName, success)
     if not success then
         return
     end
-    local run = self:EnsureActiveRun()
-    if run and type(encounterName) == "string" and encounterName ~= "" then
-        run.lastBoss = encounterName
-        run.lastBossAt = Now()
-        run.updatedAt = Now()
+    if type(encounterName) == "string" and encounterName ~= "" then
+        self.lastBoss = encounterName
+        self.lastBossAt = Now()
     end
 end
 
 function History:OnCombatStart()
-    local run = self:FindRunById(self.activeRunId)
-    if run then
-        run.lastBoss = nil
-        run.lastBossAt = nil
-    end
+    self.lastBoss = nil
+    self.lastBossAt = nil
 end
 
 function History:GetCurrentBoss()
-    local run = self:FindRunById(self.activeRunId)
-    if run and run.lastBoss and (Now() - (run.lastBossAt or 0)) <= BOSS_MEMORY_SECONDS then
-        return run.lastBoss
+    if self.lastBoss and (Now() - (self.lastBossAt or 0)) <= BOSS_MEMORY_SECONDS then
+        return self.lastBoss
     end
     return nil
 end
 
 function History:FindClassInActiveRun(playerName)
     local key = Addon:NormalizePlayerKey(playerName)
-    local run = self:FindRunById(self.activeRunId)
-    if run and run.roster and key ~= "" and run.roster[key] then
-        return run.roster[key]
+    if key ~= "" then
+        local cached = self.rosterCache and self.rosterCache[key]
+        if cached then
+            return cached
+        end
+        local run = self.active
+        if run and run.roster and run.roster[key] then
+            return run.roster[key]
+        end
     end
     if Addon:IsLocalPlayer(playerName) then
         return Addon:GetUnitClassFile("player")
@@ -211,10 +274,14 @@ function History:RecordItemRoll(session)
         end
     else
         local run = self:EnsureActiveRun()
+        if not run then
+            return -- open world, not logged
+        end
         entry = fresh
         session.historyEntry = entry
         tinsert(run.items, 1, entry)
         run.updatedAt = Now()
+        self:CommitRun(run)
     end
 
     if session.winner then
@@ -246,7 +313,7 @@ function History:RecordDirectLoot(playerName, itemLink, itemName, quality, textu
     local run = self:EnsureActiveRun()
     local cleanPlayer = Addon:StripRealm(playerName or Addon:GetPlayerName())
     local entry = {
-        id = "direct_" .. tostring(now) .. "_" .. tostring(Addon:GetItemIDFromLink(itemLink) or 0),
+        id = Addon:NextId("direct"),
         timestamp = now,
         boss = self:GetCurrentBoss(),
         itemLink = itemLink,
@@ -263,8 +330,11 @@ function History:RecordDirectLoot(playerName, itemLink, itemName, quality, textu
         participants = {},
     }
 
-    tinsert(run.items, 1, entry)
-    run.updatedAt = now
+    if run then
+        tinsert(run.items, 1, entry)
+        run.updatedAt = now
+        self:CommitRun(run)
+    end
 
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
         Addon.HistoryUI:Refresh()
@@ -315,6 +385,7 @@ function History:RecordCustomRollSession(session)
         loser = session.loser,
         finished = session.finished and true or false,
         aborted = session.aborted and true or nil,
+        char = Addon:GetPlayerName(),
         rolls = {},
     }
     for _, r in ipairs(session.rolls or {}) do
@@ -353,7 +424,7 @@ function History:ClearHistory()
     Addon:EnsureDB()
     ForeverRollDB.runs = {}
     ForeverRollDB.customRolls = {}
-    self.activeRunId = nil
+    self.active = nil
     self.recentWonLinks = {}
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
         Addon.HistoryUI:Refresh()
@@ -362,7 +433,12 @@ end
 
 function History:GetStats()
     Addon:EnsureDB()
-    local me = Addon:GetPlayerName()
+    -- every run knows the character that recorded it, so the numbers are right account-wide
+    local function isOwner(ownerChar, name)
+        if not name or name == "" then return false end
+        if not ownerChar then return Addon:IsLocalPlayer(name) end
+        return Addon:NormalizePlayerKey(name) == Addon:NormalizePlayerKey(ownerChar)
+    end
     local totalRuns = #ForeverRollDB.runs
     local totalItems = 0
     local myWins = 0
@@ -376,11 +452,11 @@ function History:GetStats()
     for _, run in ipairs(ForeverRollDB.runs) do
         for _, item in ipairs(run.items or {}) do
             totalItems = totalItems + 1
-            if item.outcome == "WON" and Addon:IsLocalPlayer(item.winner) then
+            if item.outcome == "WON" and isOwner(run.char, item.winner) then
                 myWins = myWins + 1
             end
             for _, p in ipairs(item.participants or {}) do
-                if Addon:IsLocalPlayer(p.name) and p.rollValue then
+                if isOwner(run.char, p.name) and p.rollValue then
                     rollSum = rollSum + p.rollValue
                     rollCount = rollCount + 1
                     if p.rollValue == 100 then crit100 = crit100 + 1 end
@@ -394,14 +470,14 @@ function History:GetStats()
     local seenRolls = {}
     for _, cr in ipairs(ForeverRollDB.customRolls) do
         if cr.kind == "DEATHROLL" and cr.finished then
-            if Addon:IsLocalPlayer(cr.winner) then drWins = drWins + 1 end
-            if Addon:IsLocalPlayer(cr.loser) then drLosses = drLosses + 1 end
+            if isOwner(cr.char, cr.winner) then drWins = drWins + 1 end
+            if isOwner(cr.char, cr.loser) then drLosses = drLosses + 1 end
         end
         for _, r in ipairs(cr.rolls or {}) do
             local rollKey = tostring(r.player) .. "|" .. tostring(r.timestamp) .. "|" .. tostring(r.value) .. "|" .. tostring(r.minVal) .. "-" .. tostring(r.maxVal)
             local isNew = not seenRolls[rollKey]
             seenRolls[rollKey] = true
-            if isNew and Addon:IsLocalPlayer(r.player) and r.value then
+            if isNew and isOwner(cr.char, r.player) and r.value then
                 if r.minVal == 1 and r.maxVal == 100 then
                     rollSum = rollSum + r.value
                     rollCount = rollCount + 1

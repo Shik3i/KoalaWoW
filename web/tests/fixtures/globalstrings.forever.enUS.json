@@ -57,5 +57,6 @@
   "LOOT_ROLL_YOU_WON_NO_SPAM_NEED": "|HlootHistory:%d|h[Loot]|h: You (Need - %d, Main-Spec) Won: %s",
   "LOOT_ROLL_YOU_WON_NO_SPAM_NEED_OFF_SPEC": "|HlootHistory:%d|h[Loot]|h: You (Need - %d, Off-Spec) Won: %s",
   "LOOT_ROLL_YOU_WON_NO_SPAM_TRANSMOG": "|HlootHistory:%d|h[Loot]|h: You (Transmogrification - %d) Won: %s",
-  "RANDOM_ROLL_RESULT": "%s rolls %d (%d-%d)"
+  "RANDOM_ROLL_RESULT": "%s rolls %d (%d-%d)",
+  "INSTANCE_RESET_SUCCESS": "%s has been reset."
 }

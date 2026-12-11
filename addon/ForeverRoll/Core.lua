@@ -69,6 +69,9 @@ local DEFAULT_CONFIG = {
     showItemRolls = true,
     showCustomRolls = true,
     showDeathrolls = true,
+    yieldRollsToFlareUI = false, -- FlareUI's roll window is in charge: no item cards, Blizzard frames untouched
+    flareUIAsked = false,        -- the one-time question about it was answered
+    logOpenWorld = false, -- record loot outside instances in the history
     trackDirectLoot = true,
     minDirectLootQuality = 2,
     groupModeFilter = "ALL", -- ALL | GROUP | INSTANCE
@@ -144,6 +147,14 @@ function Addon:EnsureDB()
     CopyDefaults(ForeverRollDB.config, DEFAULT_CONFIG)
 end
 
+-- Session ids: a counter that lives in the SavedVariables, so two groups in the same second (or
+-- before and after a /reload) can never share an id and merge their history entries.
+function Addon:NextId(prefix)
+    self:EnsureDB()
+    ForeverRollDB.idCounter = (tonumber(ForeverRollDB.idCounter) or 0) + 1
+    return prefix .. "_" .. tostring(time and time() or 0) .. "_" .. tostring(ForeverRollDB.idCounter)
+end
+
 function Addon:ResetConfigToDefaults()
     if not ForeverRollDB then
         return
@@ -186,16 +197,74 @@ function Addon:StripRealm(name)
     if not name then
         return ""
     end
+    -- Forever has surnames and no realms, and the separator is "-" or " " (the constant is not in the
+    -- sources we have): a dash may be part of the name, so nothing is cut there
+    if Addon.GetSurnameSeparator() then
+        return name
+    end
     return match(name, "^([^%-]+)") or name
 end
 
+-- lower case, the surname separator turned into a blank: one spelling for chat, API and unit names
+local function CanonicalName(name)
+    local lower = strlower(name)
+    if Addon.GetSurnameSeparator() then
+        lower = lower:gsub("%-", " ") -- both spellings of the separator map to one key
+    end
+    return lower
+end
+
+-- First names of the group (own character included) -> full names, so that chat lines without the
+-- surname still resolve while "Koala Fremd" and "Koala Baer" stay different players.
+local rosterByFirst = {}
+
+local function FirstWord(clean)
+    return match(clean, "^([^%s]+)") or clean
+end
+
+function Addon:RebuildRosterIndex()
+    rosterByFirst = {}
+    local function add(unit)
+        if UnitExists and UnitExists(unit) then
+            local name = Addon:GetUnitNameSafe(unit)
+            if name then
+                local full = CanonicalName(Addon:StripRealm(name))
+                local first = FirstWord(full)
+                local list = rosterByFirst[first]
+                if not list then
+                    list = {}
+                    rosterByFirst[first] = list
+                end
+                for _, known in ipairs(list) do
+                    if known == full then return end
+                end
+                tinsert(list, full)
+            end
+        end
+    end
+    add("player")
+    for i = 1, 4 do add("party" .. i) end
+    if IsInRaid and IsInRaid() then
+        for i = 1, 40 do add("raid" .. i) end
+    end
+end
+
+-- Identity key of a player: the full name; a bare first name only counts as that player when exactly
+-- one group member carries it. An ambiguous first name matches nobody.
 function Addon:NormalizePlayerKey(name)
     local clean = self:StripRealm(name)
     if clean == "" then
         return ""
     end
-    local firstWord = match(clean, "^([^%s]+)") or clean
-    return strlower(firstWord)
+    local lower = CanonicalName(clean)
+    if match(lower, "%s") then
+        return lower
+    end
+    local list = rosterByFirst[lower]
+    if list and #list == 1 then
+        return list[1]
+    end
+    return lower
 end
 
 function Addon:IsLocalPlayer(name)
@@ -290,7 +359,8 @@ end
 -- ForeverRoll cards only replace the Blizzard roll frames when item rolls are shown in this context
 function Addon:ShouldReplaceBlizzardRollFrames()
     local cfg = self:GetConfig()
-    return (cfg.enabled and cfg.replaceBlizzardRollFrames and cfg.showItemRolls and self:IsContextAllowed()) and true or false
+    return (cfg.enabled and cfg.replaceBlizzardRollFrames and cfg.showItemRolls and self:IsContextAllowed()
+        and not cfg.yieldRollsToFlareUI) and true or false
 end
 
 -- Blizzard keeps opening, queueing and closing its own roll frames on every client. ForeverRoll only
@@ -423,8 +493,27 @@ local function PrintStatus()
     end
     Addon:Print(Addon:L("STATUS_ROLLS", open, covered, handed))
 
+    -- who answers for each open roll
+    if Addon.RollEngine and Addon.RollEngine.ListOpenRolls then
+        for _, rollID in ipairs(Addon.RollEngine:ListOpenRolls()) do
+            local key = "STATUS_BY_NONE"
+            if Addon:ItemCardsSuppressed() then
+                key = "STATUS_BY_FLARE"
+            elseif Addon.RollEngine:IsRollCovered(rollID) then
+                key = (Addon.RollStageUI and Addon.RollStageUI.condensed) and "STATUS_BY_ROW" or "STATUS_BY_CARD"
+            elseif Addon:HasBlizzardRollFrame(rollID) then
+                key = "STATUS_BY_BLIZZARD"
+            end
+            Addon:Print(Addon:L("STATUS_COVERED_BY", rollID, Addon:L(key)))
+        end
+    end
+
     local shown, muted = Addon:CountBlizzardRollFrames()
     Addon:Print(Addon:L("STATUS_FRAMES", shown, muted))
+
+    local flareState = Addon:IsFlareUILootRollsActive() and "STATUS_FLARE_ACTIVE"
+        or (Addon:IsFlareUILoaded() and "STATUS_FLARE_IDLE" or "STATUS_FLARE_NONE")
+    Addon:Print(Addon:L("STATUS_FLARE", Addon:L(flareState), Addon:GetRollOwnerName()))
 
     local found = {}
     for _, name in ipairs(KNOWN_LOOT_ADDONS) do

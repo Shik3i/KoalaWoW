@@ -313,6 +313,11 @@ function ConfigUI:Initialize()
     AddCheckbox(p1, 0, -174, "CFG_SHOW_CUSTOM_ROLLS", "showCustomRolls")
     AddCheckbox(p1, 0, -198, "CFG_SHOW_DEATHROLLS", "showDeathrolls")
     AddCheckbox(p1, 0, -222, "CFG_TRACK_DIRECT_LOOT", "trackDirectLoot")
+    AddCheckbox(p1, 0, -246, "CFG_LOG_OPEN_WORLD", "logOpenWorld", "CFG_LOG_OPEN_WORLD_TT")
+    AddCheckbox(p1, 270, -142, "CFG_YIELD_FLAREUI", "yieldRollsToFlareUI", "CFG_YIELD_FLAREUI_TT", function()
+        Addon:GetConfig().flareUIAsked = true
+        Addon:ApplyBlizzardRollFrameVisibility()
+    end)
 
     AddCycleButton(p1, 0, -252, 245, "CFG_MIN_QUALITY", "minDirectLootQuality", { 0, 1, 2, 3, 4 }, function(v)
         return Addon:L("QUALITY_" .. tostring(v))

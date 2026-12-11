@@ -81,9 +81,36 @@ function Addon:GetUnitClassFile(unit)
     return SafeRead(classFile)
 end
 
+-- Forever has surnames: UnitName() returns first name AND surname (the API documentation calls the second
+-- value "unitServer", which is misleading there), and Blizzard's own NameUtil joins them with
+-- Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR. That constants table exists only
+-- on Forever, so it tells the clients apart: Era's second value is the realm and is never part of the name.
+-- Returns the separator on Forever (" " when the constant itself is unreadable), nil on Era.
+function Addon.GetSurnameSeparator()
+    local consts = Constants and Constants.CharacterNameSeparatorConsts
+    if type(consts) ~= "table" then
+        return nil
+    end
+    local sep = SafeRead(consts.CHARACTERNAME_SURNAME_SEPARATOR)
+    if type(sep) == "string" and sep ~= "" then
+        return sep
+    end
+    return " "
+end
+
+-- Full name of a unit as the chat and the loot history write it ("Koala Baer" on Forever, "Koala" on Era)
 function Addon:GetUnitNameSafe(unit)
     if not UnitName then
         return nil
     end
-    return SafeRead((UnitName(unit)))
+    local name, second = UnitName(unit)
+    name, second = SafeRead(name), SafeRead(second)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    local sep = Addon.GetSurnameSeparator()
+    if sep and type(second) == "string" and second ~= "" then
+        name = name .. sep .. second
+    end
+    return name
 end

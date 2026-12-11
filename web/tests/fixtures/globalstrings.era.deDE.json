@@ -57,5 +57,6 @@
   "LOOT_ROLL_YOU_WON_NO_SPAM_GREED": "|HlootHistory:%d|h[Beute]|h: Ihr habt gewonnen: %s |cff818181(Gier - %d)|r",
   "LOOT_ROLL_YOU_WON_NO_SPAM_NEED": "|HlootHistory:%d|h[Beute]|h: Ihr habt gewonnen: %s |cff818181(Bedarf - %d)|r",
   "LOOT_ROLL_YOU_WON_NO_SPAM_NEED_OFF_SPEC": "|HlootHistory:%d|h[Beute]|h: Ihr habt gewonnen (Bedarf - %d, Sekundäre Spezialisierung): %s",
-  "RANDOM_ROLL_RESULT": "%1$s würfelt. Ergebnis: %2$d (%3$d-%4$d)"
+  "RANDOM_ROLL_RESULT": "%1$s würfelt. Ergebnis: %2$d (%3$d-%4$d)",
+  "INSTANCE_RESET_SUCCESS": "'%s' wurde zurückgesetzt."
 }
