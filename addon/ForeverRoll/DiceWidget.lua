@@ -1,6 +1,6 @@
 local _, Addon = ...
 
-local random, max, min = math.random, math.max, math.min
+local random, max, min, floor = math.random, math.max, math.min, math.floor
 local tostring = tostring
 
 local DiceWidget = {}
@@ -32,7 +32,7 @@ local function ScrambleOnUpdate(self, elapsed)
     if progress >= 1 then
         self.scrambleActive = false
         self:SetScript("OnUpdate", nil)
-        self:FinishRoll()
+        self:FinishRoll(true)
         return
     end
 
@@ -44,6 +44,14 @@ local function ScrambleOnUpdate(self, elapsed)
         local lo = self.minVal or 1
         local hi = self.maxVal or 100
         if hi < lo then hi = lo end
+        -- the numbers close in on the result: the later, the narrower the range around it
+        local final = tonumber(self.finalValue)
+        if final and progress > 0.35 then
+            local spread = floor((hi - lo) * (1 - progress) * 0.5)
+            lo = max(lo, final - spread)
+            hi = min(hi, final + spread)
+            if hi < lo then lo, hi = final, final end
+        end
         self.SetNumberDisplay(random(lo, hi))
     end
 end
@@ -184,15 +192,7 @@ function DiceWidget:Create(parent, size)
     end
     box.SetNumberDisplay = SetNumberDisplay
 
-    -- A data update during a running roll animation must not cut it short: the state is kept and
-    -- shown when the animation ends (PlayRoll starts a new roll and drops it)
-    function box:SetStaticState(valueText, colorTbl, glowAlpha)
-        if self.scrambleActive then
-            self.pending = { valueText, colorTbl, glowAlpha }
-            return
-        end
-        self.pending = nil
-        self:StopAll()
+    local function ApplyStatic(self, valueText, colorTbl, glowAlpha)
         local c = colorTbl or { 0.28, 0.42, 0.62, 1.0 }
         self.body:SetVertexColor(c[1], c[2], c[3], c[4] or 1.0)
         self.ring:SetVertexColor(c[1], c[2], c[3], 0.85)
@@ -202,7 +202,37 @@ function DiceWidget:Create(parent, size)
         self.SetNumberDisplay(valueText)
     end
 
-    function box:FinishRoll()
+    -- A data update during a running roll animation must not cut it short: the state is kept and
+    -- shown when the animation ends (PlayRoll starts a new roll and drops it)
+    function box:SetStaticState(valueText, colorTbl, glowAlpha)
+        if self.scrambleActive then
+            self.pending = { valueText, colorTbl, glowAlpha }
+            return
+        end
+        self.pending = nil
+        -- the settle bounce and glow flare that follow a roll are part of it: leave them running
+        if not ((self.settleGroup and self.settleGroup:IsPlaying()) or (self.glowAnim and self.glowAnim:IsPlaying())) then
+            self:StopAll()
+        end
+        ApplyStatic(self, valueText, colorTbl, glowAlpha)
+    end
+
+    -- The roll jumps to its end on the spot (reduced motion switched on): final state, no animation
+    function box:Complete()
+        local wasRolling = self.scrambleActive
+        self:StopAll()
+        if wasRolling then
+            local pending = self.pending
+            self.pending = nil
+            local c = self.finalColor or Addon.ROLL_COLORS.WIN
+            ApplyStatic(self, self.finalValue, c, self.targetGlowAlpha)
+            if pending then
+                ApplyStatic(self, pending[1], pending[2], pending[3])
+            end
+        end
+    end
+
+    function box:FinishRoll(fromScramble)
         local c = self.finalColor or Addon.ROLL_COLORS.WIN
         self.body:SetVertexColor(c[1], c[2], c[3], c[4] or 1.0)
         self.ring:SetVertexColor(c[1], c[2], c[3], 0.95)
@@ -210,20 +240,27 @@ function DiceWidget:Create(parent, size)
         self.SetNumberDisplay(self.finalValue)
 
         local cfg = Addon:GetConfig()
-        if cfg.showGlowEffects and (self.targetGlowAlpha or 0) > 0 then
+        local motion = not cfg.reducedMotion
+        if motion and cfg.showGlowEffects and (self.targetGlowAlpha or 0) > 0 then
             self.glow:SetAlpha(self.targetGlowAlpha)
             self.glowAnim:Play()
+        elseif cfg.showGlowEffects and (self.targetGlowAlpha or 0) > 0 then
+            self.glow:SetAlpha(self.targetGlowAlpha)
         else
             self.glow:SetAlpha(0)
         end
-        if cfg.showDieSpin then
+        if motion and cfg.showDieSpin then
             self.settleGroup:Play()
         end
 
+        -- the latest data the card got while the die rolled; applied without cutting the bounce short
         local pending = self.pending
         if pending then
             self.pending = nil
-            self:SetStaticState(pending[1], pending[2], pending[3])
+            ApplyStatic(self, pending[1], pending[2], pending[3])
+        end
+        if fromScramble and self.onFinished then
+            self.onFinished(self)
         end
     end
 
@@ -244,9 +281,14 @@ function DiceWidget:Create(parent, size)
         self.ring:SetVertexColor(0.38, 0.78, 0.98, 0.90)
         self.glow:SetAlpha(0)
 
-        if dur <= 0.20 or not cfg.showDieSpin then
+        if dur <= 0.20 or not cfg.showDieSpin or cfg.reducedMotion then
             self:FinishRoll()
             return
+        end
+        -- a 95+ takes a moment longer to settle
+        if tonumber(finalValue) and (tonumber(maxVal) or 100) > (tonumber(minVal) or 1)
+            and (tonumber(finalValue) - (minVal or 1)) / ((maxVal or 100) - (minVal or 1)) >= 0.95 then
+            dur = dur + 0.3
         end
 
         self.rotBody:SetDuration(dur * 0.92)

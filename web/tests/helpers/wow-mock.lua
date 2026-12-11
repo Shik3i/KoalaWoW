@@ -97,6 +97,65 @@ function M:EnableMouse(b) self._m = b end
 function M:IsMouseEnabled() return self._m or false end
 function M:GetChildren() return unpack(self._kids or {}) end
 
+-- AnimationGroups: only the timing is simulated (a group ends after its longest order, then OnFinished runs).
+-- Nothing is interpolated, so what an animation looks like is not checked here.
+local AG = {}
+AG.__index = AG
+function AG:CreateAnimation(kind)
+  local a = { _kind = kind, _dur = 0, _order = 1 }
+  function a:SetDuration(d) self._dur = d end
+  function a:SetOrder(o) self._order = o end
+  setmetatable(a, { __index = function(t, k) if type(k) == "string" and k:find("^Set") then return function() end end end })
+  self._anims[#self._anims + 1] = a
+  return a
+end
+function AG:SetScript(k, f) self._s[k] = f end
+function AG:SetLooping() end
+function AG:IsPlaying() return self._playing or false end
+function AG:Play()
+  local per = {}
+  for _, a in ipairs(self._anims) do per[a._order] = math.max(per[a._order] or 0, a._dur) end
+  local total = 0
+  for _, d in pairs(per) do total = total + d end
+  self._playing = true
+  self._token = (self._token or 0) + 1
+  local token = self._token
+  PLAYED[#PLAYED + 1] = self
+  C_Timer.After(total, function()
+    if self._playing and self._token == token then
+      self._playing = false
+      -- an animation on a hidden frame is stopped and never reports its end
+      if self._s.OnFinished and (not self._owner or self._owner:IsVisible()) then self._s.OnFinished(self) end
+    end
+  end)
+end
+function AG:Stop() self._playing = false end
+PLAYED = {}
+function M:CreateAnimationGroup()
+  return setmetatable({ _anims = {}, _s = {}, _playing = false, _owner = self }, AG)
+end
+
+IS_SHIFT, IS_ALT, IS_CTRL = false, false, false
+IsShiftKeyDown = function() return IS_SHIFT end
+IsAltKeyDown = function() return IS_ALT end
+IsControlKeyDown = function() return IS_CTRL end
+FLASHES = 0
+FlashClientIcon = function() FLASHES = FLASHES + 1 end
+CHATBOX = nil   -- text the player's chat edit box would hold (never sent)
+CHATBOX_OPEN = false
+ChatFrameUtil = {
+  InsertLink = function(t) if CHATBOX_OPEN then CHATBOX = (CHATBOX or "") .. t return true end return false end,
+  OpenChat = function(t) CHATBOX_OPEN = true CHATBOX = t end,
+}
+COMPARED = 0
+GameTooltip = { SetOwner = function() end, SetText = function() end, AddLine = function() end, Show = function() end, Hide = function() end,
+  SetLootRollItem = function() end, SetHyperlink = function() end }
+GameTooltip_ShowCompareItem = function() COMPARED = COMPARED + 1 end
+CLICKED_LINKS = {}
+HandleModifiedItemClick = function(l) CLICKED_LINKS[#CLICKED_LINKS + 1] = l return false end
+CURSOR = { 0, 0 }
+GetCursorPosition = function() return CURSOR[1], CURSOR[2] end
+
 local function new(parent)
   local o = { _shown = true, _s = {}, _parent = parent }
   return setmetatable(o, { __index = function(_, k)
@@ -110,6 +169,10 @@ UIParent._w, UIParent._h = 1920, 1080
 Minimap = new()
 CreateFrame = function(_, name, parent)
   local f = new(parent or UIParent)
+  if parent then
+    parent._children = rawget(parent, "_children") or {}
+    parent._children[#parent._children + 1] = f
+  end
   if name then _G[name] = f end
   ALL[#ALL + 1] = f
   return f
@@ -212,11 +275,13 @@ SECRET = setmetatable({}, { __tostring = function() return "<secret>" end })
 canaccessvalue = function(v) return v ~= SECRET end
 
 SOUNDS = {}
-PlaySound = function(id) SOUNDS[#SOUNDS + 1] = id end
+SOUND_CH = {}
+PlaySound = function(id, channel) SOUNDS[#SOUNDS + 1] = id SOUND_CH[#SOUNDS] = channel end
 -- keys verified in Blizzard_SharedXML/{Vanilla,Mainline}/SoundKitConstants.lua of both clients
 SOUNDKIT = {
   UI_EPICLOOT_TOAST = 31578, ACHIEVEMENT_MENU_OPEN = 13832, RAID_WARNING = 8959,
   IG_MAINMENU_OPTION_CHECKBOX_ON = 856, IG_QUEST_LOG_ABANDON_QUEST = 846,
+  IG_QUEST_LIST_OPEN = 875, ALARM_CLOCK_WARNING_2 = 18871,
 }
 
 -- items and item APIs. ITEMINFO[id] = { name, quality, texture } for "cached" items.
@@ -242,6 +307,11 @@ GetLootRollItemInfo = function(r)
 end
 ACTIVE = {}
 GetActiveLootRollIDs = function() local o = {} for i, r in ipairs(ACTIVE) do o[i] = r end return o end
+-- addon compartment (Forever only): remembers what was registered
+if FOREVER then
+  COMPARTMENT_ENTRIES = {}
+  AddonCompartmentFrame = { RegisterAddon = function(self, info) COMPARTMENT_ENTRIES[#COMPARTMENT_ENTRIES + 1] = info end }
+end
 if FOREVER then C_Loot = { GetLootRollDuration = function(r) return ITEMS[r] and ITEMS[r].dur or 60000 end } end
 GetLootRollItemLink = function(r) return Link(ITEMS[r].id, ITEMS[r].n) end
 GetLootRollTimeLeft = function(r) return math.max(0, 60000 - (CLOCK - (ITEMS[r].t0 or 0)) * 1000) end

@@ -716,6 +716,8 @@ matrix("B28: at most five participant lines, sorted, winner first, with a '+N' s
     Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Torben Stein", link))
     CR = r
   `);
+  // the own die rolls first, the participant lines turn up when it has settled (D2)
+  env.run("Pass(3)");
   const lines = env.run(`local o = {} for _, l in ipairs(CardOf(CR).lines) do if l:IsShown() then o[#o + 1] = l._t end end return o`);
   assert.equal(lines.length, 5);
   assert.match(lines[0], /Torben/);

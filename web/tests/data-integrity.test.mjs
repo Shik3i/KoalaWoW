@@ -162,7 +162,7 @@ test('WoW Addon Lua files implement batch division, second-min/volume tracking, 
   const scannerLua = fs.readFileSync(path.join(ADDON_DIR, 'Scanner.lua'), 'utf8');
   const uiLua = fs.readFileSync(path.join(ADDON_DIR, 'TooltipAndUI.lua'), 'utf8');
 
-  assert.match(coreLua, /RegisterEvent\("NEW_AUCTION_UPDATE"\)/);
+  assert.match(coreLua, /RegisterEvent[^\n]*"NEW_AUCTION_UPDATE"\)/);
   assert.match(coreLua, /OnNewAuctionUpdate/);
 
   assert.match(vendorLua, /batchQty/);

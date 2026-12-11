@@ -8,7 +8,7 @@ local ConfigUI = {
     titleText = nil,
     activeTab = 1,
     tabs = {},
-    tabKeys = { "TAB_BEHAVIOR", "TAB_APPEARANCE", "TAB_POSITION", "TAB_HISTORY" },
+    tabKeys = { "TAB_BEHAVIOR", "TAB_APPEARANCE", "TAB_POSITION", "TAB_HISTORY", "TAB_ADVANCED" },
     panels = {},
     headers = {},
     controls = {},
@@ -239,7 +239,7 @@ function ConfigUI:Initialize()
     if self.frame then return end
 
     local f = CreateFrame("Frame", "ForeverRollConfigFrame", UIParent, BACKDROP_TPL)
-    f:SetSize(560, 480)
+    f:SetSize(640, 480)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetMovable(true)
@@ -274,21 +274,24 @@ function ConfigUI:Initialize()
 
     for i, key in ipairs(self.tabKeys) do
         local tabBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        tabBtn:SetSize(128, 24)
-        tabBtn:SetPoint("TOPLEFT", 16 + (i - 1) * 132, -44)
+        tabBtn:SetSize(120, 24)
+        tabBtn:SetPoint("TOPLEFT", 16 + (i - 1) * 122, -44)
         tabBtn:SetText(Addon:L(key))
         tabBtn:SetScript("OnClick", function() self:SelectTab(i) end)
         self.tabs[i] = tabBtn
 
         local panel = CreateFrame("Frame", nil, f)
         panel:SetPoint("TOPLEFT", 16, -78)
-        panel:SetSize(528, 386)
+        panel:SetSize(608, 386)
         panel:Hide()
         self.panels[i] = panel
     end
 
     local applyStage = function()
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
+    end
+    local refreshParty = function()
+        if Addon.PartyTracker then Addon.PartyTracker:RefreshAll() end
     end
 
     -- TAB 1: Behavior
@@ -391,9 +394,6 @@ function ConfigUI:Initialize()
     AddActionButton(p3, 350, -158, 165, "BTN_TEST_DEATHROLL", function() if Addon.RollEngine then Addon.RollEngine:SimulateDeathroll() end end)
     AddActionButton(p3, 0, -194, 200, "BTN_OPEN_HISTORY", function() if Addon.HistoryUI then Addon.HistoryUI:Toggle() end end)
 
-    local refreshParty = function()
-        if Addon.PartyTracker then Addon.PartyTracker:RefreshAll() end
-    end
     AddHeader(p3, 0, -234, "SEC_PARTY_COUNTERS")
     AddCheckbox(p3, 0, -256, "CFG_SHOW_PARTY_COUNTERS", "showPartyCounters", nil, refreshParty)
     AddCheckbox(p3, 270, -256, "CFG_SHOW_PLAYER_COUNTER", "showPlayerCounter", nil, refreshParty)
@@ -452,6 +452,44 @@ function ConfigUI:Initialize()
 
     AddActionButton(p4, 0, -166, 220, "BTN_RESET_DEFAULTS", function()
         Addon:ResetConfigToDefaults()
+    end)
+
+    -- TAB 5: Advanced (motion, buttons, badges, times, tones)
+    local p5 = self.panels[5]
+    AddHeader(p5, 0, 0, "SEC_MOTION")
+    AddCheckbox(p5, 0, -22, "CFG_REDUCED_MOTION", "reducedMotion", "CFG_REDUCED_MOTION_TT", function()
+        if Addon.RollStageUI then Addon.RollStageUI:ApplyMotionSetting() end
+    end)
+    AddCycleButton(p5, 0, -50, 270, "CFG_DE_BUTTON", "showDisenchantButton", { "AUTO", "ALWAYS", "NEVER" }, function(v)
+        return Addon:L("DEBTN_" .. tostring(v))
+    end, applyStage)
+    AddCycleButton(p5, 0, -82, 270, "CFG_BADGE_STYLE", "badgeStyle", { "WINS_ROLLS", "WINS", "PERCENT" }, function(v)
+        return Addon:L("BADGE_" .. tostring(v))
+    end, refreshParty)
+    AddCheckbox(p5, 0, -114, "CFG_SHOW_PASS_ALL", "showPassAllButton", "CFG_SHOW_PASS_ALL_TT", function()
+        if Addon.RollStageUI then Addon.RollStageUI:UpdatePassAllButton() end
+    end)
+
+    AddHeader(p5, 0, -150, "SEC_TIMES")
+    AddSlider(p5, 0, -174, 270, "CFG_AUTOHIDE_LOST", "autoHideLost", 0, 60, 1, function(v)
+        return v == 0 and Addon:L("CFG_VALUE_OFF") or (tostring(v) .. "s")
+    end)
+    AddSlider(p5, 300, -174, 270, "CFG_AUTOHIDE_PASSED", "autoHideAllPassed", 0, 60, 1, function(v)
+        return v == 0 and Addon:L("CFG_VALUE_OFF") or (tostring(v) .. "s")
+    end)
+    AddSlider(p5, 0, -222, 270, "CFG_DEATHROLL_MIN", "deathrollMinMax", 20, 1000, 10, function(v) return tostring(v) end)
+    AddSlider(p5, 300, -222, 270, "CFG_CUSTOM_WINDOW", "customRollWindow", 5, 60, 5, function(v) return tostring(v) .. "s" end)
+
+    AddHeader(p5, 300, 0, "SEC_TONES")
+    AddCheckbox(p5, 300, -22, "CFG_SOUND_NEWROLL", "soundNewRoll", "CFG_SOUND_NEWROLL_TT")
+    AddCheckbox(p5, 300, -46, "CFG_SOUND_WARN", "soundWarn", "CFG_SOUND_WARN_TT")
+    AddCycleButton(p5, 300, -74, 270, "CFG_SOUND_CHANNEL", "soundChannel", { "SFX", "Master" }, function(v)
+        return Addon:L("CHANNEL_" .. tostring(v))
+    end)
+    AddCheckbox(p5, 300, -114, "CFG_FLASH_TASKBAR", "flashTaskbar", "CFG_FLASH_TASKBAR_TT")
+    AddCheckbox(p5, 300, -138, "CFG_SHOW_PRICE", "showItemPrice", "CFG_SHOW_PRICE_TT", function()
+        if Addon.PriceSource then Addon.PriceSource:Invalidate() end
+        if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
     end)
 
     self.frame = f

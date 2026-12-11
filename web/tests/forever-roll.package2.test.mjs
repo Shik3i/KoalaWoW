@@ -30,8 +30,9 @@ matrix("B17: the history API alone settles a roll (no chat line needed)", (env) 
 
 matrix("B17: chat line and API for the same roll count once", (env) => {
   env.login();
-  env.run("Party(4) Fire('GROUP_ROSTER_UPDATE') SOUNDS = {}");
+  env.run("Party(4) Fire('GROUP_ROSTER_UPDATE')");
   const r = env.run("return StartRoll('Both')");
+  env.run("SOUNDS = {}"); // the quiet tone for a new roll (D9) is not part of this check
   env.run(`
     local link = ItemLink(${r})
     local d = LH_Add(${r}, { { name = ${J(ME)}, t = "NEED", roll = 100, me = true }, { name = ${J(MIRA)}, t = "NEED", roll = 71 } })
@@ -141,7 +142,7 @@ matrix("B7: 12 open rolls stay fully on screen, separate and clickable (both dir
         ADDON.RollStageUI:ApplyLayout()
         local rolls = {}
         for i = 1, 12 do rolls[i] = StartRoll("Item" .. i) end
-        Advance(1)
+        Pass(1) -- frames run: cards slide into place (D3)
         local tag = dir .. "/" .. scale
         local shown, maxCol = 0, 0
         local rects = {}

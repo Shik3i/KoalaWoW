@@ -1,4 +1,4 @@
-## Interface: 11503
+## Interface: 11503, 16001
 ## Title: Forever AH Profit
 ## Title-deDE: Forever AH Profit — Gewinn-, Risiko- & Arbitrage-Suite
 ## Notes: ToS-compliant Auction House profit, deposit risk, stack-split & arbitrage analyzer for WoW: Forever.

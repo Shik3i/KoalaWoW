@@ -75,8 +75,13 @@ local DEFAULT_CONFIG = {
     trackDirectLoot = true,
     minDirectLootQuality = 2,
     groupModeFilter = "ALL", -- ALL | GROUP | INSTANCE
-    autoHideSeconds = 12,
+    autoHideSeconds = 12,       -- own win / any other result (0 = stays)
+    autoHideLost = 5,           -- somebody else won
+    autoHideAllPassed = 3,      -- everybody passed
     deathrollTimeoutSec = 90,
+    deathrollMinMax = 100,      -- a /roll 1-N only starts a deathroll chain from N on
+    customRollWindow = 20,      -- seconds a group of /roll results stays open
+    showDisenchantButton = "AUTO", -- AUTO (only when available) | ALWAYS | NEVER
 
     -- Sounds
     soundEnabled = true,
@@ -84,6 +89,9 @@ local DEFAULT_CONFIG = {
     soundOnCrit100 = true,
     soundOnFail1 = true,
     soundOwnOnly = true, -- 1s and 100s of other players stay silent
+    soundNewRoll = true, -- a subtle tone when a new roll opens
+    soundWarn = true,    -- a tone shortly before a roll you have not answered runs out
+    soundChannel = "SFX", -- SFX | Master
 
     -- Appearance & Animation
     theme = "MIDNIGHT",
@@ -98,6 +106,10 @@ local DEFAULT_CONFIG = {
     showGlowEffects = true,
     showClassColors = true,
     showParticipantList = true,
+    flashTaskbar = true,      -- flash the taskbar icon for a new roll while the game is in the background
+    showItemPrice = true,     -- auction value from an installed price addon (optional)
+    showPassAllButton = true, -- one click passes all open rolls on screen
+    reducedMotion = false, -- no spin, bounce, fades, slides or reveal: results appear at once
 
     -- Position & Minimap
     stageLocked = false,
@@ -108,6 +120,7 @@ local DEFAULT_CONFIG = {
     -- Party Member Frame Counters
     showPartyCounters = true,
     showPlayerCounter = false,
+    badgeStyle = "WINS_ROLLS", -- WINS_ROLLS | WINS | PERCENT
     partyCounterSide = "RIGHT", -- RIGHT | LEFT
     partyCounterOffsetX = 6,
     partyCounterOffsetY = 0,
@@ -316,7 +329,12 @@ function Addon:FormatTimestamp(ts)
     return tostring(ts)
 end
 
--- Only SOUNDKIT names that exist in both clients. isOwn: the roll belongs to the local player
+-- Only SOUNDKIT names that exist in both clients. isOwn: the roll belongs to the local player.
+-- At most one sound per SOUND_GAP seconds: inside that window only a more important sound gets through.
+local SOUND_GAP = 0.5
+local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NEWROLL = 1 }
+local lastSoundAt, lastSoundPrio = -100, 0
+
 function Addon:PlayRollSound(kind, isOwn)
     local cfg = self:GetConfig()
     if not cfg.soundEnabled or not PlaySound then
@@ -335,9 +353,27 @@ function Addon:PlayRollSound(kind, isOwn)
         soundID = (sk and sk.IG_QUEST_LOG_ABANDON_QUEST) or 846
     elseif kind == "ROLL" then
         soundID = (sk and sk.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+    elseif kind == "NEWROLL" and cfg.soundNewRoll then
+        soundID = sk and sk.IG_QUEST_LIST_OPEN
+    elseif kind == "WARN" and cfg.soundWarn then
+        soundID = sk and sk.ALARM_CLOCK_WARNING_2
     end
-    if soundID then
-        pcall(PlaySound, soundID, "SFX")
+    if not soundID then
+        return
+    end
+    local now = GetTime and GetTime() or 0
+    local prio = SOUND_PRIORITY[kind] or 1
+    if now - lastSoundAt < SOUND_GAP and prio <= lastSoundPrio then
+        return
+    end
+    lastSoundAt, lastSoundPrio = now, prio
+    pcall(PlaySound, soundID, cfg.soundChannel == "Master" and "Master" or "SFX")
+end
+
+-- F14: a roll opens while the game window is in the background: flash the taskbar icon (no-op without the API)
+function Addon:FlashTaskbar()
+    if FlashClientIcon and self:GetConfig().flashTaskbar then
+        pcall(FlashClientIcon)
     end
 end
 
@@ -558,6 +594,8 @@ local function HandleSlashCommand(rawMsg)
         if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
     elseif msg == "status" then
         PrintStatus()
+    elseif msg == "last" then
+        if Addon.RollStageUI then Addon.RollStageUI:RestoreLastCard() end
     else
         Addon:Print(Addon:L("HELP_HEADER"))
         Addon:Print(Addon:L("HELP_CONFIG"))
@@ -567,6 +605,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_RESET"))
         Addon:Print(Addon:L("HELP_RESETPARTY"))
         Addon:Print(Addon:L("HELP_STATUS"))
+        Addon:Print(Addon:L("HELP_LAST"))
         Addon:Print(Addon:L("HELP_ALIASES"))
     end
 end

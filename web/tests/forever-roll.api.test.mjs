@@ -22,7 +22,9 @@ const LUA_BUILTIN = new Set(`assert error getmetatable ipairs next pairs pcall r
 
 // FrameXML (Lua) functions, not in GlobalAPI.lua; checked in the sources of both clients
 // (Blizzard_ItemButton/ItemButtonTemplate.lua, Blizzard_StaticPopup/StaticPopup.lua)
-const FRAMEXML = new Set(["HandleModifiedItemClick", "StaticPopup_Hide"]);
+const FRAMEXML = new Set(["HandleModifiedItemClick", "StaticPopup_Hide", "GameTooltip_ShowCompareItem"]);
+// defined by minimap addons only (not by Blizzard): optional, always behind a nil check
+const ADDON_PROVIDED = new Set(["GetMinimapShape"]);
 
 const files = fs.readdirSync(dir).filter((f) => f.endsWith(".lua") && f !== "Locales.lua");
 
@@ -60,11 +62,11 @@ test("API check: functions and C_* functions exist in the clients, one-client AP
     // plain global calls: name( not preceded by . : or "function "
     for (const m of code.matchAll(/(?<![.:\w])(?<!function\s)([A-Za-z_]\w*)\s*\(/g)) {
       const n = m[1];
-      if (locals.has(n) || LUA_BUILTIN.has(n) || FRAMEXML.has(n) || /^(if|and|or|not|then|return|function|while|until|elseif|in)$/.test(n)) continue;
+      if (locals.has(n) || LUA_BUILTIN.has(n) || FRAMEXML.has(n) || ADDON_PROVIDED.has(n) || /^(if|and|or|not|then|return|function|while|until|elseif|in)$/.test(n)) continue;
       seen.add(n);
     }
     // globals handed over without a call: pcall(Name, ...), x = Name or Name
-    for (const m of code.matchAll(/pcall\(\s*([A-Z][A-Za-z_]\w*)\s*,/g)) seen.add(m[1]);
+    for (const m of code.matchAll(/pcall\(\s*([A-Z][A-Za-z_]\w*)\s*,/g)) if (!FRAMEXML.has(m[1])) seen.add(m[1]);
     for (const name of seen) {
       const inF = API.forever.has(name);
       const inE = API.era.has(name);

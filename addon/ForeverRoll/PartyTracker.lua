@@ -14,6 +14,7 @@ local PartyTracker = {
     wasInGroup = false,
     members = {},
     badges = {}, -- [unit] = Frame
+    frameCache = {}, -- [unit] = unit frame the badge hangs on
 }
 Addon.PartyTracker = PartyTracker
 
@@ -50,7 +51,22 @@ local function Pct(part, total)
     return floor(((part / total) * 100) + 0.5)
 end
 
+local SearchUnitFrame
+
+-- The frame found for a unit is kept; it is searched again only when it is gone or the roster changed
+-- (the search walks every click-cast frame, which must not happen for five units at every roll).
 local function FindUnitFrame(unit)
+    local cache = PartyTracker.frameCache
+    local f = cache[unit]
+    if f and f.IsVisible and f:IsVisible() then
+        return f
+    end
+    f = SearchUnitFrame(unit)
+    cache[unit] = f
+    return f
+end
+
+SearchUnitFrame = function(unit)
     if not _G then return nil end
 
     if unit == "player" then
@@ -159,16 +175,21 @@ local function CreateBadge(unit)
                 GameTooltip:AddLine(Addon:L("PARTY_TT_DIRECT", stats.directLoot), 0.75, 0.88, 0.96)
             end
             local tot = stats.totalChoices
-            GameTooltip:AddLine(
-                Addon:L(
-                    "PARTY_TT_ROLLS",
-                    stats.need, Pct(stats.need, tot),
-                    stats.greed, Pct(stats.greed, tot),
-                    stats.de, Pct(stats.de, tot),
-                    stats.pass, Pct(stats.pass, tot)
-                ),
-                0.92, 0.94, 0.98, true
-            )
+            if tot >= 5 then
+                GameTooltip:AddLine(
+                    Addon:L(
+                        "PARTY_TT_ROLLS",
+                        stats.need, Pct(stats.need, tot),
+                        stats.greed, Pct(stats.greed, tot),
+                        stats.de, Pct(stats.de, tot),
+                        stats.pass, Pct(stats.pass, tot)
+                    ),
+                    0.92, 0.94, 0.98, true
+                )
+            else
+                -- a handful of rolls say nothing in percent
+                GameTooltip:AddLine(Addon:L("PARTY_TT_ROLLS_FEW", stats.need, stats.greed, stats.de, stats.pass), 0.92, 0.94, 0.98, true)
+            end
             if stats.rollCount > 0 then
                 GameTooltip:AddLine(Addon:L("PARTY_TT_AVG", stats.rollSum / stats.rollCount), 0.55, 0.82, 0.98)
             end
@@ -231,6 +252,7 @@ function PartyTracker:ResetSession(announce)
 end
 
 function PartyTracker:OnGroupRosterUpdate()
+    self.frameCache = {}
     local numMembers = GetNumGroupMembers and GetNumGroupMembers() or 0
     local inGroup = numMembers > 0
 
@@ -345,6 +367,24 @@ function PartyTracker:RecordDirectLoot(playerName)
     end
 end
 
+local BADGE_ICON = "|TInterface\\AddOns\\ForeverRoll\\Textures\\d100_body.tga:12:12|t"
+
+-- compact by default: "[d100] 3 · 12 rolls"; percentages only on request (and in the tooltip from 5 rolls on)
+function PartyTracker:BadgeLabel(stats, style)
+    if not stats or (stats.totalChoices == 0 and stats.wins == 0) then
+        return BADGE_ICON .. " |cff34d3990|r |cff94a3b8-|r"
+    end
+    if style == "PERCENT" then
+        local tot = stats.totalChoices
+        return format("|cff34d399%d|r | |cff38bdf8%s:%d%%|r |cfffbbf24%s:%d%%|r |cff94a3b8%s:%d%%|r", stats.wins,
+            Addon:L("BADGE_LETTER_NEED"), Pct(stats.need, tot), Addon:L("BADGE_LETTER_GREED"), Pct(stats.greed, tot),
+            Addon:L("BADGE_LETTER_PASS"), Pct(stats.pass, tot))
+    elseif style == "WINS" then
+        return format("%s |cff34d399%d|r", BADGE_ICON, stats.wins)
+    end
+    return format("%s |cff34d399%d|r |cff94a3b8·|r %s", BADGE_ICON, stats.wins, Addon:L("BADGE_ROLLS", stats.totalChoices))
+end
+
 function PartyTracker:UpdateBadge(unit)
     local badge = self.badges[unit]
     if not badge then return end
@@ -386,16 +426,7 @@ function PartyTracker:UpdateBadge(unit)
     local key = Addon:NormalizePlayerKey(name)
     local stats = self.members[key]
 
-    local label
-    if not stats or (stats.totalChoices == 0 and stats.wins == 0) then
-        label = "|cff34d3990|r |cff94a3b8-|r"
-    else
-        local tot = stats.totalChoices
-        local nPct = Pct(stats.need, tot)
-        local gPct = Pct(stats.greed, tot)
-        local pPct = Pct(stats.pass, tot)
-        label = format("|cff34d399%d|r | |cff38bdf8N:%d%%|r |cfffbbf24G:%d%%|r |cff94a3b8P:%d%%|r", stats.wins, nPct, gPct, pPct)
-    end
+    local label = self:BadgeLabel(stats, cfg.badgeStyle)
 
     badge.text:SetText(label)
     local textW = badge.text.GetStringWidth and badge.text:GetStringWidth() or 96

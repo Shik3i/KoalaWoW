@@ -250,6 +250,7 @@ function RollEngine:CastLootRoll(rollID, rollChoice)
             p.rollValue = math.random(1, 100)
         end
         session.localRolled = true
+        session.myChoice = p.rollType
         Addon:PlayRollSound("ROLL", true)
         if Addon.RollStageUI then
             Addon.RollStageUI:UpdateCard(session, p.rollValue)
@@ -258,6 +259,9 @@ function RollEngine:CastLootRoll(rollID, rollChoice)
     end
 
     if RollOnLoot then
+        if session then
+            session.myChoice = ({ [1] = "NEED", [2] = "GREED", [3] = "DE", [0] = "PASS" })[rollChoice]
+        end
         RollOnLoot(rollID, rollChoice)
         Addon:PlayRollSound("ROLL", true)
     end
@@ -506,6 +510,8 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     if Addon.RollStageUI then
         Addon.RollStageUI:ShowCard(session)
     end
+    Addon:PlayRollSound("NEWROLL", true)
+    Addon:FlashTaskbar()
 
     -- Safe fallback cleanup only well after the roll timer expires; what it saves is a guess
     if C_Timer and C_Timer.After then
@@ -554,6 +560,25 @@ function RollEngine:RecoverOpenRolls()
     end
     if restored and Addon.LootSource then
         Addon.LootSource:Rescan() -- the history knows whether the player already chose
+    end
+end
+
+-- D2: the own Need roll is known right after the click. The die starts to roll at once instead of at the
+-- end of the roll; chat and history lines that report the same value change nothing afterwards.
+function RollEngine:OnMainSpecNeedRoll(rollID, roll)
+    if type(rollID) ~= "number" or type(roll) ~= "number" then
+        return
+    end
+    local session = self:FindSessionByRollID(rollID)
+    if not session or session.isSimulated or session.settled then
+        return
+    end
+    local me = Addon:GetPlayerName()
+    local isNew, _, p = self:ApplyRoll(session, me, "NEED", roll)
+    session.localRolled = true
+    session.myChoice = "NEED"
+    if Addon.RollStageUI then
+        Addon.RollStageUI:UpdateCard(session, isNew and roll or nil)
     end
 end
 
@@ -833,7 +858,7 @@ function RollEngine:OnChatMsgSystem(msg)
     local targetGroup = nil
     for i = #self.activeCustomGroups, 1, -1 do
         local g = self.activeCustomGroups[i]
-        if not g.finished and g.minVal == minVal and g.maxVal == maxVal and (now - (g.updatedAt or 0)) <= 20 then
+        if not g.finished and g.minVal == minVal and g.maxVal == maxVal and (now - (g.updatedAt or 0)) <= (cfg.customRollWindow or 20) then
             targetGroup = g
             break
         end
@@ -877,7 +902,7 @@ function RollEngine:OnChatMsgSystem(msg)
 
     -- A roll can open a Deathroll if it narrows the range (a roll of the full maximum gives the next
     -- player nothing to answer: /roll 100 after a 100 is a group roll, not a duel)
-    if cfg.showDeathrolls and minVal == 1 and maxVal >= 20 and value > 1 and value < maxVal then
+    if cfg.showDeathrolls and minVal == 1 and maxVal >= (cfg.deathrollMinMax or 100) and value > 1 and value < maxVal then
         local drSeed = {
             id = Addon:NextId("dr"),
             kind = "DEATHROLL",
@@ -1068,6 +1093,8 @@ if eventFrame then
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     -- Forever confirms disenchant rolls with their own event; Era has no such event
     pcall(eventFrame.RegisterEvent, eventFrame, "CONFIRM_DISENCHANT_ROLL")
+    -- Forever hands over the own Need roll right after the click (rollID, roll, isWinning); Era has no such event
+    pcall(eventFrame.RegisterEvent, eventFrame, "MAIN_SPEC_NEED_ROLL")
 
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         -- values the client hides from addons must never be compared or matched
@@ -1111,6 +1138,8 @@ if eventFrame then
             RollEngine:OnStartLootRoll(arg1, arg2)
         elseif event == "CANCEL_LOOT_ROLL" then
             RollEngine:OnCancelLootRoll(arg1)
+        elseif event == "MAIN_SPEC_NEED_ROLL" then
+            RollEngine:OnMainSpecNeedRoll(arg1, arg2)
         elseif event == "CONFIRM_LOOT_ROLL" or event == "CONFIRM_DISENCHANT_ROLL" then
             RollEngine:OnConfirmLootRoll(arg1, arg2)
         elseif event == "CHAT_MSG_LOOT" then

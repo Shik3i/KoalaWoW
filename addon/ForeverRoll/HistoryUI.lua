@@ -204,7 +204,14 @@ function HistoryUI:RenderRunsTab()
         end
 
         row.title:SetText(run.instanceName or Addon:L("HIST_OPEN_WORLD"))
-        row.sub:SetText(format("%s  |  %s", Addon:FormatTimestamp(run.startedAt), Addon:L("HIST_RUN_ITEMS", #(run.items or {}))))
+        local value = ""
+        if Addon.PriceSource then
+            local sum, priced = Addon.PriceSource:RunValue(run)
+            if priced > 0 then
+                value = "  |  |cffffd24d" .. Addon:L("PRICE_APPROX", Addon.PriceSource:Format(sum) or "?") .. "|r"
+            end
+        end
+        row.sub:SetText(format("%s  |  %s%s", Addon:FormatTimestamp(run.startedAt), Addon:L("HIST_RUN_ITEMS", #(run.items or {})), value))
         row:SetScript("OnClick", function()
             self.selectedRunId = run.id
             self:Refresh()
@@ -388,6 +395,14 @@ function HistoryUI:RenderStats()
         Addon:L("HIST_STAT_FAIL1") .. ":  |cfff87171" .. tostring(s.fail1) .. "|r",
         Addon:L("HIST_STAT_DEATHROLL") .. ":  |cff34d399" .. tostring(s.drWins) .. "|r / |cfff87171" .. tostring(s.drLosses) .. "|r",
     }
+    if s.luckPercent then
+        local color = s.luckPercent >= 0 and "|cff34d399" or "|cfff87171"
+        lines[#lines + 1] = Addon:L("HIST_STAT_LUCK") .. ":  " .. color
+            .. Addon:L("HIST_LUCK_VALUE", s.luckWins, s.luckExpected, format("%+.0f%%", s.luckPercent)) .. "|r"
+    else
+        lines[#lines + 1] = Addon:L("HIST_STAT_LUCK") .. ":  |cff94a3b8"
+            .. Addon:L("HIST_LUCK_FEW", s.luckRolls or 0, 20) .. "|r"
+    end
     self.statsText:SetText(table.concat(lines, "\n"))
 end
 

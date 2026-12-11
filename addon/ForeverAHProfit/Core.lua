@@ -360,8 +360,9 @@ eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("MERCHANT_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
-eventFrame:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
-eventFrame:RegisterEvent("NEW_AUCTION_UPDATE")
+-- events of the classic auction house; unknown to the Forever client, where registering them is an error
+pcall(eventFrame.RegisterEvent, eventFrame, "AUCTION_ITEM_LIST_UPDATE")
+pcall(eventFrame.RegisterEvent, eventFrame, "NEW_AUCTION_UPDATE")
 eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 if C_AuctionHouse then
     eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
@@ -460,3 +461,19 @@ end)
 SLASH_FOREVERAHPROFIT1 = "/fah"
 SLASH_FOREVERAHPROFIT2 = "/foreverah"
 SlashCmdList["FOREVERAHPROFIT"] = HandleSlashCommand
+
+-- Public, read-only price API for other addons (ForeverRoll shows it next to loot rolls).
+-- Returns the last scanned minimum buyout per unit in copper and the scan time, or nil.
+function ForeverAHProfit_GetPrice(itemID)
+    itemID = tonumber(itemID)
+    local db = ForeverAHProfitDB
+    local entry = itemID and type(db) == "table" and type(db.items) == "table" and db.items[itemID]
+    if type(entry) ~= "table" then
+        return nil
+    end
+    local price = tonumber(entry.minBuyout)
+    if not price or price <= 0 then
+        return nil
+    end
+    return price, tonumber(entry.lastSeenTimestamp)
+end

@@ -284,6 +284,8 @@ function History:RecordItemRoll(session)
         self:CommitRun(run)
     end
 
+    self:IndexEntry(session, entry)
+
     if session.winner then
         self.recentWonLinks[session.itemLink] = Now()
     end
@@ -413,6 +415,7 @@ function History:PruneHistory()
     local maxRuns = cfg.maxRuns or 150
     while #ForeverRollDB.runs > maxRuns do
         tremove(ForeverRollDB.runs)
+        self.itemIndex = nil
     end
     local maxCustom = cfg.maxCustomRolls or 500
     while #ForeverRollDB.customRolls > maxCustom do
@@ -424,6 +427,7 @@ function History:ClearHistory()
     Addon:EnsureDB()
     ForeverRollDB.runs = {}
     ForeverRollDB.customRolls = {}
+    self.itemIndex = nil
     self.active = nil
     self.recentWonLinks = {}
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
@@ -431,14 +435,34 @@ function History:ClearHistory()
     end
 end
 
+-- every run knows the character that recorded it, so the numbers are right account-wide
+local function isOwner(ownerChar, name)
+    if not name or name == "" then return false end
+    if not ownerChar then return Addon:IsLocalPlayer(name) end
+    return Addon:NormalizePlayerKey(name) == Addon:NormalizePlayerKey(ownerChar)
+end
+
+local LUCK_MIN_ROLLS = 20
+local TIER = { NEED = 3, GREED = 2, DE = 1 }
+
+-- C1: what an item was worth to the owner in chances. nil when the owner did not roll for it.
+-- Everybody who chose the highest tier has the same chance, a lower choice has none.
+local function ItemChance(item, ownerChar)
+    local mine
+    local top, atTop = 0, 0
+    for _, p in ipairs(item.participants or {}) do
+        local t = TIER[p.rollType]
+        if t then
+            if t > top then top, atTop = t, 1 elseif t == top then atTop = atTop + 1 end
+            if isOwner(ownerChar, p.name) then mine = t end
+        end
+    end
+    if not mine then return nil end
+    return (mine == top) and (1 / atTop) or 0
+end
+
 function History:GetStats()
     Addon:EnsureDB()
-    -- every run knows the character that recorded it, so the numbers are right account-wide
-    local function isOwner(ownerChar, name)
-        if not name or name == "" then return false end
-        if not ownerChar then return Addon:IsLocalPlayer(name) end
-        return Addon:NormalizePlayerKey(name) == Addon:NormalizePlayerKey(ownerChar)
-    end
     local totalRuns = #ForeverRollDB.runs
     local totalItems = 0
     local myWins = 0
@@ -448,10 +472,21 @@ function History:GetStats()
     local fail1 = 0
     local drWins = 0
     local drLosses = 0
+    local luckRolls, luckExpected, luckWins = 0, 0, 0
 
     for _, run in ipairs(ForeverRollDB.runs) do
         for _, item in ipairs(run.items or {}) do
             totalItems = totalItems + 1
+            if not item.inferred and (item.outcome == "WON" or item.outcome == "ALL_PASSED") then
+                local chance = ItemChance(item, run.char)
+                if chance then
+                    luckRolls = luckRolls + 1
+                    luckExpected = luckExpected + chance
+                    if item.outcome == "WON" and isOwner(run.char, item.winner) then
+                        luckWins = luckWins + 1
+                    end
+                end
+            end
             if item.outcome == "WON" and isOwner(run.char, item.winner) then
                 myWins = myWins + 1
             end
@@ -497,7 +532,96 @@ function History:GetStats()
         fail1 = fail1,
         drWins = drWins,
         drLosses = drLosses,
+        luckRolls = luckRolls,
+        luckWins = luckWins,
+        luckExpected = luckExpected,
+        -- +45 means 45 % more wins than the chances predicted; nil while there is too little data
+        luckPercent = (luckRolls >= LUCK_MIN_ROLLS and luckExpected > 0) and ((luckWins - luckExpected) / luckExpected * 100) or nil,
     }
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- C2: per item "seen / rolled / got". Built once from the runs, then kept up to date entry by entry.
+-- ---------------------------------------------------------------------------------------------------
+local function EntryContribution(entry, ownerChar)
+    local rolled = 0
+    for _, p in ipairs(entry.participants or {}) do
+        if TIER[p.rollType] and isOwner(ownerChar, p.name) then rolled = 1 break end
+    end
+    local won = (entry.outcome == "WON" and isOwner(ownerChar, entry.winner)) and 1 or 0
+    return { 1, rolled, won }
+end
+
+local function ItemIDOf(entry)
+    return entry.itemID or Addon:GetItemIDFromLink(entry.itemLink)
+end
+
+function History:BuildItemIndex()
+    Addon:EnsureDB()
+    local idx = {}
+    for _, run in ipairs(ForeverRollDB.runs) do
+        for _, item in ipairs(run.items or {}) do
+            if item.outcome == "WON" or item.outcome == "ALL_PASSED" then
+                local id = ItemIDOf(item)
+                if id then
+                    local c = EntryContribution(item, run.char)
+                    local e = idx[id]
+                    if not e then e = { seen = 0, rolled = 0, won = 0 } idx[id] = e end
+                    e.seen, e.rolled, e.won = e.seen + c[1], e.rolled + c[2], e.won + c[3]
+                end
+            end
+        end
+    end
+    self.itemIndex = idx
+    return idx
+end
+
+function History:InvalidateItemIndex()
+    self.itemIndex = nil
+end
+
+-- what an item has been so far; the index is built on first use, never per frame
+function History:GetItemStat(itemID)
+    if not itemID then return nil end
+    local idx = self.itemIndex or self:BuildItemIndex()
+    return idx[itemID]
+end
+
+-- a session's entry was saved or changed: apply the difference to what it contributed before
+function History:IndexEntry(session, entry)
+    if not session or not (entry.outcome == "WON" or entry.outcome == "ALL_PASSED") then return end
+    local id = ItemIDOf(entry)
+    if not id then return end
+    local idx = self.itemIndex
+    local c = EntryContribution(entry, nil)
+    if not idx then
+        session.idxCounted = c -- the entry is saved: the next build of the index includes it
+        return
+    end
+    local prev = session.idxCounted or { 0, 0, 0 }
+    local e = idx[id]
+    if not e then e = { seen = 0, rolled = 0, won = 0 } idx[id] = e end
+    e.seen, e.rolled, e.won = e.seen + c[1] - prev[1], e.rolled + c[2] - prev[2], e.won + c[3] - prev[3]
+    session.idxCounted = c
+end
+
+-- today (since local midnight): wins, rolls the player took part in (Need/Greed/Disenchant)
+function History:GetTodayStats()
+    local out = { wins = 0, rolls = 0 }
+    if not date or not time then return out end
+    local t = date("*t")
+    local midnight = time({ year = t.year, month = t.month, day = t.day, hour = 0 })
+    for _, run in ipairs((ForeverRollDB and ForeverRollDB.runs) or {}) do
+        if (run.updatedAt or run.startedAt or 0) < midnight then break end
+        for _, item in ipairs(run.items or {}) do
+            if (item.timestamp or 0) >= midnight and (item.outcome == "WON" or item.outcome == "ALL_PASSED") then
+                local c = EntryContribution(item, run.char)
+                out.rolls = out.rolls + c[2]
+                out.wins = out.wins + c[3]
+            end
+        end
+    end
+    return out
 end
 
 function History:ItemMatchesFilter(item, searchLower, qualityFilter, typeFilter)
