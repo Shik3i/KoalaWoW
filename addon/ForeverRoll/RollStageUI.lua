@@ -115,14 +115,15 @@ local function CreateCard(parent)
     closeTxt:SetText("|cff94a3b8x|r")
     closeBtn:SetScript("OnClick", function()
         if card.session then
-            RollStageUI:DismissCard(card.session.id)
+            RollStageUI:CloseCard(card.session.id)
         end
     end)
     closeBtn:SetScript("OnEnter", function(self)
         closeTxt:SetText("|cffffffffx|r")
         if GameTooltip and GameTooltip.SetOwner then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(Addon:L("BTN_CLOSE"))
+            local pending = RollStageUI:IsPendingRealRoll(card)
+            GameTooltip:SetText(Addon:L(pending and "BTN_CLOSE_PENDING" or "BTN_CLOSE"))
             GameTooltip:Show()
         end
     end)
@@ -255,7 +256,7 @@ function RollStageUI:ReleaseCard(card)
     card:Hide()
 end
 
--- A card awaits the local player's Need/Greed/DE/Pass choice (Blizzard frames are suppressed meanwhile)
+-- A card awaits the local player's Need/Greed/DE/Pass choice (its Blizzard frame is muted meanwhile)
 local function IsAwaitingLocalChoice(card)
     local s = card and card.session
     if not s or s.kind ~= "ITEM" or s.settled or s.localRolled then
@@ -292,7 +293,32 @@ function RollStageUI:DismissCard(sessionId)
         self:ReleaseCard(card)
         self:ReflowCards()
         self:UpdateCombatVisibility()
+        Addon:ApplyBlizzardRollFrameVisibility()
     end
+end
+
+function RollStageUI:IsPendingRealRoll(card)
+    return IsAwaitingLocalChoice(card) and not card.session.isSimulated
+end
+
+function RollStageUI:OffersRollButtons(sessionId)
+    local card = self:FindActiveCard(sessionId)
+    return card and self.anchor:IsShown() and card:IsShown() and card.btnPass:IsShown() and true or false
+end
+
+-- X button: closing an undecided roll hands it over to its Blizzard frame. Without one (Blizzard only
+-- has four) the card stays, otherwise the roll would silently time out.
+function RollStageUI:CloseCard(sessionId)
+    local card = self:FindActiveCard(sessionId)
+    if not card then return end
+    if self:IsPendingRealRoll(card) then
+        if not Addon:HasBlizzardRollFrame(card.session.rollID) then
+            Addon:Print(Addon:L("ROLL_CARD_KEPT"))
+            return
+        end
+        card.session.handedToBlizzard = true
+    end
+    self:DismissCard(sessionId)
 end
 
 function RollStageUI:ScheduleAutoHide(sessionId)
@@ -615,6 +641,7 @@ function RollStageUI:ShowCard(session, animateRollValue)
         self:PopulateCard(existing, session, animateRollValue)
         self:ReflowCards()
         self:UpdateCombatVisibility()
+        Addon:ApplyBlizzardRollFrameVisibility()
         return
     end
 
@@ -638,6 +665,7 @@ function RollStageUI:ShowCard(session, animateRollValue)
     tinsert(self.activeCards, card)
     self:ReflowCards()
     self:UpdateCombatVisibility()
+    Addon:ApplyBlizzardRollFrameVisibility()
 end
 
 function RollStageUI:UpdateCard(session, animateRollValue)
@@ -646,6 +674,7 @@ function RollStageUI:UpdateCard(session, animateRollValue)
         self:PopulateCard(card, session, animateRollValue)
         self:ReflowCards()
         self:UpdateCombatVisibility()
+        Addon:ApplyBlizzardRollFrameVisibility()
     end
 end
 

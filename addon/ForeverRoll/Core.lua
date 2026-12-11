@@ -1,7 +1,8 @@
 local addonName, Addon = ...
 
 local floor, format, strlower, strtrim = math.floor, string.format, string.lower, strtrim
-local tostring, tonumber, pairs, type, select = tostring, tonumber, pairs, type, select
+local tostring, tonumber, pairs, ipairs, type, select = tostring, tonumber, pairs, ipairs, type, select
+local tinsert = table.insert
 local match = string.match
 local time = time
 local date = date
@@ -305,74 +306,95 @@ function Addon:IsContextAllowed()
     return true
 end
 
--- Blizzard roll frames may only be suppressed when ForeverRoll will actually show a
--- clickable card for the roll; otherwise the roll would silently time out (auto-pass).
+-- ForeverRoll cards only replace the Blizzard roll frames when item rolls are shown in this context
 function Addon:ShouldReplaceBlizzardRollFrames()
     local cfg = self:GetConfig()
     return (cfg.enabled and cfg.replaceBlizzardRollFrames and cfg.showItemRolls and self:IsContextAllowed()) and true or false
 end
 
-function Addon:ApplyBlizzardRollFrameVisibility()
-    local replace = self:ShouldReplaceBlizzardRollFrames()
+-- Blizzard keeps opening, queueing and closing its own roll frames on every client. ForeverRoll only
+-- makes a frame invisible and click-through while one of its cards covers that exact roll, so a roll
+-- without a card always has a clickable frame. Never Hide() these frames or touch their events:
+-- that desyncs GroupLootContainer (rollFrames, waitingRolls) and spreads taint into the managed frames.
+local NUM_BLIZZARD_ROLL_FRAMES = 4
+local rollFrameMouseRegions = {} -- [GroupLootFrameN] = regions that accept the mouse by default
+local mutedRollFrames = {}
 
-    if UIParent then
-        if replace then
-            if UIParent.UnregisterEvent then
-                pcall(UIParent.UnregisterEvent, UIParent, "START_LOOT_ROLL")
-            end
-        else
-            if UIParent.RegisterEvent then
-                pcall(UIParent.RegisterEvent, UIParent, "START_LOOT_ROLL")
-            end
+local function CollectMouseRegions(frame, out)
+    if frame.IsMouseEnabled and frame:IsMouseEnabled() then
+        tinsert(out, frame)
+    end
+    if frame.GetChildren then
+        for _, child in ipairs({ frame:GetChildren() }) do
+            CollectMouseRegions(child, out)
         end
     end
-    self.blizzRollFramesSuppressed = replace
+    return out
+end
 
-    if replace then
-        -- Only hide Blizzard frames for rolls that already have a ForeverRoll card;
-        -- frames for untracked rolls stay visible so they remain clickable.
-        local active = self.RollEngine and self.RollEngine.activeItemRolls or {}
-        local anyVisible = false
-        for i = 1, 4 do
-            local gf = _G and _G["GroupLootFrame" .. i]
-            if gf and gf.IsShown and gf:IsShown() then
-                if gf.rollID and active[gf.rollID] then
-                    gf:Hide()
-                else
-                    anyVisible = true
-                end
-            end
-        end
-        if not anyVisible and GroupLootContainer and GroupLootContainer.Hide then
-            GroupLootContainer:Hide()
-        end
+local function SetRollFrameMuted(frame, muted)
+    if (mutedRollFrames[frame] or false) == muted then
+        return
+    end
+    mutedRollFrames[frame] = muted
+    frame:SetAlpha(muted and 0 or 1)
+    for _, region in ipairs(rollFrameMouseRegions[frame]) do
+        region:EnableMouse(not muted)
     end
 end
 
--- Opens the Blizzard roll frame for a roll ForeverRoll will not display itself,
--- used when UIParent's START_LOOT_ROLL handler was unregistered at event time.
-function Addon:OpenBlizzardRollFrame(rollID, rollTime)
-    if not rollID or not GroupLootFrame_OpenNewFrame then
+local function SyncRollFrame(frame)
+    local covered = Addon:ShouldReplaceBlizzardRollFrames()
+        and Addon.RollEngine and Addon.RollEngine:IsRollCovered(frame.rollID)
+    SetRollFrameMuted(frame, covered and true or false)
+end
+
+-- The container reserves 100 px per roll frame and pushes the cast bar up; keep it flat while every
+-- roll in it is (or, for a roll that is just starting, is about to be) covered by a card.
+local function OnRollContainerSetHeight(container, height)
+    if height == 1 or not Addon.RollEngine or not Addon:ShouldReplaceBlizzardRollFrames() then
         return
     end
-    local function Open()
-        -- UIParent may still receive the current event after being re-registered: never open twice
-        for i = 1, 4 do
-            local gf = _G and _G["GroupLootFrame" .. i]
-            if gf and gf.IsShown and gf:IsShown() and gf.rollID == rollID then
-                return
-            end
+    for _, frame in pairs(container.rollFrames or {}) do
+        if not rollFrameMouseRegions[frame] then
+            return -- bonus roll or similar
         end
-        if GetLootRollTimeLeft and (GetLootRollTimeLeft(rollID) or 0) <= 0 then
+        if Addon.RollEngine:FindSessionByRollID(frame.rollID) and not Addon.RollEngine:IsRollCovered(frame.rollID) then
             return
         end
-        pcall(GroupLootFrame_OpenNewFrame, rollID, rollTime)
     end
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0, Open)
-    else
-        Open()
+    container:SetHeight(1)
+end
+
+local rollContainerHooked = false
+function Addon:ApplyBlizzardRollFrameVisibility()
+    for i = 1, NUM_BLIZZARD_ROLL_FRAMES do
+        local frame = _G["GroupLootFrame" .. i]
+        if frame then
+            if not rollFrameMouseRegions[frame] then
+                rollFrameMouseRegions[frame] = CollectMouseRegions(frame, {})
+                frame:HookScript("OnShow", SyncRollFrame)
+            end
+            if frame:IsShown() then
+                SyncRollFrame(frame)
+            end
+        end
     end
+    if not rollContainerHooked and GroupLootContainer and hooksecurefunc then
+        rollContainerHooked = true
+        hooksecurefunc(GroupLootContainer, "SetHeight", OnRollContainerSetHeight)
+    end
+end
+
+-- True while Blizzard has a frame open for this roll (muted or not)
+function Addon:HasBlizzardRollFrame(rollID)
+    for i = 1, NUM_BLIZZARD_ROLL_FRAMES do
+        local frame = _G["GroupLootFrame" .. i]
+        if frame and frame:IsShown() and frame.rollID == rollID then
+            return true
+        end
+    end
+    return false
 end
 
 local function HandleSlashCommand(rawMsg)

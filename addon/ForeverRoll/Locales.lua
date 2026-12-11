@@ -33,6 +33,8 @@ local LOCALES = {
         BTN_PASS_TT = "Pass on this item",
         BTN_UNAVAILABLE = "Not eligible for this roll option",
         BTN_CLOSE = "Dismiss card",
+        BTN_CLOSE_PENDING = "Close card and roll in the Blizzard window instead",
+        ROLL_CARD_KEPT = "The card stays open: Blizzard has no free window for this roll. Choose Need, Greed or Pass.",
 
         -- Stage / Anchor
         STAGE_ANCHOR = "ForeverRoll Stage (Drag to move)",
@@ -261,6 +263,8 @@ local LOCALES = {
         BTN_PASS_TT = "Auf diesen Gegenstand verzichten",
         BTN_UNAVAILABLE = "Für diesen Wurf nicht berechtigt",
         BTN_CLOSE = "Karte schließen",
+        BTN_CLOSE_PENDING = "Karte schließen und im Blizzard-Fenster würfeln",
+        ROLL_CARD_KEPT = "Die Karte bleibt offen: Blizzard hat für diesen Wurf kein freies Fenster. Wähle Bedarf, Gier oder Passen.",
 
         -- Stage / Anchor
         STAGE_ANCHOR = "ForeverRoll Bühne (Ziehen zum Verschieben)",

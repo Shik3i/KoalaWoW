@@ -99,6 +99,21 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
   assert.match(coreLua, /function Addon:IsLocalPlayer/, "Core.lua must define IsLocalPlayer");
 });
 
+test("ForeverRoll only mutes Blizzard roll frames per roll and never hides them or their events", () => {
+  const read = (f) => fs.readFileSync(path.join(addonDir, f), "utf8");
+  const coreLua = read("Core.lua");
+  assert.doesNotMatch(coreLua, /START_LOOT_ROLL/, "Core.lua must not (un)register Blizzard's START_LOOT_ROLL: Forever does not handle it in UIParent");
+  assert.doesNotMatch(coreLua, /GroupLootContainer:Hide|gf:Hide/, "Blizzard roll frames must not be hidden directly");
+  assert.match(coreLua, /HookScript\("OnShow", SyncRollFrame\)/, "Every reopened Blizzard roll frame must be re-evaluated");
+  assert.match(coreLua, /RollEngine:IsRollCovered\(frame\.rollID\)/, "Muting must depend on the exact roll");
+
+  const stageUI = read("RollStageUI.lua");
+  const close = stageUI.match(/function RollStageUI:CloseCard[\s\S]*?\nend/)?.[0] ?? "";
+  assert.match(close, /HasBlizzardRollFrame/, "X on an undecided roll must check for a Blizzard frame first");
+  assert.match(close, /handedToBlizzard = true/, "X on an undecided roll must hand it over to Blizzard");
+  assert.match(stageUI, /closeBtn:SetScript\("OnClick"[\s\S]{0,120}RollStageUI:CloseCard/, "The X button must use CloseCard");
+});
+
 test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => {
   const text = fs.readFileSync(path.join(addonDir, "Locales.lua"), "utf8");
   const enMatch = text.match(/enUS\s*=\s*\{([\s\S]*?)\n\s*\},\s*\n\s*deDE\s*=\s*\{([\s\S]*?)\n\s*\},/);

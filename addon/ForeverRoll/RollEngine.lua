@@ -254,16 +254,32 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
     end
 end
 
-function RollEngine:OnStartLootRoll(rollID, rollTime)
-    -- UIParent handled (or skipped) this event before us, based on the suppression state at that moment
-    local wasSuppressed = Addon.blizzRollFramesSuppressed
-    Addon:ApplyBlizzardRollFrameVisibility()
-
-    if wasSuppressed and not Addon:ShouldReplaceBlizzardRollFrames() then
-        -- ForeverRoll will not offer roll buttons for this roll: make sure the player still gets a Blizzard frame
-        Addon:OpenBlizzardRollFrame(rollID, rollTime)
+function RollEngine:FindSessionByRollID(rollID)
+    if not rollID then
+        return nil
     end
+    for i = #self.recentItemSessions, 1, -1 do
+        local session = self.recentItemSessions[i]
+        if session.rollID == rollID and not session.isSimulated then
+            return session
+        end
+    end
+    return nil
+end
 
+-- A roll is covered while a card offers its buttons, or once the local player has chosen there
+function RollEngine:IsRollCovered(rollID)
+    local session = self:FindSessionByRollID(rollID)
+    if not session or session.handedToBlizzard then
+        return false
+    end
+    if session.localRolled then
+        return true
+    end
+    return Addon.RollStageUI and Addon.RollStageUI:OffersRollButtons(session.id) or false
+end
+
+function RollEngine:OnStartLootRoll(rollID, rollTime)
     local cfg = Addon:GetConfig()
     if not Addon:IsContextAllowed() or not cfg.showItemRolls then
         return
@@ -304,10 +320,6 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
     tinsert(self.recentItemSessions, session)
     while #self.recentItemSessions > 25 do
         tremove(self.recentItemSessions, 1)
-    end
-    if not wasSuppressed and Addon:ShouldReplaceBlizzardRollFrames() then
-        -- UIParent already opened a Blizzard frame for this roll; hide the duplicate now that it is tracked
-        Addon:ApplyBlizzardRollFrameVisibility()
     end
 
     if Addon.RollStageUI then
