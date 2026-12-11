@@ -501,6 +501,16 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
         participants = {},
     }
 
+    -- E2/E3: how this roll is shown is decided once, when it opens; a later change of the setting affects new
+    -- rolls only, so an open roll never loses the way to answer it
+    local mode = Addon:GetContextMode()
+    session.ctxMode = mode
+    session.noCard = mode == "BLIZZARD" or nil
+    session.compactRow = (mode == "COMPACT" or (session.quality or 1) < (cfg.minCardQuality or 0)) or nil
+
+    -- the result belongs to the run the item dropped in, also when the player has left the instance by then
+    session.run = Addon.History and Addon.History:EnsureActiveRun() or nil
+
     self.activeItemRolls[rollID] = session
     tinsert(self.recentItemSessions, session)
     while #self.recentItemSessions > 25 do
@@ -696,9 +706,23 @@ function RollEngine:ApplyHistoryResult(session, entries, done, allPassed)
     end
 end
 
+function RollEngine:HasOpenRolls()
+    for _, session in pairs(self.activeItemRolls) do
+        if not session.settled and not session.isSimulated then
+            return true
+        end
+    end
+    return false
+end
+
 function RollEngine:OnChatMsgLoot(msg)
     msg = SafeRead(msg)
-    if type(msg) ~= "string" or not Addon:IsContextAllowed() then
+    if type(msg) ~= "string" then
+        return
+    end
+    -- a roll that was opened here still gets its result when the player has left or switched the place off meanwhile
+    local allowed = Addon:IsContextAllowed()
+    if not allowed and not self:HasOpenRolls() then
         return
     end
 
@@ -709,6 +733,10 @@ function RollEngine:OnChatMsgLoot(msg)
             self:HandleLootLine(entry, ReadCaptures(entry.compiled, m))
             return
         end
+    end
+
+    if not allowed then
+        return
     end
 
     -- Direct loot (for dungeon history)

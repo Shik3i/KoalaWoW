@@ -266,14 +266,19 @@ function History:RecordItemRoll(session)
 
     local entry = session.historyEntry
     if entry then
+        local pinned, deleted = entry.pinned, entry.deleted -- the player's marks survive a late result
         for key in pairs(entry) do
             entry[key] = nil
         end
         for key, value in pairs(fresh) do
             entry[key] = value
         end
+        entry.pinned, entry.deleted = pinned, deleted
     else
-        local run = self:EnsureActiveRun()
+        local run = session.run
+        if not run or (run.committed and self:FindRunById(run.id) ~= run) then -- none known, or deleted meanwhile
+            run = self:EnsureActiveRun()
+        end
         if not run then
             return -- open world, not logged
         end
@@ -409,13 +414,94 @@ function History:RecordCustomRollSession(session)
     end
 end
 
+-- ---------------------------------------------------------------------------------------------------
+-- Pins, deletion and retention (F9, F10, E18). This is the player's own data: nothing is removed without a way
+-- back. Every removal (also the automatic ones) goes onto an undo stack that lives until logout.
+-- ---------------------------------------------------------------------------------------------------
+local UNDO_LIMIT = 20
+local isOwnerFn -- set below, next to isOwner
+History.undoStack = {}
+
+local function PushUndo(self, op)
+    op.at = (GetTime and GetTime()) or 0
+    tinsert(self.undoStack, op)
+    while #self.undoStack > UNDO_LIMIT do
+        tremove(self.undoStack, 1)
+    end
+end
+
+-- entries of a removed run carry the flag too, so a result that arrives later does not touch the item index
+local function MarkRuns(runs, flag)
+    for _, run in ipairs(runs or {}) do
+        for _, item in ipairs(run.items or {}) do item.deleted = flag end
+    end
+end
+
+local function RefreshUI()
+    if Addon.HistoryUI and Addon.HistoryUI.Refresh then
+        Addon.HistoryUI:Refresh()
+    end
+end
+
+function History:CanUndo()
+    return #self.undoStack > 0
+end
+
+function History:UndoAge()
+    local op = self.undoStack[#self.undoStack]
+    if not op then return nil end
+    return ((GetTime and GetTime()) or 0) - op.at
+end
+
+-- a run is safe from automatic removal when it is pinned, holds a pinned entry, or (setting) an epic win of the owner
+function History:IsRunProtected(run)
+    if run.pinned then return true end
+    local keepEpic = Addon:GetConfig().keepEpicWins
+    for _, item in ipairs(run.items or {}) do
+        if item.pinned then return true end
+        if keepEpic and (item.quality or 0) >= 4 and item.outcome == "WON" and isOwnerFn(run.char, item.winner) then
+            return true
+        end
+    end
+    return false
+end
+
 function History:PruneHistory()
     Addon:EnsureDB()
     local cfg = Addon:GetConfig()
+    local runs = ForeverRollDB.runs
     local maxRuns = cfg.maxRuns or 150
-    while #ForeverRollDB.runs > maxRuns do
-        tremove(ForeverRollDB.runs)
+    local removed = {}
+    -- by count, but never a protected run or the one being recorded: the oldest other one goes
+    local i = #runs
+    while #runs > maxRuns and i >= 1 do
+        if runs[i] == self.active or self:IsRunProtected(runs[i]) then
+            i = i - 1
+        else
+            removed[#removed + 1] = tremove(runs, i)
+            i = math.min(i, #runs)
+        end
+    end
+    local byCount = #removed
+    -- by age (E18, off by default)
+    local days = tonumber(cfg.retainDays) or 0
+    if days > 0 and time then
+        local limit = Now() - days * 86400
+        for j = #runs, 1, -1 do
+            local run = runs[j]
+            if (run.updatedAt or run.startedAt or 0) < limit and run ~= self.active and not self:IsRunProtected(run) then
+                tremove(runs, j)
+                removed[#removed + 1] = run
+            end
+        end
+    end
+    if #removed > 0 then
         self.itemIndex = nil
+        MarkRuns(removed, true)
+        PushUndo(self, { kind = "PRUNE", runs = removed })
+        if #removed > byCount then
+            Addon:Print(Addon:L("HIST_PRUNED", #removed - byCount))
+        end
     end
     local maxCustom = cfg.maxCustomRolls or 500
     while #ForeverRollDB.customRolls > maxCustom do
@@ -425,14 +511,99 @@ end
 
 function History:ClearHistory()
     Addon:EnsureDB()
+    if #ForeverRollDB.runs > 0 or #ForeverRollDB.customRolls > 0 then
+        MarkRuns(ForeverRollDB.runs, true)
+        PushUndo(self, { kind = "CLEAR", runs = ForeverRollDB.runs, customRolls = ForeverRollDB.customRolls })
+    end
     ForeverRollDB.runs = {}
     ForeverRollDB.customRolls = {}
     self.itemIndex = nil
     self.active = nil
     self.recentWonLinks = {}
-    if Addon.HistoryUI and Addon.HistoryUI.Refresh then
-        Addon.HistoryUI:Refresh()
+    RefreshUI()
+end
+
+-- pins: a pinned run or entry is exempt from every automatic removal
+function History:SetRunPinned(run, pinned)
+    if not run then return end
+    run.pinned = pinned and true or nil
+    RefreshUI()
+end
+
+function History:SetEntryPinned(entry, pinned)
+    if not entry then return end
+    entry.pinned = pinned and true or nil
+    RefreshUI()
+end
+
+function History:DeleteEntry(run, entry)
+    if not run or not entry then return false end
+    for i, item in ipairs(run.items or {}) do
+        if item == entry then
+            tremove(run.items, i)
+            -- a result that arrives later still updates this entry (session.historyEntry) but it stays removed
+            entry.deleted = true
+            PushUndo(self, { kind = "ENTRY", runId = run.id, entry = entry, index = i })
+            self.itemIndex = nil
+            RefreshUI()
+            return true
+        end
     end
+    return false
+end
+
+function History:DeleteRun(run)
+    if not run then return false end
+    for i, r in ipairs(ForeverRollDB.runs) do
+        if r == run then
+            tremove(ForeverRollDB.runs, i)
+            if self.active == run then
+                self.active = nil -- later entries open a new run instead of vanishing into this one
+            end
+            MarkRuns({ run }, true)
+            PushUndo(self, { kind = "RUN", run = run, index = i })
+            self.itemIndex = nil
+            RefreshUI()
+            return true
+        end
+    end
+    return false
+end
+
+-- brings back the last removal. Returns the kind that was restored, or nil.
+function History:Undo()
+    Addon:EnsureDB()
+    local op = tremove(self.undoStack)
+    if not op then return nil end
+    local runs = ForeverRollDB.runs
+    if op.kind == "ENTRY" then
+        local run = self:FindRunById(op.runId)
+        if not run then
+            -- the run itself is gone: the entry would be lost again, so the undo is refused and kept
+            tinsert(self.undoStack, op)
+            return nil
+        end
+        op.entry.deleted = nil
+        tinsert(run.items, math.min(op.index, #run.items + 1), op.entry)
+    elseif op.kind == "RUN" then
+        MarkRuns({ op.run }, nil)
+        tinsert(runs, math.min(op.index, #runs + 1), op.run)
+    elseif op.kind == "PRUNE" then
+        MarkRuns(op.runs, nil)
+        for _, run in ipairs(op.runs) do
+            run.pinned = true -- otherwise the next cleanup would take it away again
+            tinsert(runs, run)
+        end
+        table.sort(runs, function(a, b) return (a.startedAt or 0) > (b.startedAt or 0) end)
+    elseif op.kind == "CLEAR" then
+        -- what was recorded since stays on top, the old runs follow
+        MarkRuns(op.runs, nil)
+        for _, run in ipairs(op.runs) do tinsert(runs, run) end
+        for _, cr in ipairs(op.customRolls or {}) do tinsert(ForeverRollDB.customRolls, cr) end
+    end
+    self.itemIndex = nil
+    RefreshUI()
+    return op.kind
 end
 
 -- every run knows the character that recorded it, so the numbers are right account-wide
@@ -441,6 +612,8 @@ local function isOwner(ownerChar, name)
     if not ownerChar then return Addon:IsLocalPlayer(name) end
     return Addon:NormalizePlayerKey(name) == Addon:NormalizePlayerKey(ownerChar)
 end
+
+isOwnerFn = isOwner
 
 local LUCK_MIN_ROLLS = 20
 local TIER = { NEED = 3, GREED = 2, DE = 1 }
@@ -589,7 +762,7 @@ end
 
 -- a session's entry was saved or changed: apply the difference to what it contributed before
 function History:IndexEntry(session, entry)
-    if not session or not (entry.outcome == "WON" or entry.outcome == "ALL_PASSED") then return end
+    if not session or entry.deleted or not (entry.outcome == "WON" or entry.outcome == "ALL_PASSED") then return end
     local id = ItemIDOf(entry)
     if not id then return end
     local idx = self.itemIndex

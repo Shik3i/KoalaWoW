@@ -185,7 +185,7 @@ function LootSource:ProcessEraItem(index)
 end
 
 function LootSource:OnEvent(event, a1, a2)
-    if not Addon:IsContextAllowed() or not Engine() then return end
+    if not Engine() or not (Addon:IsContextAllowed() or Engine():HasOpenRolls()) then return end
     if event == "LOOT_HISTORY_UPDATE_DROP" then
         local enc, key = tonumber(a1), tonumber(a2)
         if enc and key then

@@ -21,4 +21,5 @@ RollEngine.lua
 DiceWidget.lua
 RollStageUI.lua
 HistoryUI.lua
+Export.lua
 ConfigUI.lua

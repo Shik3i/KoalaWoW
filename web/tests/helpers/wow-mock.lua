@@ -33,6 +33,9 @@ EV = {}    -- event -> frames
 HOVER = {} -- frame -> true while the "mouse" is over it
 
 local M = {}
+-- fonts: remembered per font string; a path containing "BAD" is refused like a missing file
+function M:SetFont(p, s, f) self._font = { p, s, f } return not (type(p) == "string" and p:find("BAD")) end
+function M:GetFont() local t = self._font or { "Fonts\\FRIZQT__.TTF", 12, "" } return t[1], t[2], t[3] end
 function M:Show() if not self._shown then self._shown = true if self._s.OnShow then self._s.OnShow(self) end end end
 function M:Hide() local w = self._shown self._shown = false if w and self._s.OnHide then self._s.OnHide(self) end end
 function M:IsShown() return self._shown end
@@ -281,7 +284,7 @@ PlaySound = function(id, channel) SOUNDS[#SOUNDS + 1] = id SOUND_CH[#SOUNDS] = c
 SOUNDKIT = {
   UI_EPICLOOT_TOAST = 31578, ACHIEVEMENT_MENU_OPEN = 13832, RAID_WARNING = 8959,
   IG_MAINMENU_OPTION_CHECKBOX_ON = 856, IG_QUEST_LOG_ABANDON_QUEST = 846,
-  IG_QUEST_LIST_OPEN = 875, ALARM_CLOCK_WARNING_2 = 18871,
+  IG_QUEST_LIST_OPEN = 875, ALARM_CLOCK_WARNING_2 = 18871, UI_BNET_TOAST = 18019, READY_CHECK = 8960, IG_QUEST_LIST_COMPLETE = 878,
 }
 
 -- items and item APIs. ITEMINFO[id] = { name, quality, texture } for "cached" items.

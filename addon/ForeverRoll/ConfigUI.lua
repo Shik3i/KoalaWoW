@@ -8,7 +8,7 @@ local ConfigUI = {
     titleText = nil,
     activeTab = 1,
     tabs = {},
-    tabKeys = { "TAB_BEHAVIOR", "TAB_APPEARANCE", "TAB_POSITION", "TAB_HISTORY", "TAB_ADVANCED" },
+    tabKeys = { "TAB_BEHAVIOR", "TAB_APPEARANCE", "TAB_POSITION", "TAB_HISTORY", "TAB_ADVANCED", "TAB_LOOK" },
     panels = {},
     headers = {},
     controls = {},
@@ -52,6 +52,16 @@ function ConfigUI:SelectTab(idx)
     self:Refresh()
 end
 
+-- "contextModes.RAID" -> the table holding the value and the field name (a plain key resolves to the config itself)
+function ConfigUI.ResolvePath(cfg, key)
+    local a, b = key:match("^(.-)%.(.+)$")
+    if a then
+        if type(cfg[a]) ~= "table" then cfg[a] = {} end
+        return cfg[a], b
+    end
+    return cfg, key
+end
+
 function ConfigUI:Refresh()
     if not self.frame then return end
     local cfg = Addon:GetConfig()
@@ -61,9 +71,12 @@ function ConfigUI:Refresh()
         if ctrl.kind == "CHECK" then
             ctrl.widget:SetChecked(cfg[ctrl.key] and true or false)
         elseif ctrl.kind == "CYCLE" then
-            local val = cfg[ctrl.key]
+            local holder, field = ConfigUI.ResolvePath(cfg, ctrl.key)
+            local val = holder[field]
             local label = ctrl.formatter and ctrl.formatter(val) or tostring(val)
             ctrl.widget:SetText(Addon:L(ctrl.prefixKey) .. ": " .. label)
+        elseif ctrl.kind == "PROFILE" then
+            ctrl.widget:SetText(Addon:L("CFG_PROFILE") .. ": " .. Addon:GetProfileName())
         elseif ctrl.kind == "SLIDER" then
             local val = cfg[ctrl.key] or ctrl.minVal
             ctrl.widget:SetValue(val)
@@ -139,7 +152,9 @@ local function AddCycleButton(parent, x, y, width, prefixKey, configKey, options
 
     btn:SetScript("OnClick", function()
         local cfg = Addon:GetConfig()
-        local cur = cfg[configKey]
+        local holder, field = ConfigUI.ResolvePath(cfg, configKey)
+        local cur = holder[field]
+        local options = type(options) == "function" and options() or options
         local nextIdx = 1
         for i, v in ipairs(options) do
             if v == cur then
@@ -147,9 +162,9 @@ local function AddCycleButton(parent, x, y, width, prefixKey, configKey, options
                 break
             end
         end
-        cfg[configKey] = options[nextIdx]
+        holder[field] = options[nextIdx]
         ConfigUI:Refresh()
-        if onChanged then onChanged(cfg[configKey]) end
+        if onChanged then onChanged(holder[field]) end
     end)
 
     AttachTooltip(btn, prefixKey, tooltipKey or (prefixKey .. "_TT"))
@@ -162,6 +177,23 @@ local function AddCycleButton(parent, x, y, width, prefixKey, configKey, options
         widget = btn,
     })
     return btn
+end
+
+-- E1: profile switch (cycles through the profiles of this account; "new" copies the current settings)
+local function AddProfileControls(parent, x, y)
+    local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    btn:SetSize(270, 24)
+    btn:SetPoint("TOPLEFT", x, y)
+    btn:SetScript("OnClick", function()
+        local list = Addon:ListProfiles()
+        local cur, nextName = Addon:GetProfileName(), list[1]
+        for i, n in ipairs(list) do
+            if n == cur then nextName = list[(i % #list) + 1] break end
+        end
+        Addon:SetProfile(nextName)
+    end)
+    AttachTooltip(btn, "CFG_PROFILE", "CFG_PROFILE_TT")
+    tinsert(ConfigUI.controls, { kind = "PROFILE", widget = btn })
 end
 
 -- Cross-version custom Slider (works identically on 11503 and 16001)
@@ -274,8 +306,8 @@ function ConfigUI:Initialize()
 
     for i, key in ipairs(self.tabKeys) do
         local tabBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        tabBtn:SetSize(120, 24)
-        tabBtn:SetPoint("TOPLEFT", 16 + (i - 1) * 122, -44)
+        tabBtn:SetSize(100, 24)
+        tabBtn:SetPoint("TOPLEFT", 16 + (i - 1) * 102, -44)
         tabBtn:SetText(Addon:L(key))
         tabBtn:SetScript("OnClick", function() self:SelectTab(i) end)
         self.tabs[i] = tabBtn
@@ -324,11 +356,6 @@ function ConfigUI:Initialize()
 
     AddCycleButton(p1, 0, -252, 245, "CFG_MIN_QUALITY", "minDirectLootQuality", { 0, 1, 2, 3, 4 }, function(v)
         return Addon:L("QUALITY_" .. tostring(v))
-    end)
-    AddCycleButton(p1, 260, -252, 250, "CFG_GROUP_FILTER", "groupModeFilter", { "ALL", "GROUP", "INSTANCE" }, function(v)
-        return Addon:L("FILTER_" .. tostring(v))
-    end, function()
-        Addon:ApplyBlizzardRollFrameVisibility()
     end)
 
     AddSlider(p1, 0, -290, 240, "CFG_AUTOHIDE_SEC", "autoHideSeconds", 0, 60, 2, function(v)
@@ -424,6 +451,11 @@ function ConfigUI:Initialize()
     AddSlider(p4, 0, -68, 240, "CFG_MAX_RUNS", "maxRuns", 25, 500, 25, function(v) return tostring(v) end)
     AddSlider(p4, 260, -68, 240, "CFG_MAX_CUSTOM", "maxCustomRolls", 50, 1000, 50, function(v) return tostring(v) end)
 
+    AddSlider(p4, 0, -176, 240, "CFG_RETAIN_DAYS", "retainDays", 0, 365, 15, function(v)
+        return v == 0 and Addon:L("CFG_VALUE_OFF") or Addon:L("CFG_DAYS", v)
+    end)
+    AddCheckbox(p4, 260, -176, "CFG_KEEP_EPIC", "keepEpicWins", "CFG_KEEP_EPIC_TT")
+
     AddActionButton(p4, 0, -130, 170, "BTN_PRUNE_NOW", function()
         if Addon.History then Addon.History:PruneHistory() end
         Addon:Print(Addon:L("MSG_HISTORY_PRUNED"))
@@ -480,6 +512,9 @@ function ConfigUI:Initialize()
     AddSlider(p5, 0, -222, 270, "CFG_DEATHROLL_MIN", "deathrollMinMax", 20, 1000, 10, function(v) return tostring(v) end)
     AddSlider(p5, 300, -222, 270, "CFG_CUSTOM_WINDOW", "customRollWindow", 5, 60, 5, function(v) return tostring(v) .. "s" end)
 
+    AddHeader(p5, 0, -270, "SEC_PROFILE")
+    AddProfileControls(p5, 0, -294)
+
     AddHeader(p5, 300, 0, "SEC_TONES")
     AddCheckbox(p5, 300, -22, "CFG_SOUND_NEWROLL", "soundNewRoll", "CFG_SOUND_NEWROLL_TT")
     AddCheckbox(p5, 300, -46, "CFG_SOUND_WARN", "soundWarn", "CFG_SOUND_WARN_TT")
@@ -491,6 +526,38 @@ function ConfigUI:Initialize()
         if Addon.PriceSource then Addon.PriceSource:Invalidate() end
         if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
     end)
+
+    AddHeader(p5, 300, -180, "SEC_CONTEXT")
+    for i, ctx in ipairs({ "WORLD", "DUNGEON", "RAID" }) do
+        AddCycleButton(p5, 300, -202 - (i - 1) * 28, 270, "CTX_" .. ctx, "contextModes." .. ctx, { "FULL", "COMPACT", "BLIZZARD", "OFF" }, function(v)
+            return Addon:L("CTX_MODE_" .. tostring(v))
+        end, function() Addon:ApplyBlizzardRollFrameVisibility() end, "CFG_CONTEXT_TT")
+    end
+    AddCycleButton(p5, 300, -290, 270, "CFG_CARD_QUALITY", "minCardQuality", { 0, 1, 2, 3, 4 }, function(v)
+        return Addon:L("QUALITY_" .. tostring(v))
+    end)
+
+    -- TAB 6: Look (font, colors, tones per event)
+    local p6 = self.panels[6]
+    AddHeader(p6, 0, 0, "SEC_FONT")
+    AddSlider(p6, 0, -26, 270, "CFG_FONT_SCALE", "fontScale", 80, 140, 10, function(v) return tostring(v) .. "%" end, function()
+        if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
+    end)
+    AddCycleButton(p6, 0, -74, 270, "CFG_FONT_FACE", "fontFace", function() return Addon:ListFontFaces() end, function(v)
+        return v == "DEFAULT" and Addon:L("FONT_DEFAULT") or tostring(v)
+    end, function()
+        if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
+    end)
+    AddCheckbox(p6, 0, -112, "CFG_COLORBLIND", "colorblind", "CFG_COLORBLIND_TT", function() Addon:ApplyColorMode() end)
+
+    AddHeader(p6, 300, 0, "SEC_SOUND_CHOICE")
+    for i, kind in ipairs({ "NEWROLL", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1" }) do
+        local y = -26 - (i - 1) * 30
+        AddCycleButton(p6, 300, y, 210, "SND_" .. kind, "soundChoices." .. kind, Addon.SOUND_CHOICES, function(v)
+            return Addon:L("SNDCHOICE_" .. tostring(v))
+        end, function() Addon:TestSound(kind) end, "CFG_SOUND_CHOICE_TT")
+        AddActionButton(p6, 516, y, 64, "BTN_TEST_SOUND", function() Addon:TestSound(kind) end)
+    end
 
     self.frame = f
     self:SelectTab(1)

@@ -890,6 +890,11 @@ local function LayoutButtonsFull(card, width)
     end
 end
 
+-- slim row: the whole stack is crowded (overflow) or this roll is small by the player's own rules (E2/E3)
+local function Dense(session)
+    return RollStageUI.condensed or (session and session.compactRow) or false
+end
+
 local function RestoreFullLayout(card)
     card.condensedApplied = false
     card.iconBtn:SetSize(38, 38)
@@ -916,7 +921,7 @@ end
 
 -- Overflow mode: one slim row per card (icon, name, buttons or result) so that every open card stays on screen.
 local function ApplyDensity(card, session, model)
-    if not RollStageUI.condensed then
+    if not Dense(session) then
         if card.condensedApplied then
             RestoreFullLayout(card)
         end
@@ -925,6 +930,7 @@ local function ApplyDensity(card, session, model)
     card.condensedApplied = true
     local width = Addon:GetConfig().cardWidth or 360
     card:SetSize(width, CONDENSED_HEIGHT)
+    if session.compactRow then card.fullHeight = CONDENSED_HEIGHT end
     for i = 1, #card.lines do
         card.lines[i]:Hide()
         card.lines[i].revealable = false
@@ -1028,8 +1034,29 @@ local function LayoutChip(card, session, model)
     card.lastShownSec = nil
 end
 
+-- E5: line and title height follow the font scale (14 px per participant line at 100 %)
+local function LineHeight()
+    return floor(14 * Addon:GetFontScale() + 0.5)
+end
+
+local function TitleExtra()
+    return max(0, floor((Addon:GetFontScale() - 1) * 18 + 0.5))
+end
+
+local function ApplyCardFonts(card)
+    local A = Addon
+    A:ApplyFont(card.titleText)
+    A:ApplyFont(card.subText)
+    A:ApplyFont(card.dejaText)
+    A:ApplyFont(card.choiceChip)
+    A:ApplyFont(card.iconBtn.countText)
+    for _, fs in ipairs(card.lines) do A:ApplyFont(fs) end
+    for _, b in ipairs({ card.btnNeed, card.btnGreed, card.btnDE, card.btnPass }) do A:ApplyFont(b.text) end
+end
+
 function RollStageUI:LayoutCard(card, session, model, animating)
     local cfg = Addon:GetConfig()
+    ApplyCardFonts(card)
     local theme = Addon:GetTheme()
     local width = cfg.cardWidth or 360
     local compact = cfg.compactMode
@@ -1172,8 +1199,8 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             card.lines[i].revealable = false
         end
 
-        local baseH = (rowVisible and 84 or 62) + (hasDeja and 14 or 0)
-        local listH = #(model.lines or {}) > 0 and (#model.lines * 14 + 8) or 0
+        local baseH = (rowVisible and 84 or 62) + (hasDeja and LineHeight() or 0) + TitleExtra()
+        local listH = #(model.lines or {}) > 0 and (#model.lines * LineHeight() + 8) or 0
         card.fullHeight = max(76, baseH + listH + (compact and 0 or 6))
         card:SetSize(width, card.fullHeight)
     else
@@ -1240,7 +1267,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             card.lines[i]:Hide()
         end
 
-        card.fullHeight = max(78, 52 + lineIdx * 14 + (compact and 0 or 8))
+        card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8))
         card:SetSize(width, card.fullHeight)
     end
     ApplyDensity(card, session, model)
@@ -1251,7 +1278,7 @@ end
 -- ---------------------------------------------------------------------------------------------------
 function RollStageUI:AnimateCard(card, session, model, animateRollValue)
     local dice = card.dice
-    if self.condensed then
+    if Dense(session) then
         animateRollValue = nil
     end
     if session.kind == "ITEM" then
@@ -1302,7 +1329,7 @@ end
 -- will the die roll for this update (and so keep the result back until it has settled)?
 local function WillRoll(card, animateRollValue)
     -- slim rows hide the die, and a hidden die never gets to its end
-    if RollStageUI.condensed or not Motion() or not Addon:GetConfig().showDieSpin then
+    if Dense(card.session) or not Motion() or not Addon:GetConfig().showDieSpin then
         return false
     end
     if animateRollValue and max(0.15, Addon:GetConfig().animDuration or 1.15) > 0.20 then
@@ -1313,7 +1340,7 @@ end
 
 function RollStageUI:PopulateCard(card, session, animateRollValue)
     card.session = session
-    if self.condensed and card.dice.scrambleActive then
+    if Dense(session) and card.dice.scrambleActive then
         card.dice:Complete()
     end
     local model = self:BuildCardModel(session)
@@ -1348,7 +1375,7 @@ function RollStageUI:BeginReveal(card)
     if not session or not card.inUse then return end
     card.revealing = false
     self:PopulateCard(card, session, nil)
-    if Motion() and (card.revealCount or 0) > 0 and not self.condensed then
+    if Motion() and (card.revealCount or 0) > 0 and not Dense(session) then
         card.revealing = true
         card.revealShown, card.revealT = 0, 0
         for i = 1, #card.lines do
@@ -1393,8 +1420,8 @@ function RollStageUI:FinishAllMotion()
 end
 
 function RollStageUI:ShowCard(session, animateRollValue)
-    if session.kind == "ITEM" and Addon:ItemCardsSuppressed() then
-        return -- FlareUI's window offers the roll; history and counters still run
+    if session.kind == "ITEM" and (Addon:ItemCardsSuppressed() or session.noCard) then
+        return -- FlareUI's window / the Blizzard frame (E2) offers the roll; history and counters still run
     end
     if not self.anchor then self:Initialize() end
     local cfg = Addon:GetConfig()
@@ -1434,7 +1461,7 @@ function RollStageUI:ShowCard(session, animateRollValue)
 end
 
 function RollStageUI:UpdateCard(session, animateRollValue)
-    if session.kind == "ITEM" and Addon:ItemCardsSuppressed() then
+    if session.kind == "ITEM" and (Addon:ItemCardsSuppressed() or session.noCard) then
         return
     end
     local card = self:FindActiveCard(session.id)
@@ -2005,6 +2032,7 @@ function RollStageUI:CreateMinimapButton()
 end
 
 function RollStageUI:Initialize()
+    Addon:ApplyColorMode()
     if self.anchor then return end
 
     local anchor = CreateFrame("Frame", "ForeverRollStageAnchor", UIParent)

@@ -43,6 +43,95 @@ local function GetTypeFilterLabel(t)
     return GetRollLabel(t)
 end
 
+-- right click on a run (left list) or an entry (right list): pin / delete. A small own popup instead of the
+-- Blizzard dropdown (no taint, same on both clients). Delete can be undone.
+local function MenuClose()
+    local m = HistoryUI.menu
+    if m then
+        m:Hide()
+        m.catcher:Hide()
+    end
+end
+
+local function MenuPick(btn)
+    local fn = btn.action
+    MenuClose()
+    if fn then fn() end
+end
+
+function HistoryUI:ShowMenu(owner, items)
+    if not self.menu then
+        local catcher = CreateFrame("Button", nil, UIParent)
+        catcher:SetAllPoints(UIParent)
+        catcher:SetFrameStrata("FULLSCREEN")
+        catcher:SetScript("OnClick", MenuClose)
+        catcher:Hide()
+        local m = CreateFrame("Frame", nil, UIParent, BACKDROP_TPL)
+        m:SetSize(160, 8 + 3 * 24)
+        m:SetFrameStrata("FULLSCREEN_DIALOG")
+        if m.SetBackdrop then
+            m:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", tile = false, edgeSize = 1 })
+            m:SetBackdropColor(0.05, 0.07, 0.11, 0.98)
+            m:SetBackdropBorderColor(0.24, 0.34, 0.48, 0.95)
+        end
+        m.catcher = catcher
+        m.buttons = {}
+        for i = 1, 3 do
+            local b = CreateFrame("Button", nil, m, "UIPanelButtonTemplate")
+            b:SetSize(148, 22)
+            b:SetPoint("TOPLEFT", 6, -4 - (i - 1) * 24)
+            b:SetScript("OnClick", MenuPick)
+            m.buttons[i] = b
+        end
+        m:Hide()
+        self.menu = m
+    end
+    local m = self.menu
+    for i, b in ipairs(m.buttons) do
+        local it = items[i]
+        if it then
+            b:SetText(it.label)
+            b.action = it.action
+            b:Show()
+        else
+            b.action = nil
+            b:Hide()
+        end
+    end
+    m:SetHeight(8 + #items * 24)
+    m:ClearAllPoints()
+    local x, y = 0, 0
+    if GetCursorPosition then
+        x, y = GetCursorPosition()
+    end
+    local scale = (UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
+    m:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (x or 0) / scale, (y or 0) / scale)
+    m.catcher:Show()
+    m:Show()
+end
+
+local function RunMenu(run)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L(run.pinned and "HIST_UNPIN" or "HIST_PIN"), action = function() Addon.History:SetRunPinned(run, not run.pinned) end },
+        { label = Addon:L("HIST_DELETE_RUN"), action = function() Addon.History:DeleteRun(run) Addon:Print(Addon:L("HIST_DELETED_UNDO")) end },
+    })
+end
+
+local function EntryMenu(run, entry)
+    HistoryUI:ShowMenu(nil, {
+        { label = Addon:L(entry.pinned and "HIST_UNPIN" or "HIST_PIN"), action = function() Addon.History:SetEntryPinned(entry, not entry.pinned) end },
+        { label = Addon:L("HIST_DELETE_ENTRY"), action = function() Addon.History:DeleteEntry(run, entry) Addon:Print(Addon:L("HIST_DELETED_UNDO")) end },
+    })
+end
+
+local function LeftRowMouseUp(row, button)
+    if button == "RightButton" and row.run then RunMenu(row.run) end
+end
+
+local function RightRowMouseUp(row, button)
+    if button == "RightButton" and row.entry and row.run then EntryMenu(row.run, row.entry) end
+end
+
 function HistoryUI:Toggle()
     if not self.frame then self:Initialize() end
     if self.frame:IsShown() then
@@ -55,6 +144,7 @@ end
 
 function HistoryUI:ClearPool(pool)
     for _, row in ipairs(pool) do
+        row.run, row.entry = nil, nil -- a reused row must not act on what it showed before
         row:Hide()
     end
 end
@@ -65,6 +155,8 @@ function HistoryUI:GetOrCreateLeftRow(idx)
     end
     local btn = CreateFrame("Button", nil, self.leftContent, BACKDROP_TPL)
     btn:SetSize(212, 44)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btn:SetScript("OnMouseUp", LeftRowMouseUp)
     if btn.SetBackdrop then
         btn:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -96,6 +188,8 @@ function HistoryUI:GetOrCreateRightRow(idx)
     end
     local row = CreateFrame("Frame", nil, self.rightContent, BACKDROP_TPL)
     row:SetSize(418, 64)
+    row:EnableMouse(true)
+    row:SetScript("OnMouseUp", RightRowMouseUp)
     if row.SetBackdrop then
         row:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -155,6 +249,14 @@ end
 function HistoryUI:Refresh()
     if not self.frame or not self.frame:IsShown() then return end
     Addon:EnsureDB()
+    if self.undoBtn then
+        if Addon.History:CanUndo() then
+            self.undoBtn:SetText(Addon:L("HIST_UNDO"))
+            self.undoBtn:Show()
+        else
+            self.undoBtn:Hide()
+        end
+    end
 
     self:ClearPool(self.leftRows)
     self:ClearPool(self.rightRows)
@@ -203,7 +305,8 @@ function HistoryUI:RenderRunsTab()
             row:SetBackdropBorderColor(isSel and 0.22 or 0.18, isSel and 0.74 or 0.24, isSel and 0.97 or 0.32, 0.90)
         end
 
-        row.title:SetText(run.instanceName or Addon:L("HIST_OPEN_WORLD"))
+        row.run = run
+        row.title:SetText((run.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (run.instanceName or Addon:L("HIST_OPEN_WORLD")))
         local value = ""
         if Addon.PriceSource then
             local sum, priced = Addon.PriceSource:RunValue(run)
@@ -290,6 +393,10 @@ function HistoryUI:RenderRunsTab()
                 row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
             end
             row:SetHeight(rowH)
+            row.entry, row.run = item, selectedRun
+            if item.pinned then
+                row.title:SetText("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r " .. (row.title:GetText() or ""))
+            end
             row:Show()
             ry = ry - (rowH + 6)
         end
@@ -335,6 +442,7 @@ function HistoryUI:RenderCustomTab()
         local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
         local abortedTag = cr.aborted and (" |cff94a3b8[" .. Addon:L("HIST_ABORTED") .. "]|r") or ""
         row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
+        row.run = nil
         row.sub:SetText(format("%s  |  %s", Addon:FormatTimestamp(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
         row:SetScript("OnClick", function()
             self.selectedCustomId = cr.id
@@ -458,6 +566,24 @@ function HistoryUI:Initialize()
     self.tabRuns = MakeTab(16, Addon:L("HIST_TAB_RUNS"), "RUNS")
     self.tabCustom = MakeTab(166, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
     self.tabStats = MakeTab(316, Addon:L("HIST_TAB_STATS"), "STATS")
+
+    local undoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    undoBtn:SetSize(210, 24)
+    undoBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 474, -44)
+    undoBtn:SetScript("OnClick", function()
+        if not Addon.History:Undo() then Addon:Print(Addon:L("HIST_UNDO_NONE")) end
+    end)
+    undoBtn:Hide()
+    self.undoBtn = undoBtn
+
+    local exportBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    exportBtn:SetSize(100, 22)
+    exportBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -50, -10)
+    exportBtn:SetText(Addon:L("BTN_EXPORT"))
+    exportBtn:SetScript("OnClick", function()
+        if Addon.Export then Addon.Export:Show() end
+    end)
+    self.exportBtn = exportBtn
 
     -- Filter bar
     local filterBar = CreateFrame("Frame", nil, f)

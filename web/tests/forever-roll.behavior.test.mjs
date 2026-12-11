@@ -68,7 +68,7 @@ matrix(
       cfg.replaceBlizzardRollFrames = true A:ApplyBlizzardRollFrameVisibility() CK("on mid-roll any", (cardFor(r) + BlizzFor(r)) >= 1, true) done(r)
       r = start() cfg.replaceBlizzardRollFrames = false A:ApplyBlizzardRollFrameVisibility() CK("off mid-roll", BlizzFor(r), 1) done(r) cfg.replaceBlizzardRollFrames = true
       cfg.showItemRolls = false r = start() CK("items off", BlizzFor(r), 1) done(r) cfg.showItemRolls = true
-      cfg.groupModeFilter = "INSTANCE" r = start() CK("ctx", BlizzFor(r), 1) done(r) cfg.groupModeFilter = "ALL"
+      cfg.contextModes.WORLD = "BLIZZARD" r = start() CK("ctx", BlizzFor(r), 1) done(r) cfg.contextModes.WORLD = "FULL"
       cfg.enabled = false r = start() CK("disabled", BlizzFor(r), 1) done(r) cfg.enabled = true
       -- combat
       cfg.hideInCombat = true COMBAT = true Fire("PLAYER_REGEN_DISABLED") r = start() CK("combat", cardFor(r) + BlizzFor(r), 1) done(r) COMBAT = false Fire("PLAYER_REGEN_ENABLED")

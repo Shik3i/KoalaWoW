@@ -74,7 +74,11 @@ local DEFAULT_CONFIG = {
     logOpenWorld = false, -- record loot outside instances in the history
     trackDirectLoot = true,
     minDirectLootQuality = 2,
-    groupModeFilter = "ALL", -- ALL | GROUP | INSTANCE
+    groupModeFilter = "ALL", -- legacy (before E2): moved into contextModes once, not read any more
+    contextMigrated = false,
+    -- E2: behavior per context: FULL card | COMPACT row | BLIZZARD (the Blizzard frame, history still runs) | OFF
+    contextModes = { WORLD = "FULL", DUNGEON = "FULL", RAID = "COMPACT" },
+    minCardQuality = 2, -- E3: items below this quality get a compact row (never none)
     autoHideSeconds = 12,       -- own win / any other result (0 = stays)
     autoHideLost = 5,           -- somebody else won
     autoHideAllPassed = 3,      -- everybody passed
@@ -109,6 +113,12 @@ local DEFAULT_CONFIG = {
     flashTaskbar = true,      -- flash the taskbar icon for a new roll while the game is in the background
     showItemPrice = true,     -- auction value from an installed price addon (optional)
     showPassAllButton = true, -- one click passes all open rolls on screen
+    fontScale = 100,    -- E5: 80-140 (percent)
+    fontFace = "DEFAULT", -- E4: DEFAULT (the client font) or the name of a LibSharedMedia font (only read when present)
+    soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT" }, -- E8
+    colorblind = false,  -- E7: blue/yellow/purple plus symbols; a win is not shown by green alone
+    retainDays = 0,        -- E18: runs older than this many days are removed (0 = never; a removal can be undone)
+    keepEpicWins = true,   -- E18: runs with an epic win of yours are never removed automatically
     reducedMotion = false, -- no spin, bounce, fades, slides or reveal: results appear at once
 
     -- Position & Minimap
@@ -143,6 +153,114 @@ local function CopyDefaults(dst, src)
     end
 end
 
+-- E1: profiles. ForeverRollDB.config stays the "Default" profile (shared by everybody who never switches),
+-- ForeverRollDB.profiles holds the named extra profiles, ForeverRollDB.profileKeys maps a character to its
+-- profile. History, runs and migration are account-wide and do not depend on the profile.
+Addon.DEFAULT_PROFILE = "Default"
+
+local charKeyCache
+local function CharKey()
+    if charKeyCache then return charKeyCache end
+    -- the full name: on Forever two characters can share the first name
+    local name = Addon.GetUnitNameSafe and Addon:GetUnitNameSafe("player")
+    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT or name == "Unknown" then return nil end
+    local realm = GetRealmName and GetRealmName() or ""
+    charKeyCache = name .. "-" .. tostring(realm)
+    return charKeyCache
+end
+
+function Addon:GetProfileName()
+    local db = ForeverRollDB
+    local key = CharKey()
+    local name = key and type(db) == "table" and type(db.profileKeys) == "table" and db.profileKeys[key]
+    if type(name) == "string" and name ~= self.DEFAULT_PROFILE and type(db.profiles) == "table" and type(db.profiles[name]) == "table" then
+        return name
+    end
+    return self.DEFAULT_PROFILE
+end
+
+function Addon:ListProfiles()
+    local list = { self.DEFAULT_PROFILE }
+    local db = ForeverRollDB
+    if type(db) == "table" and type(db.profiles) == "table" then
+        local names = {}
+        for name, t in pairs(db.profiles) do
+            if type(name) == "string" and type(t) == "table" and name ~= self.DEFAULT_PROFILE then names[#names + 1] = name end
+        end
+        table.sort(names)
+        for _, n in ipairs(names) do list[#list + 1] = n end
+    end
+    return list
+end
+
+local function ProfileNameValid(name)
+    return type(name) == "string" and #name >= 1 and #name <= 24 and not name:find("[%c|]")
+end
+
+-- everything that depends on the config is refreshed, also while rolls are running
+function Addon:ApplyConfigEverywhere()
+    self:ApplyColorMode()
+    self:ApplyBlizzardRollFrameVisibility()
+    if self.PriceSource then self.PriceSource:Invalidate() end
+    if self.RollStageUI then
+        self.RollStageUI:ApplyLayout()
+        self.RollStageUI:UpdateMinimapButton()
+        if self.RollStageUI.RefreshLocale then self.RollStageUI:RefreshLocale() end
+        if self.RollStageUI.ApplyMotionSetting then self.RollStageUI:ApplyMotionSetting() end
+    end
+    if self.PartyTracker then self.PartyTracker:RefreshAll() end
+    if self.ConfigUI and self.ConfigUI.Refresh then self.ConfigUI:Refresh() end
+end
+
+-- switch the profile of this character; "new" copies the current settings
+function Addon:SetProfile(name, create)
+    self:EnsureDB()
+    local db = ForeverRollDB
+    local key = CharKey()
+    if not key then return false, "NOCHAR" end
+    if name ~= self.DEFAULT_PROFILE then
+        if not ProfileNameValid(name) then return false, "BADNAME" end
+        if type(db.profiles) ~= "table" then db.profiles = {} end
+        if create then
+            if db.profiles[name] then return false, "EXISTS" end
+            local copy = {}
+            for k, v in pairs(self:GetConfig()) do
+                if type(v) == "table" then
+                    local c = {} for a, b in pairs(v) do c[a] = b end
+                    copy[k] = c
+                else
+                    copy[k] = v
+                end
+            end
+            db.profiles[name] = copy
+        elseif type(db.profiles[name]) ~= "table" then
+            return false, "MISSING"
+        end
+    end
+    if type(db.profileKeys) ~= "table" then db.profileKeys = {} end
+    db.profileKeys[key] = name
+    self.activeCfg = nil
+    self:EnsureDB()
+    self:ApplyConfigEverywhere()
+    return true
+end
+
+-- deleting a profile sends every character that used it back to Default
+function Addon:DeleteProfile(name)
+    local db = ForeverRollDB
+    if name == self.DEFAULT_PROFILE or type(db) ~= "table" or type(db.profiles) ~= "table" or type(db.profiles[name]) ~= "table" then
+        return false
+    end
+    db.profiles[name] = nil
+    for k, v in pairs(db.profileKeys or {}) do
+        if v == name then db.profileKeys[k] = nil end
+    end
+    self.activeCfg = nil
+    self:EnsureDB()
+    self:ApplyConfigEverywhere()
+    return true
+end
+
 function Addon:EnsureDB()
     if type(ForeverRollDB) ~= "table" then
         ForeverRollDB = {}
@@ -157,7 +275,25 @@ function Addon:EnsureDB()
         ForeverRollDB.customRolls = {}
     end
 
+    local cfg = ForeverRollDB.config
+    local name = self:GetProfileName()
+    if name ~= self.DEFAULT_PROFILE then
+        cfg = ForeverRollDB.profiles[name]
+    end
     CopyDefaults(ForeverRollDB.config, DEFAULT_CONFIG)
+    if cfg ~= ForeverRollDB.config then CopyDefaults(cfg, DEFAULT_CONFIG) end
+    -- E2: the old filter "only in instances" becomes "open world = off"; everything else stays as it was
+    for _, c in ipairs({ ForeverRollDB.config, cfg }) do
+        if not c.contextMigrated then
+            c.contextMigrated = true
+            if c.groupModeFilter == "INSTANCE" then
+                c.contextModes.WORLD = "OFF" -- as before: no cards, no tracking, Blizzard's frames work
+            end
+        end
+    end
+    self.activeCfg = cfg
+    -- GetConfig() is called for every card update: it skips the work above until the data base or the profile changes
+    self.cfgDB = CharKey() and ForeverRollDB or nil
 end
 
 -- Session ids: a counter that lives in the SavedVariables, so two groups in the same second (or
@@ -172,30 +308,124 @@ function Addon:ResetConfigToDefaults()
     if not ForeverRollDB then
         return
     end
-    ForeverRollDB.config = {}
-    CopyDefaults(ForeverRollDB.config, DEFAULT_CONFIG)
-    self:ApplyBlizzardRollFrameVisibility()
-    if self.RollStageUI then
-        self.RollStageUI:ApplyLayout()
-        self.RollStageUI:UpdateMinimapButton()
-    end
-    if self.PartyTracker then
-        self.PartyTracker:RefreshAll()
-    end
-    if self.ConfigUI and self.ConfigUI.Refresh then
-        self.ConfigUI:Refresh()
-    end
+    -- only the active profile is reset (in place, so every reference stays valid)
+    local cfg = self:GetConfig()
+    for k in pairs(cfg) do cfg[k] = nil end
+    CopyDefaults(cfg, DEFAULT_CONFIG)
+    self:ApplyConfigEverywhere()
     self:Print(self:L("MSG_SETTINGS_RESET"))
 end
 
 function Addon:GetConfig()
+    if self.activeCfg and self.cfgDB == ForeverRollDB and ForeverRollDB then
+        return self.activeCfg
+    end
     self:EnsureDB()
-    return ForeverRollDB.config
+    return self.activeCfg
 end
 
+-- E5/E4: scale and face for the card fonts. A face the client cannot load falls back to the original font.
+function Addon:GetFontScale()
+    local v = tonumber(self:GetConfig().fontScale) or 100
+    if v < 80 then v = 80 elseif v > 140 then v = 140 end
+    return v / 100
+end
+
+local function GetLSM()
+    local libStub = _G["LibStub"]
+    if type(libStub) ~= "table" and type(libStub) ~= "function" then return nil end
+    local ok, lsm = pcall(libStub, "LibSharedMedia-3.0", true)
+    if ok and type(lsm) == "table" and type(lsm.Fetch) == "function" then return lsm end
+    return nil
+end
+
+-- font file for the chosen face, or nil for "use the original"
+function Addon:ResolveFontPath()
+    local face = self:GetConfig().fontFace
+    if type(face) ~= "string" or face == "DEFAULT" then return nil end
+    local lsm = GetLSM()
+    if not lsm then return nil end
+    local ok, path = pcall(lsm.Fetch, lsm, "font", face, true)
+    if ok and type(path) == "string" and path ~= "" then return path end
+    return nil
+end
+
+-- {"DEFAULT", names...} of the installed LibSharedMedia fonts (only the default without the library)
+function Addon:ListFontFaces()
+    local list = { "DEFAULT" }
+    local lsm = GetLSM()
+    if lsm and type(lsm.List) == "function" then
+        local ok, names = pcall(lsm.List, lsm, "font")
+        if ok and type(names) == "table" then
+            for _, n in ipairs(names) do
+                if type(n) == "string" and #list < 60 then list[#list + 1] = n end
+            end
+        end
+    end
+    return list
+end
+
+-- apply scale and face to one font string; the original font (taken from the template) is remembered
+function Addon:ApplyFont(fs)
+    if not fs or not fs.GetFont or not fs.SetFont then return end
+    local base = fs.frBaseFont
+    if not base then
+        local path, size, flags = fs:GetFont()
+        if type(path) ~= "string" or type(size) ~= "number" then return end
+        base = { path, size, flags }
+        fs.frBaseFont = base
+    end
+    local size = floor(base[2] * self:GetFontScale() + 0.5)
+    local face = self:ResolveFontPath()
+    if face and fs:SetFont(face, size, base[3]) == false then
+        face = nil -- the client refused the file
+    end
+    if not face then
+        fs:SetFont(base[1], size, base[3])
+    end
+end
+
+-- E7: colorblind palette (blue / yellow / purple, a win in gold); the defaults are kept to switch back
+local ROLL_COLOR_DEFAULTS
+local COLORBLIND_COLORS = {
+    NEED = { 0.00, 0.45, 0.70, 1.0 },
+    GREED = { 0.94, 0.89, 0.26, 1.0 },
+    DE = { 0.80, 0.47, 0.65, 1.0 },
+    WIN = { 1.00, 0.76, 0.03, 1.0 },
+    FAIL1 = { 0.84, 0.37, 0.00, 1.0 },
+}
+
+function Addon:ApplyColorMode()
+    if not ROLL_COLOR_DEFAULTS then
+        ROLL_COLOR_DEFAULTS = {}
+        for k, v in pairs(self.ROLL_COLORS) do ROLL_COLOR_DEFAULTS[k] = { v[1], v[2], v[3], v[4] } end
+    end
+    local cb = self:GetConfig().colorblind
+    for k, v in pairs(ROLL_COLOR_DEFAULTS) do
+        local src = (cb and COLORBLIND_COLORS[k]) or v
+        local dst = self.ROLL_COLORS[k]
+        dst[1], dst[2], dst[3], dst[4] = src[1], src[2], src[3], src[4]
+    end
+    if self.RollStageUI and self.RollStageUI.RefreshLocale then self.RollStageUI:RefreshLocale() end
+end
+
+local cbThemes = {}
 function Addon:GetTheme()
     local cfg = self:GetConfig()
-    return self.THEMES[cfg.theme] or self.THEMES.MIDNIGHT
+    local theme = self.THEMES[cfg.theme] or self.THEMES.MIDNIGHT
+    if cfg.colorblind then
+        -- E7: a win is gold, not only green
+        local t = cbThemes[theme]
+        if not t then
+            t = {}
+            for k, v in pairs(theme) do t[k] = v end
+            t.winBg = { 0.22, 0.17, 0.02, 0.95 }
+            t.winBorder = { 1.00, 0.76, 0.03, 0.95 }
+            cbThemes[theme] = t
+        end
+        return t
+    end
+    return theme
 end
 
 function Addon:Print(msg)
@@ -335,6 +565,62 @@ local SOUND_GAP = 0.5
 local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NEWROLL = 1 }
 local lastSoundAt, lastSoundPrio = -100, 0
 
+-- E8: sounds the player can pick per event (all SOUNDKIT keys exist on both clients)
+Addon.SOUND_CHOICES = { "DEFAULT", "EPIC", "ACHIEVEMENT", "QUEST_DONE", "QUEST_OPEN", "TOAST", "READY", "ALARM", "TICK", "RAID", "OFF" }
+
+local function SoundByChoice(choice)
+    local sk = SOUNDKIT
+    if not sk then return nil end
+    if choice == "EPIC" then return sk.UI_EPICLOOT_TOAST
+    elseif choice == "ACHIEVEMENT" then return sk.ACHIEVEMENT_MENU_OPEN
+    elseif choice == "QUEST_DONE" then return sk.IG_QUEST_LIST_COMPLETE
+    elseif choice == "QUEST_OPEN" then return sk.IG_QUEST_LIST_OPEN
+    elseif choice == "TOAST" then return sk.UI_BNET_TOAST
+    elseif choice == "READY" then return sk.READY_CHECK
+    elseif choice == "ALARM" then return sk.ALARM_CLOCK_WARNING_2
+    elseif choice == "TICK" then return sk.IG_MAINMENU_OPTION_CHECKBOX_ON
+    elseif choice == "RAID" then return sk.RAID_WARNING
+    end
+    return nil
+end
+
+-- the sound id for an event: the player's choice, else the built-in default. nil = silent.
+local function ResolveSound(kind, cfg, ignoreSwitches)
+    local choices = cfg.soundChoices
+    local choice = type(choices) == "table" and choices[kind] or "DEFAULT"
+    if choice == "OFF" then return nil end
+    if choice ~= "DEFAULT" then
+        local id = SoundByChoice(choice)
+        if id then return id end
+    end
+    local sk = SOUNDKIT
+    local on = ignoreSwitches
+    if kind == "WIN" and (on or cfg.soundOnWin) then
+        return (sk and sk.UI_EPICLOOT_TOAST) or 31578
+    elseif kind == "CRIT100" and (on or cfg.soundOnCrit100) then
+        return (sk and sk.ACHIEVEMENT_MENU_OPEN) or 13832
+    elseif kind == "FAIL1" and (on or cfg.soundOnFail1) then
+        return (sk and sk.IG_QUEST_LOG_ABANDON_QUEST) or 846
+    elseif kind == "ROLL" then
+        return (sk and sk.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+    elseif kind == "NEWROLL" and (on or cfg.soundNewRoll) then
+        return sk and sk.IG_QUEST_LIST_OPEN
+    elseif kind == "WARN" and (on or cfg.soundWarn) then
+        return sk and sk.ALARM_CLOCK_WARNING_2
+    end
+    return nil
+end
+
+-- the "Test" button: plays what the event would play, regardless of the switches and the throttle
+function Addon:TestSound(kind)
+    local cfg = self:GetConfig()
+    local id = PlaySound and ResolveSound(kind, cfg, true)
+    if id then
+        pcall(PlaySound, id, cfg.soundChannel == "Master" and "Master" or "SFX")
+    end
+    return id ~= nil
+end
+
 function Addon:PlayRollSound(kind, isOwn)
     local cfg = self:GetConfig()
     if not cfg.soundEnabled or not PlaySound then
@@ -343,21 +629,7 @@ function Addon:PlayRollSound(kind, isOwn)
     if cfg.soundOwnOnly and (kind == "CRIT100" or kind == "FAIL1") and not isOwn then
         return
     end
-    local sk = SOUNDKIT
-    local soundID = nil
-    if kind == "WIN" and cfg.soundOnWin then
-        soundID = (sk and sk.UI_EPICLOOT_TOAST) or 31578
-    elseif kind == "CRIT100" and cfg.soundOnCrit100 then
-        soundID = (sk and sk.ACHIEVEMENT_MENU_OPEN) or 13832
-    elseif kind == "FAIL1" and cfg.soundOnFail1 then
-        soundID = (sk and sk.IG_QUEST_LOG_ABANDON_QUEST) or 846
-    elseif kind == "ROLL" then
-        soundID = (sk and sk.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
-    elseif kind == "NEWROLL" and cfg.soundNewRoll then
-        soundID = sk and sk.IG_QUEST_LIST_OPEN
-    elseif kind == "WARN" and cfg.soundWarn then
-        soundID = sk and sk.ALARM_CLOCK_WARNING_2
-    end
+    local soundID = ResolveSound(kind, cfg, false)
     if not soundID then
         return
     end
@@ -377,25 +649,36 @@ function Addon:FlashTaskbar()
     end
 end
 
+local VALID_MODES = { FULL = true, COMPACT = true, BLIZZARD = true, OFF = true }
+
+-- WORLD | DUNGEON | RAID
+function Addon:GetContext()
+    local inInstance, kind
+    if IsInInstance then
+        inInstance, kind = IsInInstance()
+    end
+    if inInstance and kind == "raid" then return "RAID" end
+    if inInstance and (kind == "party" or kind == "scenario") then return "DUNGEON" end
+    return "WORLD"
+end
+
+-- FULL | COMPACT | BLIZZARD | OFF for the context the player is in now; unknown values count as FULL
+function Addon:GetContextMode()
+    local modes = self:GetConfig().contextModes
+    local mode = type(modes) == "table" and modes[self:GetContext()]
+    return VALID_MODES[mode] and mode or "FULL"
+end
+
 function Addon:IsContextAllowed()
-    local cfg = self:GetConfig()
-    if not cfg.enabled then
-        return false
-    end
-    if cfg.groupModeFilter == "GROUP" then
-        local inGroup = (IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid())
-        return inGroup and true or false
-    elseif cfg.groupModeFilter == "INSTANCE" then
-        local inInstance = IsInInstance and select(1, IsInInstance())
-        return inInstance and true or false
-    end
-    return true
+    return self:GetConfig().enabled and self:GetContextMode() ~= "OFF" and true or false
 end
 
 -- ForeverRoll cards only replace the Blizzard roll frames when item rolls are shown in this context
 function Addon:ShouldReplaceBlizzardRollFrames()
     local cfg = self:GetConfig()
-    return (cfg.enabled and cfg.replaceBlizzardRollFrames and cfg.showItemRolls and self:IsContextAllowed()
+    -- the place (context mode) is not part of this: it decides at the start of a roll whether a card exists, and a
+    -- card that exists keeps covering its roll when the setting changes
+    return (cfg.enabled and cfg.replaceBlizzardRollFrames and cfg.showItemRolls
         and not cfg.yieldRollsToFlareUI) and true or false
 end
 
@@ -521,7 +804,7 @@ local function PrintStatus()
     end
     Addon:Print(Addon:L("STATUS_HEADER", Addon.version))
     Addon:Print(Addon:L("STATUS_CLIENT", tostring(version or "?"), tostring(build or "?"), tostring(toc or "?")))
-    Addon:Print(Addon:L("STATUS_MODE", yn(cfg.enabled), yn(Addon:ShouldReplaceBlizzardRollFrames()), yn(cfg.showItemRolls), Addon:L("FILTER_" .. tostring(cfg.groupModeFilter))))
+    Addon:Print(Addon:L("STATUS_MODE", yn(cfg.enabled), yn(Addon:ShouldReplaceBlizzardRollFrames()), yn(cfg.showItemRolls), Addon:L("CTX_MODE_" .. Addon:GetContextMode())))
 
     local open, covered, handed = 0, 0, 0
     if Addon.RollEngine then
@@ -560,6 +843,32 @@ local function PrintStatus()
     Addon:Print(Addon:L("STATUS_ADDONS", #found > 0 and table.concat(found, ", ") or Addon:L("STATUS_NONE")))
 end
 
+-- /fr profile | use <name> | new <name> | delete <name>
+local function HandleProfileSlash(arg)
+    local sub, name = match(arg or "", "^%s*(%S*)%s*(.-)%s*$")
+    sub = strlower(sub or "")
+    if sub == "use" or sub == "new" or sub == "delete" then
+        if name == "" then
+            Addon:Print(Addon:L("HELP_PROFILE"))
+            return
+        end
+        local ok, why
+        if sub == "delete" then
+            ok = Addon:DeleteProfile(name)
+            why = "MISSING"
+        else
+            ok, why = Addon:SetProfile(name, sub == "new")
+        end
+        if ok then
+            Addon:Print(Addon:L(sub == "delete" and "PROFILE_DELETED" or "PROFILE_ACTIVE", name))
+        else
+            Addon:Print(Addon:L("PROFILE_ERR_" .. tostring(why), name))
+        end
+    else
+        Addon:Print(Addon:L("PROFILE_LIST", Addon:GetProfileName(), table.concat(Addon:ListProfiles(), ", ")))
+    end
+end
+
 local function HandleSlashCommand(rawMsg)
     local msg = strlower(strtrim(rawMsg or ""))
     if msg == "" or msg == "config" or msg == "options" or msg == "settings" then
@@ -594,6 +903,13 @@ local function HandleSlashCommand(rawMsg)
         if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
     elseif msg == "status" then
         PrintStatus()
+    elseif msg == "profile" or msg:sub(1, 8) == "profile " then
+        HandleProfileSlash(strtrim(rawMsg or ""):sub(8))
+    elseif msg == "export" then
+        if Addon.Export then Addon.Export:Show() end
+    elseif msg == "undo" then
+        local ok = Addon.History and Addon.History:Undo()
+        Addon:Print(Addon:L(ok and "HIST_UNDONE" or "HIST_UNDO_NONE"))
     elseif msg == "last" then
         if Addon.RollStageUI then Addon.RollStageUI:RestoreLastCard() end
     else
@@ -606,6 +922,9 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_RESETPARTY"))
         Addon:Print(Addon:L("HELP_STATUS"))
         Addon:Print(Addon:L("HELP_LAST"))
+        Addon:Print(Addon:L("HELP_PROFILE"))
+        Addon:Print(Addon:L("HELP_UNDO"))
+        Addon:Print(Addon:L("HELP_EXPORT"))
         Addon:Print(Addon:L("HELP_ALIASES"))
     end
 end
