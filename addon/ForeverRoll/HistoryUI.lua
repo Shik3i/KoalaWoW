@@ -64,6 +64,13 @@ end
 -- ---------------------------------------------------------------------------------------------------
 -- right click menu (own popup: no Blizzard dropdown, no taint, the same on both clients)
 -- ---------------------------------------------------------------------------------------------------
+-- a button is as wide as its label needs (never narrower than minW)
+local function FitButton(btn, minW)
+    local fs = btn.GetFontString and btn:GetFontString()
+    local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+    if type(w) == "number" then btn:SetWidth(max(minW, ceil(w) + 16)) end
+end
+
 local function MenuClose()
     local m = HistoryUI.menu
     if m then
@@ -502,7 +509,8 @@ function HistoryUI:BindLeftWindow()
                 else
                     row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
                 end
-                row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
+                local res = (cr.kind == "RAID" and type(cr.sr) == "table" and cr.sr.state == "APPLIED") and ("  |  " .. Addon:L("SR_TAG_HIST")) or ""
+                row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))) .. res)
             end
             row:Show()
         end
@@ -585,7 +593,7 @@ local function BindRollRow(row, cr, r, i)
         tag = tag .. "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
     end
     if r.tie or r.ignored then
-        local why = r.tie and "ROLL_TAG_TIE" or (r.late and "RAID_TAG_LATE" or "ROLL_TAG_IGNORED")
+        local why = r.tie and "ROLL_TAG_TIE" or (r.noRes and "SR_TAG_NORES" or (r.late and "RAID_TAG_LATE" or "ROLL_TAG_IGNORED"))
         tag = tag .. (tag ~= "" and " " or "") .. "|cff94a3b8" .. Addon:L(why) .. "|r"
     end
     row.meta:SetText(tag .. "   " .. Addon:FormatTimestamp(r.timestamp))
@@ -1124,6 +1132,17 @@ function HistoryUI:Initialize()
     end)
     self.exportBtn = exportBtn
 
+    -- C12: the soft reserve window (its own window; this is only a way in)
+    local srBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    srBtn:SetSize(100, 22)
+    srBtn:SetPoint("RIGHT", exportBtn, "LEFT", -6, 0)
+    srBtn:SetText(Addon:L("BTN_SR"))
+    FitButton(srBtn, 100)
+    srBtn:SetScript("OnClick", function()
+        if Addon.SoftResUI then Addon.SoftResUI:Show("IMPORT") end
+    end)
+    self.srBtn = srBtn
+
     local filterBar = CreateFrame("Frame", nil, f)
     filterBar:SetSize(668, 28)
     filterBar:SetPoint("TOPLEFT", 16, -74)
@@ -1231,5 +1250,7 @@ function HistoryUI:RefreshLocale()
     self.searchLbl:SetText(Addon:L("HIST_SEARCH"))
     self.qualBtn:SetText(self.qualityFilter == -1 and Addon:L("HIST_ALL_QUALITIES") or Addon:L("QUALITY_" .. tostring(self.qualityFilter)))
     self.exportBtn:SetText(Addon:L("BTN_EXPORT"))
+    self.srBtn:SetText(Addon:L("BTN_SR"))
+    FitButton(self.srBtn, 100)
     self:Refresh()
 end

@@ -513,6 +513,10 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     session.wish = (not session.isSimulated and session.itemID and Addon.Wishlist and Addon.Wishlist:IsWished(session.itemID)) or nil
     if session.wish and not session.noCard then session.compactRow = nil end
     if Addon.ItemRules then Addon.ItemRules:Evaluate(session) end
+    -- C12: who reserved the item is a hint on the card. When the player is one of them the card is a full one (like the
+    -- wish list); without a card (Blizzard mode, another addon's window) the chat says it, only to the player
+    local srInfo = (not session.isSimulated and session.itemID and Addon.SoftRes) and Addon.SoftRes:CardInfo(session.itemID) or nil
+    if srInfo and srInfo.own and not session.noCard then session.compactRow = nil end
 
     -- the result belongs to the run the item dropped in, also when the player has left the instance by then
     session.run = Addon.History and Addon.History:EnsureActiveRun() or nil
@@ -525,6 +529,12 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
 
     if Addon.RollStageUI then
         Addon.RollStageUI:ShowCard(session)
+    end
+    if srInfo then
+        Addon.SoftRes:WarnIfOld()
+        if srInfo.own and not session.restored and (session.noCard or Addon:ItemCardsSuppressed()) then
+            Addon:Print(Addon:L("SR_HINT_NOCARD", session.itemLink))
+        end
     end
     if session.wish then
         if not session.restored then
@@ -1356,6 +1366,7 @@ if eventFrame then
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
             if Addon.Notes then Addon.Notes:OnRosterUpdate() end
             if Addon.RaidRoll then Addon.RaidRoll:OnGroupChanged() end
+            if Addon.SoftRes then Addon.SoftRes:OnGroupChanged() end -- C12: the names are matched against the new group
         elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
             if Addon.ItemRules and type(arg1) == "number" then Addon.ItemRules:OnItemInfo(arg1) end
         elseif event == "ENCOUNTER_END" then

@@ -362,7 +362,7 @@ local function CopyRoll(self, r)
         maxVal = r.maxVal,
         timestamp = r.timestamp,
         full = r.full, tie = r.tie, ignored = r.ignored,
-        spec = r.spec, late = r.late, key = r.key,
+        spec = r.spec, late = r.late, key = r.key, noRes = r.noRes,
     }
 end
 
@@ -372,6 +372,14 @@ local function CopyRaidFields(dst, src)
     dst.itemLink, dst.itemName, dst.seconds = src.itemLink, src.itemName, src.seconds
     dst.winnerKey, dst.winSpec, dst.winValue, dst.endReason = src.winnerKey, src.winSpec, src.winValue, src.endReason
     dst.tied = src.tie and not src.winner or nil
+    -- C12: whether a reservation limited the round, and for whom (the state and the names; never the list itself)
+    local sr = src.sr
+    if sr then
+        local names, amb = {}, {}
+        for i, n in ipairs(sr.names or {}) do if i <= 40 then names[i] = n end end
+        for i, n in ipairs(sr.ambiguous or {}) do if i <= 10 then amb[i] = n end end
+        dst.sr = { state = sr.state, itemID = sr.itemID, names = names, ambiguous = amb }
+    end
 end
 
 function History:RecordCustomRollSession(session)
@@ -625,6 +633,8 @@ function History:Undo()
         Addon.Wishlist:Restore(op.charKey, op.entry) -- C14
     elseif op.kind == "NOTE" then
         Addon.Notes:Restore(op.key, op.entry) -- C19
+    elseif op.kind == "SR" then
+        Addon.SoftRes:Restore(op.old) -- C12: the list as it was before the import / deletion
     elseif op.kind == "CLEAR" then
         -- what was recorded since stays on top, the old runs follow
         MarkRuns(op.runs, nil)

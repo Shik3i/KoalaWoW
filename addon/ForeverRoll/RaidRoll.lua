@@ -8,6 +8,8 @@ local _, Addon = ...
 --     only, with the tie-break logic of the /roll groups (RollEngine.ResolveGroup)
 --   * the announcement and the result go into the group chat only on a click of the button on the card (GroupChat)
 --   * while the round runs, rolls in the two ranges belong to it: duels cannot start with such a limit meanwhile
+--   * C12: an item that came as a link with an id and is on the soft reserve list limits the round to the players who
+--     reserved it. The list is taken once, when the round starts (s.sr); other rolls are shown and marked "not reserved"
 -- The round ends by a timer of its own (never by the card), so closing or hiding the card changes nothing in the count.
 local ipairs, type, tostring, tonumber = ipairs, type, tostring, tonumber
 local tinsert, sort, concat = table.insert, table.sort, table.concat
@@ -57,6 +59,8 @@ local function UnitKey(unit)
     if type(name) ~= "string" or name == "" then return nil end
     return RealmKey(name, realm)
 end
+
+RaidRoll.UnitKey = UnitKey -- the soft reserve list names group members with the same key a roll gets
 
 local function GroupHas(key)
     if key == "" then return false end
@@ -136,6 +140,8 @@ function RaidRoll:Start(itemText, seconds)
         if dr.duel and not dr.finished and (limit == MAIN_MAX or limit == OFF_MAX) then return false, "DUEL" end
     end
 
+    -- C12: frozen now; a later import, a change of the group or of the list does not change this round
+    local sr = Addon.SoftRes and Addon.SoftRes:Freeze(link and Addon:GetItemIDFromLink(link) or nil)
     local s = {
         id = Addon:NextId("raid"),
         kind = "RAID",
@@ -151,6 +157,7 @@ function RaidRoll:Start(itemText, seconds)
         hadGroup = (IsInGroup and IsInGroup()) and true or false,
         endToken = 0,
         rolls = {},
+        sr = sr,
     }
     self.active = s
     if C_Timer and C_Timer.After then
@@ -327,6 +334,12 @@ function RaidRoll:OnRoll(priority, player, full, value, minVal, maxVal, classFil
         return false
     end
 
+    -- C12: with a reservation only the players who reserved the item count; everybody else is marked, with a reason of its own
+    if s.sr and s.sr.state == "APPLIED" and not tieRoll and not s.sr.keys[key]
+        and not (phase == "RUNNING" and Addon.SoftRes:LateMatch(s.sr, key)) then
+        roll.noRes, roll.ignored, roll.late = true, true, nil
+    end
+
     tinsert(s.rolls, roll)
     if not roll.ignored then
         if value == maxVal and maxVal >= 100 then
@@ -353,10 +366,10 @@ function RaidRoll:Rows(s)
             if r.tie then
                 row = nil -- a tie-break roll always follows a counted roll
             else
-                row = { key = r.key, player = r.player, full = r.full, classFile = r.classFile, spec = r.spec, value = r.value, late = r.late, extra = 0, idx = idx }
+                row = { key = r.key, player = r.player, full = r.full, classFile = r.classFile, spec = r.spec, value = r.value, late = r.late, noRes = r.noRes, extra = 0, idx = idx }
                 byKey[r.key] = row
                 rows[#rows + 1] = row
-                if not r.late then
+                if not r.late and not r.noRes then
                     if r.spec == "MAIN" then nMain = nMain + 1 else nOff = nOff + 1 end
                 end
             end
@@ -368,7 +381,8 @@ function RaidRoll:Rows(s)
     end
     local winnerKey = s.winnerKey
     sort(rows, function(a, b)
-        if (a.late and 1 or 0) ~= (b.late and 1 or 0) then return not a.late end
+        local aOut, bOut = (a.late or a.noRes) and 1 or 0, (b.late or b.noRes) and 1 or 0
+        if aOut ~= bOut then return aOut < bOut end
         if a.spec ~= b.spec then return a.spec == "MAIN" end
         local aw, bw = a.key == winnerKey, b.key == winnerKey
         if aw ~= bw then return aw end
@@ -414,6 +428,7 @@ function RaidRoll:LineText(row, s)
     if s.winnerKey and row.key == s.winnerKey then text = text .. " |cff34d399[" .. Addon:L("ROLL_WINNER") .. "]|r" end
     if row.tie then text = text .. " |cff94a3b8(" .. Addon:L("ROLL_TAG_TIE") .. " " .. tostring(row.tie) .. ")|r" end
     if row.late then text = text .. " |cff94a3b8[" .. Addon:L("RAID_TAG_LATE") .. "]|r" end
+    if row.noRes then text = text .. " |cfffbbf24[" .. Addon:L("SR_TAG_NORES") .. "]|r" end
     if row.extra > 0 then text = text .. " |cff94a3b8(" .. Addon:L("RAID_EXTRA", row.extra) .. ")|r" end
     return text
 end
@@ -423,7 +438,24 @@ function RaidRoll:Title(s, withTime)
     if withTime and s.phase == "RUNNING" then
         text = text .. " |cfffbbf24" .. max(0, ceil(s.endsAtGT - GT())) .. " s|r"
     end
-    return text .. ": " .. (s.itemName or Addon:L("RAID_ITEM_NONE"))
+    text = text .. ": " .. (s.itemName or Addon:L("RAID_ITEM_NONE"))
+    if s.sr and s.sr.state == "APPLIED" then text = text .. " |cff34d399[" .. Addon:L("SR_TAG_HIST") .. "]|r" end
+    return text
+end
+
+-- C12: what the card says about the reservation of this round (nil: nothing to say), coloured
+function RaidRoll:ReserveLine(s)
+    local sr = s.sr
+    if not sr then return nil end
+    local SR = Addon.SoftRes
+    if sr.state == "APPLIED" then
+        return "|cff34d399" .. Addon:L("SR_RAID_APPLIED", SR.NameList(sr.names, 44)) .. "|r"
+    elseif sr.state == "NOBODY" then
+        return "|cfffbbf24" .. Addon:L("SR_RAID_NOBODY") .. "|r"
+    elseif sr.state == "AMBIG" then
+        return "|cfffbbf24" .. Addon:L("SR_RAID_AMBIG", SR.NameList(sr.ambiguous or {}, 20)) .. "|r"
+    end
+    return "|cff94a3b8" .. Addon:L("SR_RAID_NOLINK") .. "|r"
 end
 
 function RaidRoll:SubText(s)
@@ -439,7 +471,9 @@ function RaidRoll:SubText(s)
     elseif s.tie then
         text = "|cfffbbf24" .. Addon:L("RAID_SUB_TIE_OPEN") .. "|r"
     else
-        text = "|cff94a3b8" .. Addon:L("RAID_SUB_NOBODY") .. "|r"
+        local others = false -- C12: somebody rolled, but nobody who had reserved the item
+        for _, r in ipairs(s.rolls) do if r.noRes then others = true break end end
+        text = "|cff94a3b8" .. Addon:L(others and "SR_RAID_NONE" or "RAID_SUB_NOBODY") .. "|r"
     end
     if s.endReason == "STOP" then
         text = text .. " |cff94a3b8(" .. Addon:L("RAID_SUB_STOPPED") .. ")|r"
@@ -476,7 +510,12 @@ local function ItemText(s)
 end
 
 function RaidRoll:AnnounceText(s)
-    return Addon:L("RAID_CHAT_ANNOUNCE", ItemText(s), max(0, ceil(s.endsAtGT - GT())))
+    local text = Addon:L("RAID_CHAT_ANNOUNCE", ItemText(s), max(0, ceil(s.endsAtGT - GT())))
+    -- C12: who may roll, as far as it fits into the one message
+    if s.sr and s.sr.state == "APPLIED" then
+        text = text .. Addon.SoftRes.ChatSuffix(s.sr.names, Addon.GroupChat.MAX_BYTES - #text)
+    end
+    return text
 end
 
 function RaidRoll:TieText(s)
@@ -498,7 +537,7 @@ function RaidRoll:ResultText(s)
     -- the next places as long as they fit into one message
     local text, shown, total = head, 0, 0
     for _, row in ipairs(s.winner and rows or {}) do
-        if not row.late and row.key ~= s.winnerKey then
+        if not row.late and not row.noRes and row.key ~= s.winnerKey then
             total = total + 1
             if shown < RaidRoll.TOP_ROWS - 1 then
                 local piece = NameOf(s, row) .. " " .. SpecLabel(row.spec) .. " " .. tostring(row.value)
@@ -562,6 +601,11 @@ function RaidRoll:Slash(arg)
     local ok, s, cur = self:Start(arg, seconds)
     if ok then
         Addon:Print(Addon:L("RAID_STARTED", s.itemName or Addon:L("RAID_ITEM_NONE"), s.seconds))
+        local line = self:ReserveLine(s) -- C12: the reservation of this round, also where the card has no room for it
+        if line then
+            Addon:Print((line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+            if Addon.SoftRes then Addon.SoftRes:WarnIfOld() end
+        end
     elseif s == "BUSY" then
         Addon:Print(Addon:L("RAID_ERR_BUSY", cur and max(0, ceil(cur.endsAtGT - GT())) or 0))
     else

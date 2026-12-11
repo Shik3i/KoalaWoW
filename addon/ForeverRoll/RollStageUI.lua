@@ -501,6 +501,15 @@ local function CreateCard(parent)
     deja:SetWordWrap(false)
     deja:Hide()
     card.dejaText = deja
+    -- C12: who reserved the item (loot cards) / what the reservation of the round is (raid card); one or two lines
+    local sr = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sr:SetPoint("TOPLEFT", rowAnchor, "BOTTOMLEFT", 0, -4)
+    sr:SetJustifyH("LEFT")
+    sr:SetJustifyV("TOP")
+    sr:SetWordWrap(true)
+    if sr.SetMaxLines then sr:SetMaxLines(2) end
+    sr:Hide()
+    card.srText = sr
     local chip = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     chip:SetPoint("LEFT", rowAnchor, "LEFT", 0, 0)
     chip:SetJustifyH("LEFT")
@@ -646,6 +655,8 @@ function RollStageUI:ReleaseCard(card)
     card.rivalText:Hide()
     card.keyMark:Hide()
     card.wishGlow:Hide() -- a reused card carries nothing of its last roll
+    card.srText:Hide()
+    card.srText:SetText("")
     if card.wishPulse:IsPlaying() then card.wishPulse:Stop() end
     for _, b in ipairs(card.lineBtns) do b.p, b.unusual = nil, nil b:Hide() end
     MarkPass(card, false) -- the next roll on this card does not inherit a marked Pass button
@@ -1042,6 +1053,12 @@ function RollStageUI:BuildCardModel(session)
     end
     if #parts > 0 then m.deja = table.concat(parts, "  |  ") end
 
+    -- C12: who reserved the item. Only a hint: it never touches the buttons, the keys, "pass the rest" or the result.
+    if not session.settled and not session.isSimulated and session.itemID and Addon.SoftRes then
+        local info = Addon.SoftRes:CardInfo(session.itemID)
+        if info then m.reserve, m.reserveOwn = info.text, info.own end
+    end
+
     m.lines = {}
     m.hidden = 0
     if cfg.showParticipantList and #(session.participants or {}) > 0 and not m.minimized then
@@ -1166,6 +1183,7 @@ local function ApplyDensity(card, session, model)
     end
     card.dice:Hide()
     card.dejaText:Hide()
+    card.srText:Hide()
     card.closeBtn:ClearAllPoints()
     card.closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -4, -7)
 
@@ -1291,11 +1309,18 @@ local function TitleExtra()
     return max(0, floor((Addon:GetFontScale() - 1) * 18 + 0.5))
 end
 
+-- a text of the reservation takes one line, or two when it is wider than the room it has
+local function WrapLines(fs, avail)
+    local w = fs:GetStringWidth()
+    return (type(w) == "number" and w > avail) and 2 or 1
+end
+
 local function ApplyCardFonts(card)
     local A = Addon
     A:ApplyFont(card.titleText)
     A:ApplyFont(card.subText)
     A:ApplyFont(card.dejaText)
+    A:ApplyFont(card.srText)
     A:ApplyFont(card.rivalText)
     A:ApplyFont(card.duelBtn.text)
     A:ApplyFont(card.choiceChip)
@@ -1355,6 +1380,21 @@ local function LayoutRaid(card, session, width, compact)
     end
 
     local topAnchor = running and card.timerBg or card.subText
+    -- C12: what the reservation of this round is (full cards only; a slim row has no room for a line)
+    local resText = (not dense) and R:ReserveLine(session) or nil
+    local resLines = 0
+    if resText then
+        card.srText:ClearAllPoints()
+        card.srText:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -4)
+        card.srText:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+        card.srText:SetText(resText)
+        resLines = WrapLines(card.srText, width - 96)
+        card.srText:SetHeight(resLines * LineHeight())
+        card.srText:Show()
+        topAnchor = card.srText
+    else
+        card.srText:Hide()
+    end
     local top = R.TOP_ROWS
     local shown = min(#rows, top)
     local lineIdx = 0
@@ -1388,7 +1428,8 @@ local function LayoutRaid(card, session, width, compact)
     card.duelBtn:SetEnabled(enabled)
     card.duelBtn:Show()
 
-    card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8) + (running and 8 or 0) + 30)
+    card.fullHeight = max(78, 52 + TitleExtra() + lineIdx * LineHeight() + (compact and 0 or 8) + (running and 8 or 0) + 30
+        + (resLines > 0 and (resLines * LineHeight() + 4) or 0))
     card:SetSize(width, card.fullHeight)
 end
 
@@ -1402,6 +1443,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
     local hideResult = card.deferResult and session.kind == "ITEM"
     card.duelBtn:Hide()
     card.rivalText:Hide()
+    card.srText:Hide()
     for _, b in ipairs(card.lineBtns) do b.p, b.unusual = nil, nil b:Hide() end
     -- C14: the card of a wish list item has a golden border and a glow (pulsing with motion)
     local wishNow = session.kind == "ITEM" and session.wish and not session.settled and true or false
@@ -1530,8 +1572,20 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         else
             card.dejaText:Hide()
         end
+        -- C12: who reserved the item (a hint; the line takes one or two lines of its own)
+        local hasRes = model.reserve ~= nil
+        local resLines = 0
+        if hasRes then
+            card.srText:ClearAllPoints()
+            card.srText:SetPoint("TOPLEFT", hasDeja and card.dejaText or (rowVisible and card.rowAnchor or card.iconBtn), "BOTTOMLEFT", 0, -3)
+            card.srText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
+            card.srText:SetText(model.reserve)
+            resLines = WrapLines(card.srText, width - 82)
+            card.srText:SetHeight(resLines * LineHeight())
+            card.srText:Show()
+        end
         -- Participant lines (hidden while the die still rolls; revealed one after the other afterwards)
-        local anchorPrev = hasDeja and card.dejaText or (rowVisible and card.rowAnchor or card.iconBtn)
+        local anchorPrev = hasRes and card.srText or (hasDeja and card.dejaText or (rowVisible and card.rowAnchor or card.iconBtn))
         local lineCount = 0
         local lines = hideResult and {} or model.lines
         for i, entry in ipairs(lines) do
@@ -1558,7 +1612,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             card.lines[i].revealable = false
         end
 
-        local baseH = (rowVisible and 84 or 62) + (hasDeja and LineHeight() or 0) + TitleExtra()
+        local baseH = (rowVisible and 84 or 62) + (hasDeja and LineHeight() or 0) + TitleExtra() + (hasRes and (resLines * LineHeight() + 3) or 0)
         local listH = #(model.lines or {}) > 0 and (#model.lines * LineHeight() + 8) or 0
         card.fullHeight = max(76, baseH + listH + (compact and 0 or 6))
         card:SetSize(width, card.fullHeight)

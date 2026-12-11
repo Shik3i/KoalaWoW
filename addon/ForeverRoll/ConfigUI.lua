@@ -623,6 +623,7 @@ function ConfigUI:Initialize()
         if Addon.HistoryUI and Addon.HistoryUI.RefreshLocale then Addon.HistoryUI:RefreshLocale() end
         if Addon.RollStageUI and Addon.RollStageUI.RefreshLocale then Addon.RollStageUI:RefreshLocale() end
         if Addon.PartyTracker and Addon.PartyTracker.RefreshLocale then Addon.PartyTracker:RefreshLocale() end
+        if Addon.SoftResUI and Addon.SoftResUI.RefreshLocale then Addon.SoftResUI:RefreshLocale() end
     end)
 
     AddSlider(p4, 0, -68, 240, "CFG_MAX_RUNS", "maxRuns", 25, 500, 25, function(v) return tostring(v) end)
@@ -680,6 +681,10 @@ function ConfigUI:Initialize()
     AddCheckbox(p4, 300, -280, "CFG_SHOW_RECAP", "showRecap", "CFG_SHOW_RECAP_TT")
     AddCheckbox(p4, 300, -304, "CFG_PLAYER_TOOLTIPS", "playerTooltips", "CFG_PLAYER_TOOLTIPS_TT", redrawCards)
     AddCheckbox(p4, 300, -328, "CFG_JOIN_HINT", "groupJoinHint", "CFG_JOIN_HINT_TT")
+    AddCheckbox(p4, 300, -352, "CFG_SR_SHOW", "softResShow", "CFG_SR_SHOW_TT", redrawCards)
+    AddActionButton(p4, 240, -166, 230, "BTN_SR_OPEN", function()
+        if Addon.SoftResUI then Addon.SoftResUI:Show("IMPORT") end
+    end)
 
     -- TAB 5: Advanced (motion, buttons, badges, times, tones)
     local p5 = self.panels[5]

@@ -17,6 +17,7 @@ History.lua
 Ledger.lua
 Wishlist.lua
 Notes.lua
+SoftRes.lua
 ItemRules.lua
 GroupChat.lua
 Recap.lua
@@ -30,4 +31,5 @@ RollStageUI.lua
 ChoiceMenu.lua
 HistoryUI.lua
 Export.lua
+SoftResUI.lua
 ConfigUI.lua
