@@ -608,7 +608,7 @@ matrix("B26/E9: strangers' 1s and 100s are silent by default, the own 1 uses an 
 
 matrix("E9: the option has a checkbox in both languages", (env) => {
   env.login();
-  const has = env.eval(`(function() for _, c in ipairs(ADDON.ConfigUI.controls) do if c.key == "soundOwnOnly" then return true end end return false end)()`);
+  const has = env.eval(`(function() for _, c in ipairs((ADDON.ConfigUI:Initialize() or ADDON.ConfigUI).controls) do if c.key == "soundOwnOnly" then return true end end return false end)()`);
   assert.equal(has, true);
   for (const key of ["CFG_SOUND_OWN_ONLY", "CFG_SOUND_OWN_ONLY_TT"]) assert.notEqual(env.eval(`ADDON:L("${key}")`), key);
 });
@@ -647,7 +647,7 @@ matrix("B27: the card is updated before history and badges (an error there canno
 matrix("B28: logging in does not rewrite the saved settings (alpha stays 0.94), real slider changes still apply", (env) => {
   env.login();
   assert.equal(env.eval("ADDON:GetConfig().alpha"), 0.94);
-  env.run(`for _, c in ipairs(ADDON.ConfigUI.controls) do if c.key == "alpha" then c.widget:SetValue(0.7) end end`);
+  env.run(`for _, c in ipairs((ADDON.ConfigUI:Initialize() or ADDON.ConfigUI).controls) do if c.key == "alpha" then c.widget:SetValue(0.7) end end`);
   assert.equal(Math.round(env.eval("ADDON:GetConfig().alpha") * 100), 70);
 });
 
@@ -657,7 +657,7 @@ matrix("B28: texts - opacity wording, localized 'Off', rolls and BOOM", (env, { 
   const alpha = env.eval(`ADDON:L("CFG_ALPHA")`);
   assert.equal(alpha, locale === "deDE" ? "Deckkraft" : "Card Opacity");
   // 0 = off in the autohide slider
-  const off = env.eval(`(function() for _, c in ipairs(ADDON.ConfigUI.controls) do if c.key == "autoHideSeconds" then return c.formatter(0) end end end)()`);
+  const off = env.eval(`(function() for _, c in ipairs((ADDON.ConfigUI:Initialize() or ADDON.ConfigUI).controls) do if c.key == "autoHideSeconds" then return c.formatter(0) end end end)()`);
   assert.equal(off, locale === "deDE" ? "Aus" : "Off");
   // custom roll list says "N rolls" in the addon language
   env.run("Roll('Mira Wald', 50) Roll(PNAME, 60) ADDON.HistoryUI.activeTab = 'CUSTOM' ADDON.HistoryUI:Toggle()");

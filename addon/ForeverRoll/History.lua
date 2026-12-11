@@ -797,6 +797,119 @@ function History:GetTodayStats()
     return out
 end
 
+-- D5: the characters that recorded something (menu of the statistics filter)
+function History:ListChars()
+    local seen, list = {}, {}
+    local function add(name)
+        if type(name) ~= "string" or name == "" then return end
+        local key = Addon:NormalizePlayerKey(name)
+        if not seen[key] then seen[key] = true list[#list + 1] = name end
+    end
+    for _, run in ipairs((ForeverRollDB and ForeverRollDB.runs) or {}) do add(run.char) end
+    for _, cr in ipairs((ForeverRollDB and ForeverRollDB.customRolls) or {}) do add(cr.char) end
+    table.sort(list)
+    return list
+end
+
+local function Bucket(v, lo, hi)
+    -- ten equal parts of the range, the top value belongs to the last one
+    local i = math.floor((v - lo) / (hi - lo + 1) * 10) + 1
+    if i < 1 then i = 1 elseif i > 10 then i = 10 end
+    return i
+end
+
+-- D5: statistics for a character (nil = all) and a period (days, 0/nil = everything), loot and /roll apart.
+-- GetStats() stays as it was; this only adds.
+function History:GetStatsEx(opts)
+    opts = opts or {}
+    Addon:EnsureDB()
+    local charKey = opts.char and Addon:NormalizePlayerKey(opts.char) or nil
+    local since = (tonumber(opts.days) or 0) > 0 and (Now() - opts.days * 86400) or nil
+    local function charOk(char)
+        return not charKey or (char and Addon:NormalizePlayerKey(char) == charKey)
+    end
+    local loot = { items = 0, rolls = 0, wins = 0, rollSum = 0, rollCount = 0, crit100 = 0, fail1 = 0, buckets = {}, bestStreak = 0,
+        luckRolls = 0, luckWins = 0, luckExpected = 0 }
+    for i = 1, 10 do loot.buckets[i] = 0 end
+    local mine = {}
+    for _, run in ipairs(ForeverRollDB.runs) do
+        if charOk(run.char) then
+            for _, item in ipairs(run.items or {}) do
+                if not since or (item.timestamp or 0) >= since then
+                    if item.outcome == "WON" or item.outcome == "ALL_PASSED" then
+                        loot.items = loot.items + 1
+                        local rolled = false
+                        for _, p in ipairs(item.participants or {}) do
+                            if TIER[p.rollType] and isOwner(run.char, p.name) then rolled = true end
+                            if isOwner(run.char, p.name) and p.rollValue then
+                                loot.rollSum = loot.rollSum + p.rollValue
+                                loot.rollCount = loot.rollCount + 1
+                                loot.buckets[Bucket(p.rollValue, 1, 100)] = loot.buckets[Bucket(p.rollValue, 1, 100)] + 1
+                                if p.rollValue == 100 then loot.crit100 = loot.crit100 + 1 end
+                                if p.rollValue == 1 then loot.fail1 = loot.fail1 + 1 end
+                            end
+                        end
+                        local won = item.outcome == "WON" and isOwner(run.char, item.winner)
+                        if rolled then
+                            loot.rolls = loot.rolls + 1
+                            mine[#mine + 1] = { t = item.timestamp or 0, won = won }
+                        end
+                        if won then loot.wins = loot.wins + 1 end
+                        if not item.inferred then
+                            local chance = ItemChance(item, run.char)
+                            if chance then
+                                loot.luckRolls = loot.luckRolls + 1
+                                loot.luckExpected = loot.luckExpected + chance
+                                if won then loot.luckWins = loot.luckWins + 1 end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(mine, function(x, y) return x.t < y.t end)
+    local streak = 0
+    for _, e in ipairs(mine) do
+        streak = e.won and (streak + 1) or 0
+        if streak > loot.bestStreak then loot.bestStreak = streak end
+    end
+    loot.avg = loot.rollCount > 0 and (loot.rollSum / loot.rollCount) or 0
+    loot.luckPercent = (loot.luckRolls >= LUCK_MIN_ROLLS and loot.luckExpected > 0)
+        and ((loot.luckWins - loot.luckExpected) / loot.luckExpected * 100) or nil
+
+    local custom = { rolls = 0, rollSum = 0, rollCount = 0, crit100 = 0, fail1 = 0, drWins = 0, drLosses = 0, buckets = {} }
+    for i = 1, 10 do custom.buckets[i] = 0 end
+    local seenRolls = {}
+    for _, cr in ipairs(ForeverRollDB.customRolls) do
+        if charOk(cr.char) and (not since or (cr.startedAt or 0) >= since) then
+            if cr.kind == "DEATHROLL" and cr.finished then
+                if isOwner(cr.char, cr.winner) then custom.drWins = custom.drWins + 1 end
+                if isOwner(cr.char, cr.loser) then custom.drLosses = custom.drLosses + 1 end
+            end
+            for _, r in ipairs(cr.rolls or {}) do
+                local key = tostring(r.player) .. "|" .. tostring(r.timestamp) .. "|" .. tostring(r.value) .. "|" .. tostring(r.minVal) .. "-" .. tostring(r.maxVal)
+                if not seenRolls[key] then
+                    seenRolls[key] = true
+                    if isOwner(cr.char, r.player) and r.value then
+                        custom.rolls = custom.rolls + 1
+                        if r.value == 1 then custom.fail1 = custom.fail1 + 1 end
+                        if r.value == r.maxVal and r.maxVal >= 100 then custom.crit100 = custom.crit100 + 1 end
+                        if r.minVal == 1 and r.maxVal == 100 then
+                            custom.rollSum = custom.rollSum + r.value
+                            custom.rollCount = custom.rollCount + 1
+                            local b = Bucket(r.value, 1, 100)
+                            custom.buckets[b] = custom.buckets[b] + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    custom.avg = custom.rollCount > 0 and (custom.rollSum / custom.rollCount) or 0
+    return { loot = loot, custom = custom }
+end
+
 function History:ItemMatchesFilter(item, searchLower, qualityFilter, typeFilter)
     if qualityFilter and qualityFilter >= 0 and (item.quality or 1) ~= qualityFilter then
         return false

@@ -385,9 +385,12 @@ matrix("Options: the new tabs and controls fit the panels and the profile switch
     CK("tab row inside the window", tl + tw <= fl + fw, true)
     for _, ctrl in ipairs(ADDON.ConfigUI.controls) do if ctrl.kind == "PROFILE" then ctrl.widget._s.OnClick(ctrl.widget) end end
     CK("one profile only: stays Default", ADDON:GetProfileName(), "Default")
+    CK("the menu lists the one profile", ADDON.ChoiceMenu.frame.buttons[1].item.value, "Default")
     ADDON:SetProfile("Alt", true) ADDON:SetProfile("Default")
     for _, ctrl in ipairs(ADDON.ConfigUI.controls) do if ctrl.kind == "PROFILE" then ctrl.widget._s.OnClick(ctrl.widget) end end
-    CK("cycle to the next profile", ADDON:GetProfileName(), "Alt")
+    CK("the menu lists both", ADDON.ChoiceMenu.frame.buttons[2].item.value, "Alt")
+    ADDON.ChoiceMenu.frame.buttons[2]._s.OnClick(ADDON.ChoiceMenu.frame.buttons[2])
+    CK("pick the other profile from the menu", ADDON:GetProfileName(), "Alt")
   `);
   noFails(env);
 });

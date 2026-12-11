@@ -36,6 +36,14 @@ local M = {}
 -- fonts: remembered per font string; a path containing "BAD" is refused like a missing file
 function M:SetFont(p, s, f) self._font = { p, s, f } return not (type(p) == "string" and p:find("BAD")) end
 function M:GetFont() local t = self._font or { "Fonts\\FRIZQT__.TTF", 12, "" } return t[1], t[2], t[3] end
+-- text width: a generous guess (characters, UTF-8 aware, times font size times 0.6), colour escapes are not counted
+function M:GetStringWidth()
+  local t = tostring(self._t or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  local n = 0
+  for _ in t:gmatch("[%z\1-\127\194-\244][\128-\191]*") do n = n + 1 end
+  local size = (self._font and self._font[2]) or 12
+  return n * size * 0.6
+end
 function M:Show() if not self._shown then self._shown = true if self._s.OnShow then self._s.OnShow(self) end end end
 function M:Hide() local w = self._shown self._shown = false if w and self._s.OnHide then self._s.OnHide(self) end end
 function M:IsShown() return self._shown end
@@ -64,7 +72,6 @@ function M:GetHeight() return self._h or 20 end
 function M:SetScale(v) self._scale = v end
 function M:GetScale() return self._scale or 1 end
 function M:GetEffectiveScale() local p = self._parent return (self._scale or 1) * (p and p:GetEffectiveScale() or 1) end
-function M:GetStringWidth() return 50 end
 function M:GetStringHeight() return math.max(1, math.ceil(#(self._t or "") / 60)) * 12 end
 function M:IsMouseOver() return HOVER[self] or false end
 function M:SetPoint(p, rel, relPoint, x, y)
@@ -151,6 +158,19 @@ ChatFrameUtil = {
   OpenChat = function(t) CHATBOX_OPEN = true CHATBOX = t end,
 }
 COMPARED = 0
+-- the color picker of both clients: SetupColorPickerAndShow(info) calls swatchFunc at once, GetColorRGB reads the pick
+PICKER_OPEN = nil
+ColorPickerFrame = {
+  SetupColorPickerAndShow = function(self, info)
+    PICKER_OPEN = info
+    self.rgb = { info.r, info.g, info.b }
+    if info.swatchFunc then info.swatchFunc() end
+  end,
+  GetColorRGB = function(self) return self.rgb[1], self.rgb[2], self.rgb[3] end,
+}
+-- what the player drags to in the picker / cancels
+function PickColor(r, g, b) ColorPickerFrame.rgb = { r, g, b } PICKER_OPEN.swatchFunc() end
+function CancelPicker() PICKER_OPEN.cancelFunc() end
 GameTooltip = { SetOwner = function() end, SetText = function() end, AddLine = function() end, Show = function() end, Hide = function() end,
   SetLootRollItem = function() end, SetHyperlink = function() end }
 GameTooltip_ShowCompareItem = function() COMPARED = COMPARED + 1 end
@@ -433,7 +453,7 @@ RID = 0
 function StartRoll(name, o)
   o = o or {}
   RID = RID + 1
-  ITEMS[RID] = { id = o.id or (1000 + RID), n = name or ("Item" .. RID), bop = o.bop, q = o.q, t0 = CLOCK }
+  ITEMS[RID] = { id = o.id or (1000 + RID), n = name or ("Item" .. RID), bop = o.bop, q = o.q, de = o.de, t0 = CLOCK }
   ACTIVE[#ACTIVE + 1] = RID
   Fire("START_LOOT_ROLL", RID, 60000)
   return RID

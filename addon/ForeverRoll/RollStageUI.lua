@@ -2,7 +2,7 @@ local _, Addon = ...
 
 local tinsert, tremove, sort = table.insert, table.remove, table.sort
 local pairs, ipairs, tostring, tonumber = pairs, ipairs, tostring, tonumber
-local floor, max, min, cos, sin, rad = math.floor, math.max, math.min, math.cos, math.sin, math.rad
+local floor, max, min, cos, sin, rad, ceil = math.floor, math.max, math.min, math.cos, math.sin, math.rad, math.ceil
 local format = string.format
 
 local RollStageUI = {
@@ -54,13 +54,15 @@ local function NeedsSecondClick(session)
     return session and session.bop and Addon:GetConfig().autoConfirmBoP and true or false
 end
 
+local FitLabel -- defined with the layout code below
+
 function RollStageUI:Disarm()
     local card = self.armedCard
     self.armedCard = nil
     if card then
         card.armUntil = nil
         if card.btnNeed then
-            card.btnNeed.text:SetText(Addon:L("ROLL_NEED"))
+            FitLabel(card, card.btnNeed, card.btnNeed:GetWidth() or 70)
         end
     end
 end
@@ -70,7 +72,7 @@ function RollStageUI:Arm(card)
     self.armedCard = card
     card.armUntil = GetTime() + ARM_SECONDS
     card.armedAt = GetTime()
-    card.btnNeed.text:SetText("|cfffbbf24" .. Addon:L("BTN_NEED_SURE") .. "|r")
+    FitLabel(card, card.btnNeed, card.btnNeed:GetWidth() or 70)
 end
 
 local function CreateRollActionButton(parent, labelText, colorRgb, tooltipKey, rollChoice)
@@ -862,6 +864,30 @@ local function VisibleButtons(card)
     return list
 end
 
+-- the label of a button for the width it has: the full word, or its first letters with a dot (the tooltip
+-- always has the full word). UTF-8 safe, never below two characters.
+FitLabel = function(card, btn, w)
+    local label
+    if RollStageUI.armedCard == card and btn == card.btnNeed then
+        label = Addon:L("BTN_NEED_SURE")
+    else
+        label = Addon:L(btn.labelKey or "ROLL_NEED")
+    end
+    local chars = {}
+    for ch in label:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+    local text = label
+    local keep = #chars
+    btn.text:SetText(text)
+    while keep > 1 and btn.text:GetStringWidth() + 8 > w do
+        keep = keep - 1
+        text = table.concat(chars, "", 1, keep) .. "."
+        btn.text:SetText(text)
+    end
+    if RollStageUI.armedCard == card and btn == card.btnNeed then
+        btn.text:SetText("|cfffbbf24" .. text .. "|r")
+    end
+end
+
 -- full density: Need / Greed / Disenchant on the left, Pass set apart
 local function LayoutButtonsFull(card, width)
     local list = VisibleButtons(card)
@@ -888,6 +914,8 @@ local function LayoutButtonsFull(card, width)
     else
         card.btnPass:SetPoint("TOPLEFT", card.rowAnchor, "TOPLEFT", 0, 0)
     end
+    for _, b in ipairs(list) do FitLabel(card, b, btnW) end
+    FitLabel(card, card.btnPass, btnW)
 end
 
 -- slim row: the whole stack is crowded (overflow) or this roll is small by the player's own rules (E2/E3)
@@ -959,8 +987,19 @@ local function ApplyDensity(card, session, model)
     if isItem and card.btnPass:IsShown() then
         local list = VisibleButtons(card)
         list[#list + 1] = card.btnPass
-        for _, b in ipairs(list) do
-            b:SetSize(46, 22)
+        -- width from the text, shrunk evenly when the row does not fit next to a minimal title (E5)
+        local room = width - 34 - 24 - 60 - 3 * #list - PASS_GAP / 2
+        local widths, total = {}, 0
+        for i, b in ipairs(list) do
+            b.text:SetText(Addon:L(b.labelKey or "ROLL_NEED"))
+            widths[i] = max(34, min(84, ceil(b.text:GetStringWidth()) + 12))
+            total = total + widths[i]
+        end
+        local factor = total > room and room / total or 1
+        for i, b in ipairs(list) do
+            local w = max(28, floor(widths[i] * factor))
+            b:SetSize(w, 22)
+            FitLabel(card, b, w)
         end
         card.btnPass:ClearAllPoints()
         card.btnPass:SetPoint("RIGHT", card, "RIGHT", -24, 0)

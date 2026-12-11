@@ -113,6 +113,7 @@ local DEFAULT_CONFIG = {
     flashTaskbar = true,      -- flash the taskbar icon for a new roll while the game is in the background
     showItemPrice = true,     -- auction value from an installed price addon (optional)
     showPassAllButton = true, -- one click passes all open rolls on screen
+    customAccent = { 0.20, 0.84, 0.56 }, -- E6: the accent of the "Custom" theme (r, g, b)
     fontScale = 100,    -- E5: 80-140 (percent)
     fontFace = "DEFAULT", -- E4: DEFAULT (the client font) or the name of a LibSharedMedia font (only read when present)
     soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT" }, -- E8
@@ -209,7 +210,10 @@ function Addon:ApplyConfigEverywhere()
         if self.RollStageUI.ApplyMotionSetting then self.RollStageUI:ApplyMotionSetting() end
     end
     if self.PartyTracker then self.PartyTracker:RefreshAll() end
-    if self.ConfigUI and self.ConfigUI.Refresh then self.ConfigUI:Refresh() end
+    if self.ConfigUI and self.ConfigUI.Refresh then
+        self.ConfigUI:DisarmAll() -- an armed "delete profile" must not hit the profile that is active now
+        self.ConfigUI:Refresh()
+    end
 end
 
 -- switch the profile of this character; "new" copies the current settings
@@ -395,6 +399,45 @@ local COLORBLIND_COLORS = {
     FAIL1 = { 0.84, 0.37, 0.00, 1.0 },
 }
 
+-- the color picker (both clients: ColorPickerFrame:SetupColorPickerAndShow). Cancel restores the old accent
+-- and the theme that was active before. Returns false when the picker is not available.
+function Addon:PickAccent()
+    local picker = _G.ColorPickerFrame
+    if type(picker) ~= "table" or type(picker.SetupColorPickerAndShow) ~= "function" or type(picker.GetColorRGB) ~= "function" then
+        return false
+    end
+    local cfg = self:GetConfig()
+    local old = type(cfg.customAccent) == "table" and cfg.customAccent or { 0.20, 0.84, 0.56 }
+    local oldAccent, oldTheme = { old[1], old[2], old[3] }, cfg.theme
+    local function apply(r, g, b)
+        cfg.customAccent = { r, g, b } -- always the profile the picker was opened for
+        cfg.theme = "CUSTOM"
+        self:ApplyThemeChange()
+    end
+    local info = {
+        r = oldAccent[1], g = oldAccent[2], b = oldAccent[3],
+        swatchFunc = function()
+            local r, g, b = picker:GetColorRGB()
+            if r then apply(r, g, b) end
+        end,
+        cancelFunc = function()
+            cfg.customAccent = oldAccent
+            cfg.theme = oldTheme
+            self:ApplyThemeChange()
+        end,
+    }
+    return (pcall(picker.SetupColorPickerAndShow, picker, info))
+end
+
+function Addon:ApplyThemeChange()
+    if self.RollStageUI then
+        self.RollStageUI:ApplyLayout()
+        if self.RollStageUI.RefreshLocale then self.RollStageUI:RefreshLocale() end
+    end
+    if self.PartyTracker then self.PartyTracker:RefreshAll() end
+    if self.ConfigUI and self.ConfigUI.Refresh then self.ConfigUI:Refresh() end
+end
+
 function Addon:ApplyColorMode()
     if not ROLL_COLOR_DEFAULTS then
         ROLL_COLOR_DEFAULTS = {}
@@ -409,10 +452,47 @@ function Addon:ApplyColorMode()
     if self.RollStageUI and self.RollStageUI.RefreshLocale then self.RollStageUI:RefreshLocale() end
 end
 
-local cbThemes = {}
+-- E6: an accent that is too dark would vanish on the dark card; it is lightened until it reads (luminance >= 0.35)
+function Addon:ClampAccent(r, g, b)
+    r, g, b = tonumber(r) or 0.2, tonumber(g) or 0.84, tonumber(b) or 0.56
+    r, g, b = math.max(0, math.min(1, r)), math.max(0, math.min(1, g)), math.max(0, math.min(1, b))
+    local lum = 0.299 * r + 0.587 * g + 0.114 * b
+    if lum < 0.35 then
+        local t = (0.35 - lum) / (1 - lum)
+        r, g, b = r + (1 - r) * t, g + (1 - g) * t, b + (1 - b) * t
+    end
+    return r, g, b
+end
+
+local customTheme, customKey
+local function BuildCustomTheme(cfg)
+    local c = type(cfg.customAccent) == "table" and cfg.customAccent or {}
+    local r, g, b = Addon:ClampAccent(c[1], c[2], c[3])
+    local key = string.format("%.3f/%.3f/%.3f", r, g, b)
+    if customKey ~= key then
+        local base = Addon.THEMES.MIDNIGHT
+        customKey = key
+        customTheme = {
+            bg = base.bg,
+            border = { r * 0.55, g * 0.55, b * 0.55, 0.92 },
+            accent = { r, g, b, 1.0 },
+            accentHex = string.format("%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)),
+            winBg = { r * 0.18, g * 0.18, b * 0.18, 0.96 },
+            winBorder = { r, g, b, 0.98 },
+        }
+    end
+    return customTheme
+end
+
+local cbThemes = setmetatable({}, { __mode = "k" }) -- weak: dragging the color picker makes many custom themes
 function Addon:GetTheme()
     local cfg = self:GetConfig()
-    local theme = self.THEMES[cfg.theme] or self.THEMES.MIDNIGHT
+    local theme
+    if cfg.theme == "CUSTOM" then
+        theme = BuildCustomTheme(cfg)
+    else
+        theme = self.THEMES[cfg.theme] or self.THEMES.MIDNIGHT
+    end
     if cfg.colorblind then
         -- E7: a win is gold, not only green
         local t = cbThemes[theme]

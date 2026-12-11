@@ -1136,8 +1136,7 @@ if eventFrame then
             if Addon.History then Addon.History:EnsureActiveRun() end
             if Addon.PartyTracker then Addon.PartyTracker:Initialize() end
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
-            if Addon.HistoryUI then Addon.HistoryUI:Initialize() end
-            if Addon.ConfigUI then Addon.ConfigUI:Initialize() end
+            -- D7: the options and the history window are built when they are opened for the first time
             if Addon.LootSource then Addon.LootSource:Initialize() end
         elseif event == "PLAYER_LOGIN" then
             Addon:RebuildRosterIndex()

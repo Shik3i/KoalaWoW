@@ -20,6 +20,7 @@ PriceSource.lua
 RollEngine.lua
 DiceWidget.lua
 RollStageUI.lua
+ChoiceMenu.lua
 HistoryUI.lua
 Export.lua
 ConfigUI.lua

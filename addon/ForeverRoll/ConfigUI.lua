@@ -14,6 +14,8 @@ local ConfigUI = {
     controls = {},
     actionButtons = {},
     clearConfirmArmed = false,
+    resetConfirmArmed = false,
+    deleteConfirmArmed = false,
 }
 Addon.ConfigUI = ConfigUI
 
@@ -44,11 +46,35 @@ function ConfigUI:Toggle()
     end
 end
 
+-- the active tab is highlighted and its label coloured
+function ConfigUI:UpdateTabs()
+    for i, key in ipairs(self.tabKeys) do
+        local btn = self.tabs[i]
+        if btn then
+            local active = i == self.activeTab
+            if active and btn.LockHighlight then btn:LockHighlight() elseif btn.UnlockHighlight then btn:UnlockHighlight() end
+            btn.active = active
+            local label = Addon:L(key)
+            btn:SetText(active and ("|cff34d399" .. label .. "|r") or label)
+        end
+    end
+end
+
+-- two-click buttons fall back when the tab changes
+function ConfigUI:DisarmAll()
+    self.clearConfirmArmed, self.resetConfirmArmed, self.deleteConfirmArmed = false, false, false
+    for _, ab in ipairs(self.actionButtons) do
+        if ab.armKey then ab.btn:SetText(Addon:L(ab.labelKey)) end
+    end
+end
+
 function ConfigUI:SelectTab(idx)
     self.activeTab = idx
+    self:DisarmAll()
     for i, panel in ipairs(self.panels) do
         if i == idx then panel:Show() else panel:Hide() end
     end
+    self:UpdateTabs()
     self:Refresh()
 end
 
@@ -77,6 +103,10 @@ function ConfigUI:Refresh()
             ctrl.widget:SetText(Addon:L(ctrl.prefixKey) .. ": " .. label)
         elseif ctrl.kind == "PROFILE" then
             ctrl.widget:SetText(Addon:L("CFG_PROFILE") .. ": " .. Addon:GetProfileName())
+            if ctrl.deleteBtn then
+                ctrl.deleteDisabled = Addon:GetProfileName() == Addon.DEFAULT_PROFILE
+                ConfigUI.SetEnabled(ctrl.deleteBtn, not ctrl.deleteDisabled)
+            end
         elseif ctrl.kind == "SLIDER" then
             local val = cfg[ctrl.key] or ctrl.minVal
             ctrl.widget:SetValue(val)
@@ -84,16 +114,53 @@ function ConfigUI:Refresh()
         end
     end
     self.refreshing = false
+    self:ApplyDependencies(cfg)
+    self:RefreshPreview()
+end
+
+-- an option that only matters while another one is on is greyed out (a leading "!" means: while it is off)
+function ConfigUI.SetEnabled(widget, on)
+    if not widget then return end
+    widget.frDisabled = not on
+    if on then
+        if widget.Enable then widget:Enable() end
+    else
+        if widget.Disable then widget:Disable() end
+    end
+    if widget.SetAlpha then widget:SetAlpha(on and 1 or 0.45) end
+end
+
+local function DepOn(cfg, dep)
+    if not dep then return true end
+    local inverse = dep:sub(1, 1) == "!"
+    local v = cfg[inverse and dep:sub(2) or dep] and true or false
+    if inverse then return not v end
+    return v
+end
+
+function ConfigUI:ApplyDependencies(cfg)
+    for _, ctrl in ipairs(self.controls) do
+        if ctrl.dep then
+            local on = DepOn(cfg, ctrl.dep)
+            ctrl.disabled = not on
+            ConfigUI.SetEnabled(ctrl.widget, on)
+            if ctrl.label and ctrl.label.SetAlpha then ctrl.label:SetAlpha(on and 1 or 0.45) end
+            if ctrl.title and ctrl.title.SetAlpha then ctrl.title:SetAlpha(on and 1 or 0.45) end
+            if ctrl.valueText and ctrl.valueText.SetAlpha then ctrl.valueText:SetAlpha(on and 1 or 0.45) end
+        end
+    end
+    for _, ab in ipairs(self.actionButtons) do
+        if ab.dep then
+            ab.disabled = not DepOn(cfg, ab.dep)
+            ConfigUI.SetEnabled(ab.btn, not ab.disabled)
+        end
+    end
 end
 
 function ConfigUI:RefreshLocale()
     if not self.frame then return end
     self.titleText:SetText("|cff34d399" .. Addon:L("ADDON_TITLE") .. "|r - " .. Addon:L("ADDON_SUBTITLE"))
-    for i, key in ipairs(self.tabKeys) do
-        if self.tabs[i] then
-            self.tabs[i]:SetText(Addon:L(key))
-        end
-    end
+    self:UpdateTabs()
     for _, h in ipairs(self.headers) do
         h.fs:SetText("|cff34d399" .. Addon:L(h.key) .. "|r")
     end
@@ -108,6 +175,21 @@ function ConfigUI:RefreshLocale()
         ab.btn:SetText(Addon:L(ab.labelKey))
     end
     self:Refresh()
+end
+
+-- a two-click button returns to its normal label after five seconds
+local armTokens = {} -- one per button, so arming a second one does not keep the first one armed
+function ConfigUI:DisarmLater(flag, btn, labelKey)
+    armTokens[flag] = (armTokens[flag] or 0) + 1
+    local token = armTokens[flag]
+    if C_Timer and C_Timer.After then
+        C_Timer.After(5.0, function()
+            if token == armTokens[flag] and ConfigUI[flag] then
+                ConfigUI[flag] = false
+                btn:SetText(Addon:L(labelKey))
+            end
+        end)
+    end
 end
 
 local function AddHeader(parent, x, y, key)
@@ -129,7 +211,9 @@ local function AddCheckbox(parent, x, y, labelKey, configKey, tooltipKey, onChan
 
     cb:SetScript("OnClick", function(btn)
         local cfg = Addon:GetConfig()
+        if btn.frDisabled then btn:SetChecked(cfg[configKey] and true or false) return end
         cfg[configKey] = btn:GetChecked() and true or false
+        ConfigUI:ApplyDependencies(cfg)
         if onChanged then onChanged(cfg[configKey]) end
     end)
 
@@ -150,21 +234,34 @@ local function AddCycleButton(parent, x, y, width, prefixKey, configKey, options
     btn:SetSize(width, 24)
     btn:SetPoint("TOPLEFT", x, y)
 
+    local function Apply(value)
+        local holder, field = ConfigUI.ResolvePath(Addon:GetConfig(), configKey)
+        holder[field] = value
+        ConfigUI:Refresh()
+        if onChanged then onChanged(value) end
+    end
+    -- D7: three or more choices open a selection menu; two choices simply switch
     btn:SetScript("OnClick", function()
-        local cfg = Addon:GetConfig()
-        local holder, field = ConfigUI.ResolvePath(cfg, configKey)
+        if btn.frDisabled then return end
+        local holder, field = ConfigUI.ResolvePath(Addon:GetConfig(), configKey)
         local cur = holder[field]
-        local options = type(options) == "function" and options() or options
+        local list = type(options) == "function" and options() or options
+        if #list >= 3 and Addon.ChoiceMenu then
+            local items = {}
+            for _, v in ipairs(list) do
+                items[#items + 1] = { label = formatter and formatter(v) or tostring(v), value = v, current = (v == cur) }
+            end
+            Addon.ChoiceMenu:Show(btn, items, function(item) Apply(item.value) end)
+            return
+        end
         local nextIdx = 1
-        for i, v in ipairs(options) do
+        for i, v in ipairs(list) do
             if v == cur then
-                nextIdx = (i % #options) + 1
+                nextIdx = (i % #list) + 1
                 break
             end
         end
-        holder[field] = options[nextIdx]
-        ConfigUI:Refresh()
-        if onChanged then onChanged(holder[field]) end
+        Apply(list[nextIdx])
     end)
 
     AttachTooltip(btn, prefixKey, tooltipKey or (prefixKey .. "_TT"))
@@ -179,21 +276,49 @@ local function AddCycleButton(parent, x, y, width, prefixKey, configKey, options
     return btn
 end
 
--- E1: profile switch (cycles through the profiles of this account; "new" copies the current settings)
+-- E1/D7: profiles. The button opens a menu of all profiles; "New" copies the current settings under a free name,
+-- "Delete" removes the current profile (two clicks) and sends the characters that used it back to Default.
+local function FreeProfileName()
+    local taken = {}
+    for _, n in ipairs(Addon:ListProfiles()) do taken[n] = true end
+    local i = 1
+    while taken[Addon:L("PROFILE_NEW_NAME", i)] do i = i + 1 end
+    return Addon:L("PROFILE_NEW_NAME", i)
+end
+
+local AddActionButton
 local function AddProfileControls(parent, x, y)
     local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     btn:SetSize(270, 24)
     btn:SetPoint("TOPLEFT", x, y)
     btn:SetScript("OnClick", function()
-        local list = Addon:ListProfiles()
-        local cur, nextName = Addon:GetProfileName(), list[1]
-        for i, n in ipairs(list) do
-            if n == cur then nextName = list[(i % #list) + 1] break end
+        local cur, items = Addon:GetProfileName(), {}
+        for _, n in ipairs(Addon:ListProfiles()) do
+            items[#items + 1] = { label = n, value = n, current = (n == cur) }
         end
-        Addon:SetProfile(nextName)
+        Addon.ChoiceMenu:Show(btn, items, function(item) Addon:SetProfile(item.value) end)
     end)
     AttachTooltip(btn, "CFG_PROFILE", "CFG_PROFILE_TT")
-    tinsert(ConfigUI.controls, { kind = "PROFILE", widget = btn })
+
+    local newBtn = AddActionButton(parent, x, y - 30, 130, "BTN_PROFILE_NEW", function()
+        local name = FreeProfileName()
+        if Addon:SetProfile(name, true) then Addon:Print(Addon:L("MSG_PROFILE_CREATED", name)) end
+    end)
+    local delBtn = AddActionButton(parent, x + 140, y - 30, 130, "BTN_PROFILE_DELETE", function(b)
+        if Addon:GetProfileName() == Addon.DEFAULT_PROFILE then return end
+        if not ConfigUI.deleteConfirmArmed then
+            ConfigUI.deleteConfirmArmed = true
+            b:SetText("|cfff87171" .. Addon:L("BTN_PROFILE_DELETE_CONFIRM") .. "|r")
+            ConfigUI:DisarmLater("deleteConfirmArmed", b, "BTN_PROFILE_DELETE")
+            return
+        end
+        ConfigUI.deleteConfirmArmed = false
+        b:SetText(Addon:L("BTN_PROFILE_DELETE"))
+        local name = Addon:GetProfileName()
+        if Addon:DeleteProfile(name) then Addon:Print(Addon:L("MSG_PROFILE_DELETED", name)) end
+    end)
+    ConfigUI.actionButtons[#ConfigUI.actionButtons].armKey = "deleteConfirmArmed"
+    tinsert(ConfigUI.controls, { kind = "PROFILE", widget = btn, deleteBtn = delBtn, newBtn = newBtn })
 end
 
 -- Cross-version custom Slider (works identically on 11503 and 16001)
@@ -257,14 +382,61 @@ local function AddSlider(parent, x, y, width, labelKey, configKey, minVal, maxVa
     return sl
 end
 
-local function AddActionButton(parent, x, y, width, labelKey, onClick)
+AddActionButton = function(parent, x, y, width, labelKey, onClick)
     local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     btn:SetSize(width, 24)
     btn:SetPoint("TOPLEFT", x, y)
     btn:SetText(Addon:L(labelKey))
-    btn:SetScript("OnClick", onClick)
+    btn:SetScript("OnClick", function(b)
+        if b.frDisabled then return end
+        onClick(b)
+    end)
     tinsert(ConfigUI.actionButtons, { btn = btn, labelKey = labelKey })
     return btn
+end
+
+-- D7: a preview of the card in the current look. Plain frames inside the options panel: no roll, no history entry,
+-- no counter, nothing on the roll stage, and it can never lie over a real roll.
+function ConfigUI:BuildPreview(parent)
+    local pv = CreateFrame("Frame", nil, parent, BACKDROP_TPL)
+    pv:SetSize(240, 58)
+    pv:SetPoint("TOPLEFT", 260, -196)
+    if pv.SetBackdrop then
+        pv:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", tile = false, edgeSize = 1 })
+    end
+    pv.icon = pv:CreateTexture(nil, "ARTWORK")
+    pv.icon:SetSize(32, 32)
+    pv.icon:SetPoint("LEFT", 8, 0)
+    pv.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+    pv.title = pv:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    pv.title:SetPoint("TOPLEFT", pv.icon, "TOPRIGHT", 8, 2)
+    pv.title:SetPoint("RIGHT", -8, 0)
+    pv.title:SetJustifyH("LEFT")
+    pv.title:SetWordWrap(false)
+    pv.line = pv:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pv.line:SetPoint("TOPLEFT", pv.title, "BOTTOMLEFT", 0, -4)
+    pv.line:SetPoint("RIGHT", -8, 0)
+    pv.line:SetJustifyH("LEFT")
+    pv.line:SetWordWrap(false)
+    self.preview = pv
+end
+
+function ConfigUI:RefreshPreview()
+    local pv = self.preview
+    if not pv then return end
+    local cfg = Addon:GetConfig()
+    local theme = Addon:GetTheme()
+    if pv.SetBackdropColor then
+        pv:SetBackdropColor(theme.winBg[1], theme.winBg[2], theme.winBg[3], cfg.alpha or 0.95)
+        pv:SetBackdropBorderColor(theme.winBorder[1], theme.winBorder[2], theme.winBorder[3], 0.95)
+    end
+    pv.title:SetText(Addon:L("CFG_PREVIEW_ITEM"))
+    pv.title:SetTextColor(0.64, 0.21, 0.93, 1)
+    pv.line:SetText("|cff" .. theme.accentHex .. Addon:L("CFG_PREVIEW_WIN", 87) .. "|r")
+    if Addon.ApplyFont then
+        Addon:ApplyFont(pv.title)
+        Addon:ApplyFont(pv.line)
+    end
 end
 
 function ConfigUI:Initialize()
@@ -279,6 +451,10 @@ function ConfigUI:Initialize()
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnHide", function()
+        ConfigUI:DisarmAll()
+        if Addon.ChoiceMenu then Addon.ChoiceMenu.Close() end
+    end)
     f:Hide()
 
     if f.SetBackdrop then
@@ -354,14 +530,14 @@ function ConfigUI:Initialize()
         Addon:ApplyBlizzardRollFrameVisibility()
     end)
 
-    AddCycleButton(p1, 0, -252, 245, "CFG_MIN_QUALITY", "minDirectLootQuality", { 0, 1, 2, 3, 4 }, function(v)
+    AddCycleButton(p1, 0, -274, 380, "CFG_MIN_QUALITY", "minDirectLootQuality", { 0, 1, 2, 3, 4 }, function(v)
         return Addon:L("QUALITY_" .. tostring(v))
     end)
 
-    AddSlider(p1, 0, -290, 240, "CFG_AUTOHIDE_SEC", "autoHideSeconds", 0, 60, 2, function(v)
+    AddSlider(p1, 0, -312, 240, "CFG_AUTOHIDE_SEC", "autoHideSeconds", 0, 60, 2, function(v)
         return v == 0 and Addon:L("CFG_VALUE_OFF") or (tostring(v) .. "s")
     end)
-    AddSlider(p1, 260, -290, 240, "CFG_DEATHROLL_TIMEOUT", "deathrollTimeoutSec", 30, 300, 15, function(v)
+    AddSlider(p1, 260, -312, 240, "CFG_DEATHROLL_TIMEOUT", "deathrollTimeoutSec", 30, 300, 15, function(v)
         return tostring(v) .. "s"
     end)
 
@@ -376,7 +552,7 @@ function ConfigUI:Initialize()
     -- TAB 2: Appearance
     local p2 = self.panels[2]
     AddHeader(p2, 0, 0, "SEC_STYLE")
-    AddCycleButton(p2, 0, -24, 245, "CFG_THEME", "theme", { "MIDNIGHT", "CLASSIC_GOLD", "ARCANE", "EMERALD" }, function(v)
+    AddCycleButton(p2, 0, -24, 245, "CFG_THEME", "theme", { "MIDNIGHT", "CLASSIC_GOLD", "ARCANE", "EMERALD", "CUSTOM" }, function(v)
         return Addon:L("THEME_" .. tostring(v))
     end, applyStage)
     AddCycleButton(p2, 260, -24, 245, "CFG_GROW_DIR", "growDirection", { "DOWN", "UP" }, function(v)
@@ -409,7 +585,7 @@ function ConfigUI:Initialize()
     AddActionButton(p3, 96, -82, 90, "BTN_NUDGE_RIGHT", function() if Addon.RollStageUI then Addon.RollStageUI:NudgePosition(10, 0) end end)
     AddActionButton(p3, 192, -82, 90, "BTN_NUDGE_UP", function() if Addon.RollStageUI then Addon.RollStageUI:NudgePosition(0, 10) end end)
     AddActionButton(p3, 288, -82, 90, "BTN_NUDGE_DOWN", function() if Addon.RollStageUI then Addon.RollStageUI:NudgePosition(0, -10) end end)
-    AddActionButton(p3, 384, -82, 130, "BTN_RESET_POS", function()
+    AddActionButton(p3, 384, -82, 220, "BTN_RESET_POS", function()
         Addon:GetConfig().stagePoint = nil
         applyStage()
         Addon:Print(Addon:L("STAGE_POS_RESET"))
@@ -427,7 +603,7 @@ function ConfigUI:Initialize()
     AddCycleButton(p3, 0, -286, 200, "CFG_PARTY_SIDE", "partyCounterSide", { "RIGHT", "LEFT" }, function(v)
         return Addon:L("SIDE_" .. tostring(v))
     end, refreshParty)
-    AddActionButton(p3, 212, -286, 210, "BTN_RESET_PARTY", function()
+    AddActionButton(p3, 212, -286, 230, "BTN_RESET_PARTY", function()
         if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
     end)
     AddSlider(p3, 0, -322, 240, "CFG_PARTY_OFFSET_X", "partyCounterOffsetX", -120, 120, 2, function(v) return tostring(v) .. "px" end, refreshParty)
@@ -451,28 +627,21 @@ function ConfigUI:Initialize()
     AddSlider(p4, 0, -68, 240, "CFG_MAX_RUNS", "maxRuns", 25, 500, 25, function(v) return tostring(v) end)
     AddSlider(p4, 260, -68, 240, "CFG_MAX_CUSTOM", "maxCustomRolls", 50, 1000, 50, function(v) return tostring(v) end)
 
-    AddSlider(p4, 0, -176, 240, "CFG_RETAIN_DAYS", "retainDays", 0, 365, 15, function(v)
+    AddSlider(p4, 0, -210, 240, "CFG_RETAIN_DAYS", "retainDays", 0, 365, 15, function(v)
         return v == 0 and Addon:L("CFG_VALUE_OFF") or Addon:L("CFG_DAYS", v)
     end)
-    AddCheckbox(p4, 260, -176, "CFG_KEEP_EPIC", "keepEpicWins", "CFG_KEEP_EPIC_TT")
+    AddCheckbox(p4, 260, -216, "CFG_KEEP_EPIC", "keepEpicWins", "CFG_KEEP_EPIC_TT")
 
-    AddActionButton(p4, 0, -130, 170, "BTN_PRUNE_NOW", function()
+    AddActionButton(p4, 0, -130, 195, "BTN_PRUNE_NOW", function()
         if Addon.History then Addon.History:PruneHistory() end
         Addon:Print(Addon:L("MSG_HISTORY_PRUNED"))
     end)
 
-    local clearBtn = AddActionButton(p4, 180, -130, 195, "BTN_CLEAR_HISTORY", function(btn)
+    local clearBtn = AddActionButton(p4, 205, -130, 195, "BTN_CLEAR_HISTORY", function(btn)
         if not ConfigUI.clearConfirmArmed then
             ConfigUI.clearConfirmArmed = true
             btn:SetText("|cfff87171" .. Addon:L("BTN_CLEAR_CONFIRM") .. "|r")
-            if C_Timer and C_Timer.After then
-                C_Timer.After(5.0, function()
-                    if ConfigUI.clearConfirmArmed then
-                        ConfigUI.clearConfirmArmed = false
-                        btn:SetText(Addon:L("BTN_CLEAR_HISTORY"))
-                    end
-                end)
-            end
+            ConfigUI:DisarmLater("clearConfirmArmed", btn, "BTN_CLEAR_HISTORY")
             return
         end
         ConfigUI.clearConfirmArmed = false
@@ -481,10 +650,22 @@ function ConfigUI:Initialize()
         Addon:Print(Addon:L("MSG_HISTORY_CLEARED"))
     end)
     ConfigUI.clearBtn = clearBtn
+    ConfigUI.actionButtons[#ConfigUI.actionButtons].armKey = "clearConfirmArmed"
 
-    AddActionButton(p4, 0, -166, 220, "BTN_RESET_DEFAULTS", function()
+    -- D7: resetting all settings takes two clicks, like clearing the history
+    local resetBtn = AddActionButton(p4, 0, -166, 220, "BTN_RESET_DEFAULTS", function(btn)
+        if not ConfigUI.resetConfirmArmed then
+            ConfigUI.resetConfirmArmed = true
+            btn:SetText("|cfff87171" .. Addon:L("BTN_RESET_CONFIRM") .. "|r")
+            ConfigUI:DisarmLater("resetConfirmArmed", btn, "BTN_RESET_DEFAULTS")
+            return
+        end
+        ConfigUI.resetConfirmArmed = false
+        btn:SetText(Addon:L("BTN_RESET_DEFAULTS"))
         Addon:ResetConfigToDefaults()
     end)
+    ConfigUI.resetBtn = resetBtn
+    ConfigUI.actionButtons[#ConfigUI.actionButtons].armKey = "resetConfirmArmed"
 
     -- TAB 5: Advanced (motion, buttons, badges, times, tones)
     local p5 = self.panels[5]
@@ -527,16 +708,6 @@ function ConfigUI:Initialize()
         if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
     end)
 
-    AddHeader(p5, 300, -180, "SEC_CONTEXT")
-    for i, ctx in ipairs({ "WORLD", "DUNGEON", "RAID" }) do
-        AddCycleButton(p5, 300, -202 - (i - 1) * 28, 270, "CTX_" .. ctx, "contextModes." .. ctx, { "FULL", "COMPACT", "BLIZZARD", "OFF" }, function(v)
-            return Addon:L("CTX_MODE_" .. tostring(v))
-        end, function() Addon:ApplyBlizzardRollFrameVisibility() end, "CFG_CONTEXT_TT")
-    end
-    AddCycleButton(p5, 300, -290, 270, "CFG_CARD_QUALITY", "minCardQuality", { 0, 1, 2, 3, 4 }, function(v)
-        return Addon:L("QUALITY_" .. tostring(v))
-    end)
-
     -- TAB 6: Look (font, colors, tones per event)
     local p6 = self.panels[6]
     AddHeader(p6, 0, 0, "SEC_FONT")
@@ -548,17 +719,46 @@ function ConfigUI:Initialize()
     end, function()
         if Addon.RollStageUI then Addon.RollStageUI:RefreshLocale() end
     end)
+    AddActionButton(p6, 0, -144, 270, "BTN_PICK_ACCENT", function()
+        if not Addon:PickAccent() then Addon:Print(Addon:L("MSG_NO_PICKER")) end
+    end)
     AddCheckbox(p6, 0, -112, "CFG_COLORBLIND", "colorblind", "CFG_COLORBLIND_TT", function() Addon:ApplyColorMode() end)
+
+    AddHeader(p6, 0, -190, "SEC_CONTEXT")
+    for i, ctx in ipairs({ "WORLD", "DUNGEON", "RAID" }) do
+        AddCycleButton(p6, 0, -212 - (i - 1) * 28, 270, "CTX_" .. ctx, "contextModes." .. ctx, { "FULL", "COMPACT", "BLIZZARD", "OFF" }, function(v)
+            return Addon:L("CTX_MODE_" .. tostring(v))
+        end, function() Addon:ApplyBlizzardRollFrameVisibility() end, "CFG_CONTEXT_TT")
+    end
+    AddCycleButton(p6, 0, -296, 300, "CFG_CARD_QUALITY", "minCardQuality", { 0, 1, 2, 3, 4 }, function(v)
+        return Addon:L("QUALITY_" .. tostring(v))
+    end)
 
     AddHeader(p6, 300, 0, "SEC_SOUND_CHOICE")
     for i, kind in ipairs({ "NEWROLL", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1" }) do
         local y = -26 - (i - 1) * 30
-        AddCycleButton(p6, 300, y, 210, "SND_" .. kind, "soundChoices." .. kind, Addon.SOUND_CHOICES, function(v)
+        AddCycleButton(p6, 300, y, 224, "SND_" .. kind, "soundChoices." .. kind, Addon.SOUND_CHOICES, function(v)
             return Addon:L("SNDCHOICE_" .. tostring(v))
         end, function() Addon:TestSound(kind) end, "CFG_SOUND_CHOICE_TT")
-        AddActionButton(p6, 516, y, 64, "BTN_TEST_SOUND", function() Addon:TestSound(kind) end)
+        AddActionButton(p6, 528, y, 72, "BTN_TEST_SOUND", function() Addon:TestSound(kind) end)
+        ConfigUI.actionButtons[#ConfigUI.actionButtons].dep = "soundEnabled"
     end
 
+    -- options that only matter while another one is on
+    local DEPS = {
+        soundOnWin = "soundEnabled", soundOnCrit100 = "soundEnabled", soundOnFail1 = "soundEnabled", soundOwnOnly = "soundEnabled",
+        soundNewRoll = "soundEnabled", soundWarn = "soundEnabled", soundChannel = "soundEnabled",
+        showPlayerCounter = "showPartyCounters", partyCounterSide = "showPartyCounters",
+        partyCounterOffsetX = "showPartyCounters", partyCounterOffsetY = "showPartyCounters",
+        deathrollTimeoutSec = "showDeathrolls", deathrollMinMax = "showDeathrolls", customRollWindow = "showCustomRolls",
+        animDuration = "!reducedMotion", showDieSpin = "!reducedMotion",
+    }
+    for _, ctrl in ipairs(self.controls) do
+        ctrl.dep = DEPS[ctrl.key]
+        if type(ctrl.key) == "string" and ctrl.key:find("^soundChoices%.") then ctrl.dep = "soundEnabled" end
+    end
+
+    self:BuildPreview(self.panels[2])
     self.frame = f
     self:SelectTab(1)
 end

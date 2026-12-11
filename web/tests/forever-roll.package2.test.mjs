@@ -315,7 +315,7 @@ matrix("E16: the open world is recorded only when the option is on", (env) => {
   loot(env, "World2", 1511);
   assert.equal(env.eval("#ForeverRollDB.runs"), 1);
   assert.equal(env.eval("ForeverRollDB.runs[1].instanceID"), 0);
-  const has = env.eval(`(function() for _, c in ipairs(ADDON.ConfigUI.controls) do if c.key == "logOpenWorld" then return true end end return false end)()`);
+  const has = env.eval(`(function() for _, c in ipairs((ADDON.ConfigUI:Initialize() or ADDON.ConfigUI).controls) do if c.key == "logOpenWorld" then return true end end return false end)()`);
   assert.equal(has, true, "the option has a checkbox");
 });
 
@@ -617,7 +617,7 @@ matrix("B29/G3: the manual option works without detection and /fr status names w
   env.run("ADDON:GetConfig().yieldRollsToFlareUI = true PRINTS = {} SlashCmdList.FOREVERROLL('status')");
   out = env.eval("PRINTS").join("\n");
   assert.ok(out.includes(env.eval('ADDON:L("STATUS_BY_FLARE")')), out);
-  const has = env.eval(`(function() for _, c in ipairs(ADDON.ConfigUI.controls) do if c.key == "yieldRollsToFlareUI" then return true end end return false end)()`);
+  const has = env.eval(`(function() for _, c in ipairs((ADDON.ConfigUI:Initialize() or ADDON.ConfigUI).controls) do if c.key == "yieldRollsToFlareUI" then return true end end return false end)()`);
   assert.equal(has, true);
 });
 

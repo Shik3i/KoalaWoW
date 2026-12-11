@@ -1,9 +1,12 @@
 local _, Addon = ...
 
-local tinsert, ipairs, tostring = table.insert, ipairs, tostring
+local tinsert, ipairs, tostring, pairs = table.insert, ipairs, tostring, pairs
 local strlower, format = string.lower, string.format
-local max, ceil = math.max, math.ceil
+local max, min, ceil, floor = math.max, math.min, math.ceil, math.floor
 
+-- D4: the lists are virtual. A fixed handful of rows is reused and bound to whatever is in view; the data is
+-- filtered once per change (not per frame), scrolling only re-binds the rows. Every row is reset completely
+-- when it is bound, so a click always acts on what the row shows now.
 local HistoryUI = {
     frame = nil,
     activeTab = "RUNS", -- RUNS | CUSTOM | STATS
@@ -12,12 +15,27 @@ local HistoryUI = {
     searchText = "",
     qualityFilter = -1, -- -1 = ALL
     typeFilter = "ALL", -- ALL | NEED | GREED | DE | PASSED | DIRECT
+    customKind = "ALL", -- ALL | CUSTOM | DEATHROLL (own filter of the /roll tab)
+    statsChar = nil,    -- nil = all characters
+    statsDays = 0,      -- 0 = everything
     leftRows = {},
     rightRows = {},
+    leftY = 0,          -- scroll positions in pixels
+    rightY = 0,
+    leftList = {},      -- what the left list shows: { run = ..., hits = n } or { cr = ... }
+    rightList = {},     -- what the right list shows: items (RUNS) or rolls (CUSTOM)
+    rightTop = {},      -- top edge (pixels from the top) of every right entry
+    rightH = {},
+    rightTotal = 4,
 }
 Addon.HistoryUI = HistoryUI
 
 local BACKDROP_TPL = BackdropTemplateMixin and "BackdropTemplate" or nil
+
+local LEFT_H, LEFT_VIEW_H, LEFT_POOL = 48, 336, 9
+local RIGHT_VIEW_H, RIGHT_POOL = 336, 8
+local CUSTOM_ROW_H = 52
+local SEARCH_DELAY = 0.2
 
 local ROLL_TAG_COLORS = {
     NEED = "|cff38bdf8",
@@ -43,8 +61,9 @@ local function GetTypeFilterLabel(t)
     return GetRollLabel(t)
 end
 
--- right click on a run (left list) or an entry (right list): pin / delete. A small own popup instead of the
--- Blizzard dropdown (no taint, same on both clients). Delete can be undone.
+-- ---------------------------------------------------------------------------------------------------
+-- right click menu (own popup: no Blizzard dropdown, no taint, the same on both clients)
+-- ---------------------------------------------------------------------------------------------------
 local function MenuClose()
     local m = HistoryUI.menu
     if m then
@@ -74,6 +93,7 @@ function HistoryUI:ShowMenu(owner, items)
             m:SetBackdropColor(0.05, 0.07, 0.11, 0.98)
             m:SetBackdropBorderColor(0.24, 0.34, 0.48, 0.95)
         end
+        m:SetClampedToScreen(true)
         m.catcher = catcher
         m.buttons = {}
         for i = 1, 3 do
@@ -124,6 +144,9 @@ local function EntryMenu(run, entry)
     })
 end
 
+-- ---------------------------------------------------------------------------------------------------
+-- rows
+-- ---------------------------------------------------------------------------------------------------
 local function LeftRowMouseUp(row, button)
     if button == "RightButton" and row.run then RunMenu(row.run) end
 end
@@ -132,31 +155,37 @@ local function RightRowMouseUp(row, button)
     if button == "RightButton" and row.entry and row.run then EntryMenu(row.run, row.entry) end
 end
 
-function HistoryUI:Toggle()
-    if not self.frame then self:Initialize() end
-    if self.frame:IsShown() then
-        self.frame:Hide()
-    else
-        self.frame:Show() -- Refresh does nothing while the frame is hidden
-        self:Refresh()
+-- a click selects what the row shows right now (the row is bound again at every scroll step and refresh)
+local function LeftRowClick(row)
+    if row.run then
+        HistoryUI.selectedRunId = row.run.id
+        HistoryUI.rightY = 0
+        HistoryUI:Refresh()
+    elseif row.cr then
+        HistoryUI.selectedCustomId = row.cr.id
+        HistoryUI.rightY = 0
+        HistoryUI:Refresh()
     end
 end
 
+local function ResetRow(row)
+    row.run, row.entry, row.cr, row.roll, row.index = nil, nil, nil, nil, nil
+    row:Hide()
+end
+
 function HistoryUI:ClearPool(pool)
-    for _, row in ipairs(pool) do
-        row.run, row.entry = nil, nil -- a reused row must not act on what it showed before
-        row:Hide()
-    end
+    for _, row in ipairs(pool) do ResetRow(row) end
 end
 
 function HistoryUI:GetOrCreateLeftRow(idx)
     if self.leftRows[idx] then
         return self.leftRows[idx]
     end
-    local btn = CreateFrame("Button", nil, self.leftContent, BACKDROP_TPL)
-    btn:SetSize(212, 44)
+    local btn = CreateFrame("Button", nil, self.leftView, BACKDROP_TPL)
+    btn:SetSize(206, 44)
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:SetScript("OnMouseUp", LeftRowMouseUp)
+    btn:SetScript("OnClick", LeftRowClick)
     if btn.SetBackdrop then
         btn:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -178,16 +207,35 @@ function HistoryUI:GetOrCreateLeftRow(idx)
     t2:SetWordWrap(false)
     btn.sub = t2
 
+    btn:Hide()
     self.leftRows[idx] = btn
     return btn
+end
+
+local function ItemTooltip(self)
+    if self.itemLink and GameTooltip and GameTooltip.SetOwner then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        pcall(GameTooltip.SetHyperlink, GameTooltip, self.itemLink)
+        GameTooltip:Show()
+    end
+end
+
+local function HideTooltip()
+    if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+end
+
+local function ItemIconClick(self)
+    if self.itemLink and HandleModifiedItemClick then
+        HandleModifiedItemClick(self.itemLink)
+    end
 end
 
 function HistoryUI:GetOrCreateRightRow(idx)
     if self.rightRows[idx] then
         return self.rightRows[idx]
     end
-    local row = CreateFrame("Frame", nil, self.rightContent, BACKDROP_TPL)
-    row:SetSize(418, 64)
+    local row = CreateFrame("Frame", nil, self.rightView, BACKDROP_TPL)
+    row:SetSize(404, 64)
     row:EnableMouse(true)
     row:SetScript("OnMouseUp", RightRowMouseUp)
     if row.SetBackdrop then
@@ -204,21 +252,9 @@ function HistoryUI:GetOrCreateRightRow(idx)
     local tex = iconBtn:CreateTexture(nil, "ARTWORK")
     tex:SetAllPoints(iconBtn)
     iconBtn.tex = tex
-    iconBtn:SetScript("OnEnter", function(self)
-        if self.itemLink and GameTooltip and GameTooltip.SetOwner then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            pcall(GameTooltip.SetHyperlink, GameTooltip, self.itemLink)
-            GameTooltip:Show()
-        end
-    end)
-    iconBtn:SetScript("OnLeave", function()
-        if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
-    end)
-    iconBtn:SetScript("OnClick", function(self)
-        if self.itemLink and HandleModifiedItemClick then
-            HandleModifiedItemClick(self.itemLink)
-        end
-    end)
+    iconBtn:SetScript("OnEnter", ItemTooltip)
+    iconBtn:SetScript("OnLeave", HideTooltip)
+    iconBtn:SetScript("OnClick", ItemIconClick)
     row.iconBtn = iconBtn
 
     local title = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -242,8 +278,356 @@ function HistoryUI:GetOrCreateRightRow(idx)
     details:SetWordWrap(true)
     row.details = details
 
+    row:Hide()
     self.rightRows[idx] = row
     return row
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- "Today, 02:51" instead of the bare date
+-- ---------------------------------------------------------------------------------------------------
+function HistoryUI.FormatWhen(ts)
+    if not ts or ts == 0 then return "" end
+    if not date or not time then return tostring(ts) end
+    local t0 = time()
+    local d, now = date("*t", ts), date("*t", t0)
+    local clock = date("%H:%M", ts)
+    if d.year == now.year and d.yday == now.yday then
+        return Addon:L("HIST_TODAY", clock)
+    end
+    local yesterday = date("*t", t0 - 86400)
+    if d.year == yesterday.year and d.yday == yesterday.yday then
+        return Addon:L("HIST_YESTERDAY", clock)
+    end
+    return date("%Y-%m-%d %H:%M", ts)
+end
+
+local function RosterSize(run)
+    local n = 0
+    for _ in pairs(run.roster or {}) do n = n + 1 end
+    return n
+end
+
+local function RunSubText(run, hits)
+    local parts = { HistoryUI.FormatWhen(run.startedAt) }
+    local minutes = floor(max(0, (run.updatedAt or run.startedAt or 0) - (run.startedAt or 0)) / 60)
+    if minutes > 0 then parts[#parts + 1] = Addon:L("HIST_DURATION", minutes) end
+    local size = RosterSize(run)
+    if size > 1 then parts[#parts + 1] = Addon:L("HIST_GROUP_SIZE", size) end
+    parts[#parts + 1] = Addon:L("HIST_RUN_ITEMS", #(run.items or {}))
+    if hits then parts[#parts + 1] = "|cff34d399" .. Addon:L("HIST_HITS", hits) .. "|r" end
+    local text = table.concat(parts, "  |  ")
+    if Addon.PriceSource then
+        local sum, priced = Addon.PriceSource:RunValue(run)
+        if priced > 0 then
+            text = text .. "  |  |cffffd24d" .. Addon:L("PRICE_APPROX", Addon.PriceSource:Format(sum) or "?") .. "|r"
+        end
+    end
+    return text
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- data: filtered once per change
+-- ---------------------------------------------------------------------------------------------------
+local function ItemHeight(item)
+    local n = #(item.participants or {})
+    if n == 0 then return 52 end
+    -- the text wraps inside the row; its length is estimated on the safe side (388 pixels per line)
+    local chars = 14
+    for _, p in ipairs(item.participants) do
+        chars = chars + #tostring(p.name or "") + #GetRollLabel(p.rollType) + 10
+    end
+    return 50 + 13 * ceil(chars * 5.6 / 388)
+end
+
+function HistoryUI:HasItemFilter()
+    return (self.searchText or "") ~= "" or (self.qualityFilter or -1) >= 0 or (self.typeFilter or "ALL") ~= "ALL"
+end
+
+-- runs with their hit counts; with a filter only the runs that have a match, over ALL runs (not only the selected one)
+function HistoryUI:BuildRunList()
+    local list = {}
+    local needle = strlower(self.searchText or "")
+    local filtering = self:HasItemFilter()
+    for _, run in ipairs(ForeverRollDB.runs or {}) do
+        if not filtering then
+            list[#list + 1] = { run = run }
+        else
+            local nameHit = needle ~= "" and strlower(run.instanceName or ""):find(needle, 1, true) ~= nil
+            local hits = 0
+            for _, item in ipairs(run.items or {}) do
+                if Addon.History:ItemMatchesFilter(item, nameHit and "" or needle, self.qualityFilter, self.typeFilter) then
+                    hits = hits + 1
+                end
+            end
+            if hits > 0 then list[#list + 1] = { run = run, hits = hits } end
+        end
+    end
+    self.leftList = list
+end
+
+function HistoryUI:BuildItemList(run)
+    local list, top, heights = {}, {}, {}
+    local needle = strlower(self.searchText or "")
+    local nameHit = needle ~= "" and run and strlower(run.instanceName or ""):find(needle, 1, true) ~= nil
+    local y = 4
+    for _, item in ipairs(run and run.items or {}) do
+        if Addon.History:ItemMatchesFilter(item, nameHit and "" or needle, self.qualityFilter, self.typeFilter) then
+            local h = ItemHeight(item)
+            list[#list + 1] = item
+            top[#list] = y
+            heights[#list] = h
+            y = y + h + 6
+        end
+    end
+    self.rightList, self.rightTop, self.rightH, self.rightTotal = list, top, heights, y
+end
+
+function HistoryUI:BuildCustomLists()
+    local needle = strlower(self.searchText or "")
+    local list = {}
+    for _, cr in ipairs(ForeverRollDB.customRolls or {}) do
+        local kindOk = self.customKind == "ALL" or cr.kind == self.customKind or (self.customKind == "CUSTOM" and cr.kind ~= "DEATHROLL")
+        local nameOk = needle == ""
+        if kindOk and not nameOk then
+            for _, r in ipairs(cr.rolls or {}) do
+                if strlower(tostring(r.player or "")):find(needle, 1, true) then nameOk = true break end
+            end
+        end
+        if kindOk and nameOk then list[#list + 1] = { cr = cr } end
+    end
+    self.leftList = list
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- binding the visible window
+-- ---------------------------------------------------------------------------------------------------
+local function SetRowColors(row, selected)
+    if row.SetBackdropColor then
+        row:SetBackdropColor(selected and 0.12 or 0.07, selected and 0.24 or 0.09, selected and 0.34 or 0.14, 0.92)
+        row:SetBackdropBorderColor(selected and 0.22 or 0.18, selected and 0.74 or 0.24, selected and 0.97 or 0.32, 0.90)
+    end
+end
+
+function HistoryUI:BindLeftWindow()
+    local list = self.leftList
+    local total = #list * LEFT_H + 8
+    local maxY = max(0, total - LEFT_VIEW_H)
+    self.leftY = max(0, min(self.leftY or 0, maxY))
+    local first = floor(self.leftY / LEFT_H) + 1
+    for slot = 1, LEFT_POOL do
+        local row = self:GetOrCreateLeftRow(slot)
+        local i = first + slot - 1
+        local e = list[i]
+        ResetRow(row)
+        if e then
+            row.index = i
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", self.leftView, "TOPLEFT", 2, -(4 + (i - 1) * LEFT_H - self.leftY))
+            if e.run then
+                local run = e.run
+                row.run = run
+                SetRowColors(row, run.id == self.selectedRunId)
+                row.title:SetText((run.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (run.instanceName or Addon:L("HIST_OPEN_WORLD")))
+                row.sub:SetText(RunSubText(run, e.hits))
+            else
+                local cr = e.cr
+                row.cr = cr
+                SetRowColors(row, cr.id == self.selectedCustomId)
+                local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
+                local abortedTag = cr.aborted and (" |cff94a3b8[" .. Addon:L("HIST_ABORTED") .. "]|r") or ""
+                row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
+                row.sub:SetText(format("%s  |  %s", HistoryUI.FormatWhen(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
+            end
+            row:Show()
+        end
+    end
+    self:UpdateScrollbar(self.leftBar, total, LEFT_VIEW_H, self.leftY)
+end
+
+local function BindItemRow(row, item, run, h)
+    row.entry, row.run = item, run
+    row:SetHeight(h)
+    row.iconBtn:Show()
+    row.iconBtn.tex:SetTexture(item.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+    row.iconBtn.itemLink = item.itemLink
+
+    row.title:ClearAllPoints()
+    row.title:SetPoint("TOPLEFT", row.iconBtn, "TOPRIGHT", 8, 0)
+    row.title:SetPoint("RIGHT", -8, 0)
+    local qr, qg, qb = Addon:GetQualityColor(item.quality)
+    row.title:SetText((item.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (item.itemName or item.itemLink or "Item"))
+    row.title:SetTextColor(qr, qg, qb, 1)
+
+    local outcomeStr = ""
+    if item.outcome == "ALL_PASSED" then
+        outcomeStr = "|cff94a3b8" .. Addon:L("ROLL_ALL_PASSED") .. "|r"
+    elseif item.outcome == "DIRECT_LOOT" then
+        outcomeStr = "|cff34d399" .. Addon:L("ROLL_DIRECT_LOOT") .. ": " .. Addon:FormatPlayerName(item.winner, item.winnerClass) .. "|r"
+    elseif item.winner then
+        local rLbl = GetRollLabel(item.winType)
+        local wRoll = item.winRoll and (" (" .. tostring(item.winRoll) .. ")") or ""
+        outcomeStr = "|cff34d399" .. Addon:L("ROLL_WON_BY", Addon:FormatPlayerName(item.winner, item.winnerClass), rLbl .. wRoll) .. "|r"
+    end
+    if item.inferred then
+        outcomeStr = outcomeStr .. " |cff94a3b8(" .. Addon:L("HIST_INFERRED") .. ")|r"
+    end
+    local bossName = item.boss
+    if not bossName and (run.instanceID or 0) ~= 0 then
+        bossName = Addon:L("HIST_BOSS_UNKNOWN")
+    end
+    row.meta:SetText(outcomeStr .. (bossName and (" |cff94a3b8[" .. bossName .. "]|r") or ""))
+
+    local parts = {}
+    for _, p in ipairs(item.participants or {}) do
+        local tc = ROLL_TAG_COLORS[p.rollType] or "|cffcbd5e1"
+        local val = p.rollValue and (" " .. tostring(p.rollValue)) or ""
+        parts[#parts + 1] = Addon:FormatPlayerName(p.name, p.classFile) .. " " .. tc .. GetRollLabel(p.rollType) .. val .. "|r"
+    end
+    if #parts > 0 then
+        row.details:SetText("|cff94a3b8" .. Addon:L("HIST_PARTICIPANTS") .. "|r " .. table.concat(parts, "  |  "))
+        row.details:Show()
+    else
+        row.details:Hide()
+    end
+    if row.SetBackdropColor then
+        row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
+        row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
+    end
+end
+
+local function BindRollRow(row, cr, r, i)
+    row.roll = r
+    row:SetHeight(CUSTOM_ROW_H - 6)
+    row.iconBtn:Hide()
+    row.iconBtn.itemLink = nil
+    row.details:Hide()
+    row.title:ClearAllPoints()
+    row.title:SetPoint("TOPLEFT", 10, -8)
+    row.title:SetPoint("RIGHT", -10, 0)
+    row.title:SetText(format("#%d  %s - |cffffffff%d|r (%d-%d)", i, Addon:FormatPlayerName(r.player, r.classFile), r.value, r.minVal, r.maxVal))
+    row.title:SetTextColor(1, 1, 1, 1)
+    local tag = ""
+    if cr.kind == "DEATHROLL" and r.value == 1 then
+        tag = "|cfff87171" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(r.player)) .. "|r"
+    elseif cr.winner == r.player then
+        tag = "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
+    end
+    row.meta:SetText(tag .. "   " .. Addon:FormatTimestamp(r.timestamp))
+    if row.SetBackdropColor then
+        row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
+        row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
+    end
+end
+
+function HistoryUI:BindRightWindow()
+    local total = (self.rightTotal or 4) + 6
+    local maxY = max(0, total - RIGHT_VIEW_H)
+    self.rightY = max(0, min(self.rightY or 0, maxY))
+    local list, top, heights = self.rightList, self.rightTop, self.rightH
+    -- first entry whose bottom edge is below the top of the view
+    local first = 1
+    while first < #list and top[first] + heights[first] <= self.rightY do first = first + 1 end
+    local run = self.rightRun
+    local cr = self.rightCustom
+    for slot = 1, RIGHT_POOL do
+        local row = self:GetOrCreateRightRow(slot)
+        local i = first + slot - 1
+        local data = list[i]
+        ResetRow(row)
+        if data then
+            row.index = i
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", self.rightView, "TOPLEFT", 2, -(top[i] - self.rightY))
+            if cr then
+                BindRollRow(row, cr, data, i)
+            else
+                BindItemRow(row, data, run, heights[i])
+            end
+            row:Show()
+        end
+    end
+    self:UpdateScrollbar(self.rightBar, total, RIGHT_VIEW_H, self.rightY)
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- scrolling: mouse wheel and a small bar, no Blizzard ScrollFrame
+-- ---------------------------------------------------------------------------------------------------
+function HistoryUI:UpdateScrollbar(bar, total, viewH, y)
+    if not bar then return end
+    local maxY = max(0, total - viewH)
+    self.settingBar = true
+    bar:SetMinMaxValues(0, max(1, maxY))
+    bar:SetValue(y)
+    self.settingBar = false
+    if maxY > 0 then bar:Show() else bar:Hide() end
+end
+
+local function LeftWheel(_, delta)
+    HistoryUI.leftY = (HistoryUI.leftY or 0) - delta * LEFT_H * 2
+    HistoryUI:BindLeftWindow()
+end
+
+local function RightWheel(_, delta)
+    HistoryUI.rightY = (HistoryUI.rightY or 0) - delta * 40
+    HistoryUI:BindRightWindow()
+end
+
+local function BarChanged(bar, value)
+    if HistoryUI.settingBar then return end
+    if bar.which == "left" then
+        HistoryUI.leftY = value
+        HistoryUI:BindLeftWindow()
+    else
+        HistoryUI.rightY = value
+        HistoryUI:BindRightWindow()
+    end
+end
+
+local function MakeScrollbar(parent, which, x, height)
+    local bar = CreateFrame("Slider", nil, parent)
+    bar:SetOrientation("VERTICAL")
+    bar:SetSize(12, height)
+    bar:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -108)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValueStep(1)
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(bar)
+    bg:SetColorTexture(0.1, 0.13, 0.19, 0.8)
+    local thumb = bar:CreateTexture(nil, "OVERLAY")
+    thumb:SetSize(12, 28)
+    thumb:SetColorTexture(0.24, 0.34, 0.48, 1)
+    bar:SetThumbTexture(thumb)
+    bar.which = which
+    bar:SetScript("OnValueChanged", BarChanged)
+    bar:Hide()
+    return bar
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- refresh
+-- ---------------------------------------------------------------------------------------------------
+function HistoryUI:Toggle()
+    if not self.frame then self:Initialize() end
+    if self.frame:IsShown() then
+        self.frame:Hide()
+    else
+        self.frame:Show() -- Refresh does nothing while the frame is hidden
+        self:Refresh()
+    end
+end
+
+-- the active tab is highlighted (and its label coloured, so it also reads on clients without LockHighlight)
+function HistoryUI:UpdateTabs()
+    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats }
+    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS" }
+    for key, btn in pairs(tabs) do
+        local active = key == self.activeTab
+        if active and btn.LockHighlight then btn:LockHighlight() elseif btn.UnlockHighlight then btn:UnlockHighlight() end
+        btn.active = active
+        local label = Addon:L(keys[key])
+        btn:SetText(active and ("|cff34d399" .. label .. "|r") or label)
+    end
 end
 
 function HistoryUI:Refresh()
@@ -257,263 +641,262 @@ function HistoryUI:Refresh()
             self.undoBtn:Hide()
         end
     end
+    self:UpdateTabs()
 
     self:ClearPool(self.leftRows)
     self:ClearPool(self.rightRows)
     self.statsPanel:Hide()
-    self.leftScroll:Show()
-    self.rightScroll:Show()
-    self.filterBar:Show()
+    self.emptyText:Hide()
 
     if self.activeTab == "STATS" then
-        self.leftScroll:Hide()
-        self.rightScroll:Hide()
+        self.leftView:Hide()
+        self.rightView:Hide()
+        self.leftBar:Hide()
+        self.rightBar:Hide()
         self.filterBar:Hide()
         self:RenderStats()
         return
     end
-
-    if self.activeTab == "RUNS" then
-        self:RenderRunsTab()
+    self.leftView:Show()
+    self.rightView:Show()
+    self.filterBar:Show()
+    -- the filters that make sense in this tab
+    local custom = self.activeTab == "CUSTOM"
+    if custom then self.qualBtn:Hide() else self.qualBtn:Show() end
+    if custom then
+        self.typeBtn:SetText(self.customKind == "ALL" and Addon:L("HIST_ALL_TYPES") or Addon:L(self.customKind == "DEATHROLL" and "ROLL_DEATHROLL" or "ROLL_CUSTOM"))
     else
-        self:RenderCustomTab()
+        self.typeBtn:SetText(GetTypeFilterLabel(self.typeFilter))
     end
+
+    if custom then
+        self:RenderCustomTab()
+    else
+        self:RenderRunsTab()
+    end
+end
+
+local function EmptyBoth(self, textKey)
+    self.leftList, self.rightList, self.rightTotal = {}, {}, 4
+    self:BindLeftWindow()
+    self:BindRightWindow()
+    self.emptyText:SetText(Addon:L(textKey))
+    self.emptyText:Show()
 end
 
 function HistoryUI:RenderRunsTab()
     local runs = ForeverRollDB.runs or {}
-    if #runs == 0 then
-        self.emptyText:SetText(Addon:L("HIST_NO_RUNS"))
-        self.emptyText:Show()
-        return
+    self.rightCustom = nil
+    self.rightRun = nil
+    if #runs == 0 then return EmptyBoth(self, "HIST_NO_RUNS") end
+    self:BuildRunList()
+    if #self.leftList == 0 then return EmptyBoth(self, "HIST_NO_MATCH") end
+    local selectedVisible = false
+    for _, e in ipairs(self.leftList) do
+        if e.run.id == self.selectedRunId then selectedVisible = true break end
     end
-
-    if not self.selectedRunId or not Addon.History:FindRunById(self.selectedRunId) then
-        self.selectedRunId = runs[1].id
+    if not selectedVisible then
+        self.selectedRunId = self.leftList[1].run.id
+        self.rightY = 0
     end
-
-    local y = -4
-    for i, run in ipairs(runs) do
-        local row = self:GetOrCreateLeftRow(i)
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", self.leftContent, "TOPLEFT", 2, y)
-        y = y - 48
-
-        local isSel = (run.id == self.selectedRunId)
-        if row.SetBackdropColor then
-            row:SetBackdropColor(isSel and 0.12 or 0.07, isSel and 0.24 or 0.09, isSel and 0.34 or 0.14, 0.92)
-            row:SetBackdropBorderColor(isSel and 0.22 or 0.18, isSel and 0.74 or 0.24, isSel and 0.97 or 0.32, 0.90)
-        end
-
-        row.run = run
-        row.title:SetText((run.pinned and ("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r ") or "") .. (run.instanceName or Addon:L("HIST_OPEN_WORLD")))
-        local value = ""
-        if Addon.PriceSource then
-            local sum, priced = Addon.PriceSource:RunValue(run)
-            if priced > 0 then
-                value = "  |  |cffffd24d" .. Addon:L("PRICE_APPROX", Addon.PriceSource:Format(sum) or "?") .. "|r"
-            end
-        end
-        row.sub:SetText(format("%s  |  %s%s", Addon:FormatTimestamp(run.startedAt), Addon:L("HIST_RUN_ITEMS", #(run.items or {})), value))
-        row:SetScript("OnClick", function()
-            self.selectedRunId = run.id
-            self:Refresh()
-        end)
-        row:Show()
-    end
-    self.leftContent:SetHeight(max(320, -y + 10))
-
     local selectedRun = Addon.History:FindRunById(self.selectedRunId)
-    if not selectedRun then
-        self.emptyText:SetText(Addon:L("HIST_SELECT_RUN"))
-        self.emptyText:Show()
-        return
-    end
-
-    local searchLower = strlower(self.searchText or "")
-    local ry = -4
-    local shown = 0
-    for _, item in ipairs(selectedRun.items or {}) do
-        if Addon.History:ItemMatchesFilter(item, searchLower, self.qualityFilter, self.typeFilter) then
-            shown = shown + 1
-            local row = self:GetOrCreateRightRow(shown)
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", self.rightContent, "TOPLEFT", 2, ry)
-
-            row.iconBtn:Show()
-            row.iconBtn.tex:SetTexture(item.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
-            row.iconBtn.itemLink = item.itemLink
-
-            row.title:ClearAllPoints()
-            row.title:SetPoint("TOPLEFT", row.iconBtn, "TOPRIGHT", 8, 0)
-            row.title:SetPoint("RIGHT", -8, 0)
-
-            local qr, qg, qb = Addon:GetQualityColor(item.quality)
-            row.title:SetText(item.itemName or item.itemLink or "Item")
-            row.title:SetTextColor(qr, qg, qb, 1)
-
-            local outcomeStr = ""
-            if item.outcome == "ALL_PASSED" then
-                outcomeStr = "|cff94a3b8" .. Addon:L("ROLL_ALL_PASSED") .. "|r"
-            elseif item.outcome == "DIRECT_LOOT" then
-                outcomeStr = "|cff34d399" .. Addon:L("ROLL_DIRECT_LOOT") .. ": " .. Addon:FormatPlayerName(item.winner, item.winnerClass) .. "|r"
-            elseif item.winner then
-                local rLbl = GetRollLabel(item.winType)
-                local wRoll = item.winRoll and (" (" .. tostring(item.winRoll) .. ")") or ""
-                outcomeStr = "|cff34d399" .. Addon:L("ROLL_WON_BY", Addon:FormatPlayerName(item.winner, item.winnerClass), rLbl .. wRoll) .. "|r"
-            end
-            if item.inferred then
-                outcomeStr = outcomeStr .. " |cff94a3b8(" .. Addon:L("HIST_INFERRED") .. ")|r"
-            end
-            local bossName = item.boss
-            if not bossName and (selectedRun.instanceID or 0) ~= 0 then
-                bossName = Addon:L("HIST_BOSS_UNKNOWN")
-            end
-            local bossTag = bossName and (" |cff94a3b8[" .. bossName .. "]|r") or ""
-            row.meta:SetText(outcomeStr .. bossTag)
-
-            local parts = {}
-            for _, p in ipairs(item.participants or {}) do
-                local tc = ROLL_TAG_COLORS[p.rollType] or "|cffcbd5e1"
-                local val = p.rollValue and (" " .. tostring(p.rollValue)) or ""
-                tinsert(parts, Addon:FormatPlayerName(p.name, p.classFile) .. " " .. tc .. GetRollLabel(p.rollType) .. val .. "|r")
-            end
-
-            local rowH = 52
-            if #parts > 0 then
-                row.details:SetText("|cff94a3b8" .. Addon:L("HIST_PARTICIPANTS") .. "|r " .. table.concat(parts, "  |  "))
-                row.details:Show()
-                rowH = 62 + max(12, ceil(row.details:GetStringHeight() or 12))
-            else
-                row.details:Hide()
-            end
-
-            if row.SetBackdropColor then
-                row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
-                row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
-            end
-            row:SetHeight(rowH)
-            row.entry, row.run = item, selectedRun
-            if item.pinned then
-                row.title:SetText("|cffffd24d" .. Addon:L("HIST_PINNED_TAG") .. "|r " .. (row.title:GetText() or ""))
-            end
-            row:Show()
-            ry = ry - (rowH + 6)
-        end
-    end
-
-    if shown == 0 then
-        local anyItems = #(selectedRun.items or {}) > 0
+    self.rightRun = selectedRun
+    self:BuildItemList(selectedRun)
+    self:BindLeftWindow()
+    self:BindRightWindow()
+    if #self.rightList == 0 then
+        local anyItems = selectedRun and #(selectedRun.items or {}) > 0
         self.emptyText:SetText(Addon:L(anyItems and "HIST_NO_MATCH" or "HIST_RUN_EMPTY"))
         self.emptyText:Show()
-    else
-        self.emptyText:Hide()
     end
-    self.rightContent:SetHeight(max(320, -ry + 10))
 end
 
 function HistoryUI:RenderCustomTab()
-    local list = ForeverRollDB.customRolls or {}
-    if #list == 0 then
-        self.emptyText:SetText(Addon:L("HIST_NO_CUSTOM"))
-        self.emptyText:Show()
-        return
+    local all = ForeverRollDB.customRolls or {}
+    self.rightRun = nil
+    self.rightCustom = nil
+    if #all == 0 then return EmptyBoth(self, "HIST_NO_CUSTOM") end
+    self:BuildCustomLists()
+    if #self.leftList == 0 then return EmptyBoth(self, "HIST_NO_MATCH") end
+    local selected
+    for _, e in ipairs(self.leftList) do
+        if e.cr.id == self.selectedCustomId then selected = e.cr break end
     end
-
-    if not self.selectedCustomId then
-        self.selectedCustomId = list[1].id
+    if not selected then
+        selected = self.leftList[1].cr
+        self.selectedCustomId = selected.id
+        self.rightY = 0
     end
+    local list, top, heights, y = {}, {}, {}, 4
+    for _, r in ipairs(selected.rolls or {}) do
+        list[#list + 1] = r
+        top[#list] = y
+        heights[#list] = CUSTOM_ROW_H - 6
+        y = y + CUSTOM_ROW_H
+    end
+    self.rightList, self.rightTop, self.rightH, self.rightTotal = list, top, heights, y
+    self.rightCustom = selected
+    self:BindLeftWindow()
+    self:BindRightWindow()
+end
 
-    local selected = nil
-    local y = -4
-    for i, cr in ipairs(list) do
-        if cr.id == self.selectedCustomId then selected = cr end
-        local row = self:GetOrCreateLeftRow(i)
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", self.leftContent, "TOPLEFT", 2, y)
-        y = y - 48
+-- ---------------------------------------------------------------------------------------------------
+-- D5: statistics: tiles, ten bars for the distribution of the rolls, filters, loot and /roll apart
+-- ---------------------------------------------------------------------------------------------------
+local BAR_MAX_H = 56
 
-        local isSel = (cr.id == self.selectedCustomId)
-        if row.SetBackdropColor then
-            row:SetBackdropColor(isSel and 0.12 or 0.07, isSel and 0.24 or 0.09, isSel and 0.34 or 0.14, 0.92)
-            row:SetBackdropBorderColor(isSel and 0.22 or 0.18, isSel and 0.74 or 0.24, isSel and 0.97 or 0.32, 0.90)
-        end
+local function Tile(parent, x, y, w)
+    local t = CreateFrame("Frame", nil, parent, BACKDROP_TPL)
+    t:SetSize(w, 52)
+    t:SetPoint("TOPLEFT", x, y)
+    if t.SetBackdrop then
+        t:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", tile = false, edgeSize = 1 })
+        t:SetBackdropColor(0.07, 0.09, 0.14, 0.9)
+        t:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
+    end
+    t.value = t:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    t.value:SetPoint("TOP", 0, -8)
+    t.label = t:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t.label:SetPoint("BOTTOM", 0, 6)
+    t.label:SetWidth(w - 8)
+    t.label:SetWordWrap(false)
+    return t
+end
 
-        local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
-        local abortedTag = cr.aborted and (" |cff94a3b8[" .. Addon:L("HIST_ABORTED") .. "]|r") or ""
-        row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100) .. abortedTag)
-        row.run = nil
-        row.sub:SetText(format("%s  |  %s", Addon:FormatTimestamp(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
-        row:SetScript("OnClick", function()
-            self.selectedCustomId = cr.id
-            self:Refresh()
+local function BarChart(parent, x, y)
+    local chart = CreateFrame("Frame", nil, parent)
+    chart:SetSize(300, BAR_MAX_H + 16)
+    chart:SetPoint("TOPLEFT", x, y)
+    chart.bars = {}
+    for i = 1, 10 do
+        local bar = chart:CreateTexture(nil, "ARTWORK")
+        bar:SetColorTexture(0.22, 0.74, 0.97, 0.9)
+        bar:SetSize(24, 1)
+        bar:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 16 + (i - 1) * 28, 14)
+        chart.bars[i] = bar
+        local lbl = chart:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        lbl:SetPoint("TOP", bar, "BOTTOM", 0, -1)
+        lbl:SetText(tostring((i - 1) * 10 + 1))
+    end
+    return chart
+end
+
+local function SetBars(chart, buckets)
+    local top = 1
+    for i = 1, 10 do top = max(top, buckets[i] or 0) end
+    for i = 1, 10 do
+        local v = buckets[i] or 0
+        chart.bars[i]:SetHeight(max(1, floor(v / top * BAR_MAX_H)))
+        chart.bars[i].count = v
+    end
+end
+
+function HistoryUI:BuildStatsPanel(f)
+    local p = CreateFrame("Frame", nil, f)
+    p:SetPoint("TOPLEFT", 16, -76)
+    p:SetSize(668, 372)
+    p:Hide()
+
+    local charBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    charBtn:SetSize(220, 22)
+    charBtn:SetPoint("TOPLEFT", 0, 0)
+    charBtn:SetScript("OnClick", function(btn)
+        local items = { { label = Addon:L("HIST_ALL_CHARS"), value = false } }
+        for _, c in ipairs(Addon.History:ListChars()) do items[#items + 1] = { label = c, value = c } end
+        Addon.ChoiceMenu:Show(btn, items, function(item)
+            HistoryUI.statsChar = item.value or nil
+            HistoryUI:Refresh()
         end)
-        row:Show()
-    end
-    self.leftContent:SetHeight(max(320, -y + 10))
+    end)
+    p.charBtn = charBtn
 
-    if not selected then selected = list[1] end
-    self.emptyText:Hide()
+    local periodBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    periodBtn:SetSize(160, 22)
+    periodBtn:SetPoint("LEFT", charBtn, "RIGHT", 8, 0)
+    periodBtn:SetScript("OnClick", function(btn)
+        Addon.ChoiceMenu:Show(btn, {
+            { label = Addon:L("HIST_PERIOD_ALL"), value = 0 },
+            { label = Addon:L("HIST_PERIOD_7"), value = 7 },
+            { label = Addon:L("HIST_PERIOD_30"), value = 30 },
+        }, function(item)
+            HistoryUI.statsDays = item.value
+            HistoryUI:Refresh()
+        end)
+    end)
+    p.periodBtn = periodBtn
 
-    local ry = -4
-    for i, r in ipairs(selected.rolls or {}) do
-        local row = self:GetOrCreateRightRow(i)
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", self.rightContent, "TOPLEFT", 2, ry)
-        row.iconBtn:Hide()
-        row.details:Hide()
+    p.lootHeader = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    p.lootHeader:SetPoint("TOPLEFT", 0, -34)
+    p.tiles = {
+        wins = Tile(p, 0, -54, 150), rolls = Tile(p, 158, -54, 150), luck = Tile(p, 316, -54, 170), streak = Tile(p, 494, -54, 150),
+    }
+    p.lootChart = BarChart(p, 0, -118)
+    p.lootText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    p.lootText:SetPoint("TOPLEFT", 320, -124)
+    p.lootText:SetJustifyH("LEFT")
+    p.lootText:SetSpacing(4)
 
-        row.title:ClearAllPoints()
-        row.title:SetPoint("TOPLEFT", 10, -8)
-        row.title:SetPoint("RIGHT", -10, 0)
-        row.title:SetText(format("#%d  %s - |cffffffff%d|r (%d-%d)", i, Addon:FormatPlayerName(r.player, r.classFile), r.value, r.minVal, r.maxVal))
-        row.title:SetTextColor(1, 1, 1, 1)
+    p.customHeader = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    p.customHeader:SetPoint("TOPLEFT", 0, -210)
+    p.customChart = BarChart(p, 0, -232)
+    p.customText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    p.customText:SetPoint("TOPLEFT", 320, -238)
+    p.customText:SetJustifyH("LEFT")
+    p.customText:SetSpacing(4)
 
-        local tag = ""
-        if selected.kind == "DEATHROLL" and r.value == 1 then
-            tag = "|cfff87171" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(r.player)) .. "|r"
-        elseif selected.winner == r.player then
-            tag = "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
-        end
-        row.meta:SetText(tag .. "   " .. Addon:FormatTimestamp(r.timestamp))
-
-        if row.SetBackdropColor then
-            row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
-            row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
-        end
-        row:SetHeight(46)
-        row:Show()
-        ry = ry - 52
-    end
-    self.rightContent:SetHeight(max(320, -ry + 10))
+    p.totalText = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    p.totalText:SetPoint("BOTTOMLEFT", 0, 0)
+    p.totalText:SetJustifyH("LEFT")
+    return p
 end
 
 function HistoryUI:RenderStats()
-    self.emptyText:Hide()
-    self.statsPanel:Show()
-    local s = Addon.History:GetStats()
-    local lines = {
-        "|cff34d399" .. Addon:L("HIST_STATS_TITLE") .. "|r",
-        "",
-        Addon:L("HIST_STAT_RUNS") .. ":  |cffffffff" .. tostring(s.totalRuns) .. "|r",
-        Addon:L("HIST_STAT_ITEMS") .. ":  |cffffffff" .. tostring(s.totalItems) .. "|r",
-        Addon:L("HIST_STAT_WINS") .. ":  |cff34d399" .. tostring(s.myWins) .. "|r",
-        Addon:L("HIST_STAT_AVG_ROLL") .. ":  |cff38bdf8" .. format("%.1f", s.avgRoll) .. "|r",
-        Addon:L("HIST_STAT_CRIT100") .. ":  |cfffbbf24" .. tostring(s.crit100) .. "|r",
-        Addon:L("HIST_STAT_FAIL1") .. ":  |cfff87171" .. tostring(s.fail1) .. "|r",
-        Addon:L("HIST_STAT_DEATHROLL") .. ":  |cff34d399" .. tostring(s.drWins) .. "|r / |cfff87171" .. tostring(s.drLosses) .. "|r",
-    }
-    if s.luckPercent then
-        local color = s.luckPercent >= 0 and "|cff34d399" or "|cfff87171"
-        lines[#lines + 1] = Addon:L("HIST_STAT_LUCK") .. ":  " .. color
-            .. Addon:L("HIST_LUCK_VALUE", s.luckWins, s.luckExpected, format("%+.0f%%", s.luckPercent)) .. "|r"
+    local p = self.statsPanel
+    p:Show()
+    local s = Addon.History:GetStatsEx({ char = self.statsChar, days = self.statsDays })
+    local loot, custom = s.loot, s.custom
+    p.charBtn:SetText(Addon:L("HIST_STATS_CHAR", self.statsChar or Addon:L("HIST_ALL_CHARS")))
+    p.periodBtn:SetText(Addon:L(self.statsDays == 7 and "HIST_PERIOD_7" or self.statsDays == 30 and "HIST_PERIOD_30" or "HIST_PERIOD_ALL"))
+    p.lootHeader:SetText("|cff34d399" .. Addon:L("HIST_STATS_LOOT") .. "|r")
+    p.customHeader:SetText("|cff38bdf8" .. Addon:L("HIST_STATS_ROLLS") .. "|r")
+
+    p.tiles.wins.value:SetText(tostring(loot.wins))
+    p.tiles.wins.label:SetText(Addon:L("HIST_TILE_WINS"))
+    p.tiles.rolls.value:SetText(tostring(loot.rolls))
+    p.tiles.rolls.label:SetText(Addon:L("HIST_TILE_ROLLS"))
+    if loot.luckPercent then
+        p.tiles.luck.value:SetText((loot.luckPercent >= 0 and "|cff34d399" or "|cfff87171") .. format("%+.0f%%", loot.luckPercent) .. "|r")
     else
-        lines[#lines + 1] = Addon:L("HIST_STAT_LUCK") .. ":  |cff94a3b8"
-            .. Addon:L("HIST_LUCK_FEW", s.luckRolls or 0, 20) .. "|r"
+        p.tiles.luck.value:SetText("|cff94a3b8-|r")
     end
-    self.statsText:SetText(table.concat(lines, "\n"))
+    p.tiles.luck.label:SetText(Addon:L("HIST_STAT_LUCK"))
+    p.tiles.streak.value:SetText(tostring(loot.bestStreak))
+    p.tiles.streak.label:SetText(Addon:L("HIST_TILE_STREAK"))
+
+    SetBars(p.lootChart, loot.buckets)
+    p.lootText:SetText(table.concat({
+        Addon:L("HIST_STAT_AVG_ROLL") .. ":  |cff38bdf8" .. format("%.1f", loot.avg) .. "|r",
+        Addon:L("HIST_STAT_CRIT100") .. ":  |cfffbbf24" .. loot.crit100 .. "|r",
+        Addon:L("HIST_STAT_FAIL1") .. ":  |cfff87171" .. loot.fail1 .. "|r",
+        loot.luckPercent and (Addon:L("HIST_LUCK_VALUE", loot.luckWins, loot.luckExpected, format("%+.0f%%", loot.luckPercent)))
+            or ("|cff94a3b8" .. Addon:L("HIST_LUCK_FEW", loot.luckRolls, 20) .. "|r"),
+    }, "\n"))
+
+    SetBars(p.customChart, custom.buckets)
+    p.customText:SetText(table.concat({
+        Addon:L("HIST_TILE_ROLLS") .. ":  |cffffffff" .. custom.rolls .. "|r",
+        Addon:L("HIST_STAT_AVG_ROLL") .. ":  |cff38bdf8" .. format("%.1f", custom.avg) .. "|r",
+        Addon:L("HIST_STAT_DEATHROLL") .. ":  |cff34d399" .. custom.drWins .. "|r / |cfff87171" .. custom.drLosses .. "|r",
+    }, "\n"))
+
+    local g = Addon.History:GetStats()
+    p.totalText:SetText(Addon:L("HIST_STAT_RUNS") .. ": " .. g.totalRuns .. "   " .. Addon:L("HIST_STAT_ITEMS") .. ": " .. g.totalItems)
+    self.emptyText:Hide()
 end
 
+-- ---------------------------------------------------------------------------------------------------
+-- build (only on the first open)
+-- ---------------------------------------------------------------------------------------------------
 function HistoryUI:Initialize()
     if self.frame then return end
 
@@ -526,6 +909,10 @@ function HistoryUI:Initialize()
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnHide", function()
+        MenuClose()
+        if Addon.ChoiceMenu then Addon.ChoiceMenu.Close() end
+    end)
     f:Hide()
 
     if f.SetBackdrop then
@@ -551,7 +938,6 @@ function HistoryUI:Initialize()
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -6, -6)
 
-    -- Tabs
     local function MakeTab(x, text, tabKey)
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
         b:SetSize(145, 24)
@@ -559,6 +945,7 @@ function HistoryUI:Initialize()
         b:SetText(text)
         b:SetScript("OnClick", function()
             self.activeTab = tabKey
+            self.leftY, self.rightY = 0, 0
             self:Refresh()
         end)
         return b
@@ -585,10 +972,10 @@ function HistoryUI:Initialize()
     end)
     self.exportBtn = exportBtn
 
-    -- Filter bar
     local filterBar = CreateFrame("Frame", nil, f)
     filterBar:SetSize(668, 28)
     filterBar:SetPoint("TOPLEFT", 16, -74)
+    filterBar:SetFrameLevel((f:GetFrameLevel() or 1) + 20) -- above rows that are scrolled halfway out of the list
     self.filterBar = filterBar
 
     local searchLbl = filterBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -601,9 +988,24 @@ function HistoryUI:Initialize()
     searchBox:SetPoint("LEFT", searchLbl, "RIGHT", 8, 0)
     searchBox:SetAutoFocus(false)
     searchBox:SetScript("OnTextChanged", function(eb)
-        self.searchText = eb:GetText() or ""
-        self:Refresh()
+        -- every key press only notes the text; the lists are rebuilt once the typing has paused (D4)
+        self.pendingSearch = eb:GetText() or ""
+        self.searchToken = (self.searchToken or 0) + 1
+        local token = self.searchToken
+        if C_Timer and C_Timer.After then
+            C_Timer.After(SEARCH_DELAY, function()
+                if token == self.searchToken then
+                    self.searchText = self.pendingSearch
+                    self.leftY, self.rightY = 0, 0
+                    self:Refresh()
+                end
+            end)
+        else
+            self.searchText = self.pendingSearch
+            self:Refresh()
+        end
     end)
+    self.searchBox = searchBox
 
     local qualBtn = CreateFrame("Button", nil, filterBar, "UIPanelButtonTemplate")
     qualBtn:SetSize(145, 22)
@@ -618,6 +1020,7 @@ function HistoryUI:Initialize()
         end
         self.qualityFilter = qualOpts[nextIdx]
         btn:SetText(self.qualityFilter == -1 and Addon:L("HIST_ALL_QUALITIES") or Addon:L("QUALITY_" .. tostring(self.qualityFilter)))
+        self.leftY, self.rightY = 0, 0
         self:Refresh()
     end)
 
@@ -627,65 +1030,54 @@ function HistoryUI:Initialize()
     typeBtn:SetText(Addon:L("HIST_ALL_TYPES"))
     self.typeBtn = typeBtn
     local typeOpts = { "ALL", "NEED", "GREED", "DE", "PASSED", "DIRECT" }
-    typeBtn:SetScript("OnClick", function(btn)
+    local kindOpts = { "ALL", "CUSTOM", "DEATHROLL" }
+    typeBtn:SetScript("OnClick", function()
+        local opts, cur = typeOpts, self.typeFilter
+        if self.activeTab == "CUSTOM" then opts, cur = kindOpts, self.customKind end
         local nextIdx = 1
-        for i, v in ipairs(typeOpts) do
-            if v == self.typeFilter then nextIdx = (i % #typeOpts) + 1 break end
+        for i, v in ipairs(opts) do
+            if v == cur then nextIdx = (i % #opts) + 1 break end
         end
-        self.typeFilter = typeOpts[nextIdx]
-        btn:SetText(GetTypeFilterLabel(self.typeFilter))
+        if self.activeTab == "CUSTOM" then self.customKind = opts[nextIdx] else self.typeFilter = opts[nextIdx] end
+        self.leftY, self.rightY = 0, 0
         self:Refresh()
     end)
 
-    -- Left ScrollFrame
-    local leftScroll = CreateFrame("ScrollFrame", "ForeverRollHistLeftScroll", f, "UIPanelScrollFrameTemplate")
-    leftScroll:SetSize(218, 336)
-    leftScroll:SetPoint("TOPLEFT", 16, -108)
-    local leftContent = CreateFrame("Frame", nil, leftScroll)
-    leftContent:SetSize(218, 336)
-    leftScroll:SetScrollChild(leftContent)
-    self.leftScroll = leftScroll
-    self.leftContent = leftContent
+    -- the two lists: a clipped view with a few reused rows, a bar and the mouse wheel
+    local leftView = CreateFrame("Frame", nil, f)
+    leftView:SetSize(218, LEFT_VIEW_H)
+    leftView:SetPoint("TOPLEFT", 16, -108)
+    if leftView.SetClipsChildren then leftView:SetClipsChildren(true) end
+    leftView:EnableMouseWheel(true)
+    leftView:SetScript("OnMouseWheel", LeftWheel)
+    self.leftView = leftView
 
-    -- Right ScrollFrame
-    local rightScroll = CreateFrame("ScrollFrame", "ForeverRollHistRightScroll", f, "UIPanelScrollFrameTemplate")
-    rightScroll:SetSize(422, 336)
-    rightScroll:SetPoint("TOPLEFT", 252, -108)
-    local rightContent = CreateFrame("Frame", nil, rightScroll)
-    rightContent:SetSize(422, 336)
-    rightScroll:SetScrollChild(rightContent)
-    self.rightScroll = rightScroll
-    self.rightContent = rightContent
+    local rightView = CreateFrame("Frame", nil, f)
+    rightView:SetSize(412, RIGHT_VIEW_H)
+    rightView:SetPoint("TOPLEFT", 252, -108)
+    if rightView.SetClipsChildren then rightView:SetClipsChildren(true) end
+    rightView:EnableMouseWheel(true)
+    rightView:SetScript("OnMouseWheel", RightWheel)
+    self.rightView = rightView
+
+    self.leftBar = MakeScrollbar(f, "left", 236, LEFT_VIEW_H)
+    self.rightBar = MakeScrollbar(f, "right", 668, RIGHT_VIEW_H)
 
     local emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    emptyText:SetPoint("CENTER", rightScroll, "CENTER", 0, 0)
+    emptyText:SetPoint("CENTER", rightView, "CENTER", 0, 0)
     emptyText:SetWidth(360)
     emptyText:Hide()
     self.emptyText = emptyText
 
-    -- Stats Panel
-    local statsPanel = CreateFrame("Frame", nil, f)
-    statsPanel:SetPoint("TOPLEFT", 24, -108)
-    statsPanel:SetSize(640, 320)
-    statsPanel:Hide()
-    local statsText = statsPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    statsText:SetPoint("TOPLEFT", 12, -12)
-    statsText:SetJustifyH("LEFT")
-    statsText:SetSpacing(6)
-    self.statsPanel = statsPanel
-    self.statsText = statsText
-
+    self.statsPanel = self:BuildStatsPanel(f)
     self.frame = f
 end
 
 function HistoryUI:RefreshLocale()
     if not self.frame then return end
     self.titleText:SetText("|cff34d399" .. Addon:L("HIST_TITLE") .. "|r")
-    self.tabRuns:SetText(Addon:L("HIST_TAB_RUNS"))
-    self.tabCustom:SetText(Addon:L("HIST_TAB_CUSTOM"))
-    self.tabStats:SetText(Addon:L("HIST_TAB_STATS"))
     self.searchLbl:SetText(Addon:L("HIST_SEARCH"))
     self.qualBtn:SetText(self.qualityFilter == -1 and Addon:L("HIST_ALL_QUALITIES") or Addon:L("QUALITY_" .. tostring(self.qualityFilter)))
-    self.typeBtn:SetText(GetTypeFilterLabel(self.typeFilter))
+    self.exportBtn:SetText(Addon:L("BTN_EXPORT"))
     self:Refresh()
 end
