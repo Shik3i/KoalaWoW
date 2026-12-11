@@ -6,6 +6,18 @@
 
 import { VENDOR_BY_ID } from './vendorDatabase.js';
 
+/**
+ * Sets an own data property. A plain assignment of `__proto__` would replace the prototype of the table instead
+ * (the file is untrusted), so that key becomes an ordinary own key.
+ */
+function setOwn(obj, key, val) {
+  if (key === '__proto__') {
+    Object.defineProperty(obj, key, { value: val, enumerable: true, writable: true, configurable: true });
+  } else {
+    obj[key] = val;
+  }
+}
+
 function isDigitCode(c) {
   return c >= 48 && c <= 57;
 }
@@ -46,7 +58,7 @@ function findLongBracketClose(src, startIdx, eqCount) {
  * Tokenizes a Lua SavedVariables string with strict validation.
  * @param {string} src
  */
-function tokenizeLua(src) {
+export function tokenizeLua(src) {
   const tokens = [];
   let i = 0;
   const len = src.length;
@@ -199,7 +211,7 @@ function tokenizeLua(src) {
  * Recursive-descent parser for Lua values/tables.
  * @param {Array} tokens
  */
-function parseLuaTokens(tokens) {
+export function parseLuaTokens(tokens) {
   let pos = 0;
 
   const peek = () => tokens[pos];
@@ -263,7 +275,7 @@ function parseLuaTokens(tokens) {
         }
         consume();
         const val = parseValue();
-        if (val !== null) obj[String(key)] = val;
+        if (val !== null) setOwn(obj, String(key), val);
         hasExplicitKey = true;
         continue;
       }
@@ -273,7 +285,7 @@ function parseLuaTokens(tokens) {
         const key = consume().value;
         consume(); // '='
         const val = parseValue();
-        if (val !== null) obj[key] = val;
+        if (val !== null) setOwn(obj, key, val);
         hasExplicitKey = true;
         continue;
       }
@@ -303,7 +315,7 @@ function parseLuaTokens(tokens) {
     if (tok.type === 'ident' && tokens[pos + 1]?.type === '=') {
       const varName = consume().value;
       consume(); // '='
-      globals[varName] = parseValue();
+      setOwn(globals, varName, parseValue());
     } else {
       throw new Error(`Unexpected top-level token "${tok.value}" in Lua SavedVariables.`);
     }
@@ -328,6 +340,12 @@ export function parseSavedVariablesLua(luaText) {
   }
 
   const parsedGlobals = parseLuaTokens(tokens);
+  if (Object.hasOwn(parsedGlobals, 'ForeverRollDB') && !Object.hasOwn(parsedGlobals, 'ForeverAHProfitDB')) {
+    throw new Error(
+      'This is a ForeverRoll file (ForeverRollDB), not a ForeverAHProfitDB file. Open the Loot Cockpit (loot.html). / ' +
+        'Das ist eine ForeverRoll-Datei (ForeverRollDB), keine ForeverAHProfitDB-Datei. Bitte das Loot-Cockpit (loot.html) öffnen.',
+    );
+  }
   const db = parsedGlobals.ForeverAHProfitDB || parsedGlobals;
 
   if (

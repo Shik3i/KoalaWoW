@@ -8,6 +8,7 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
    - Pure ES2026+ modular JavaScript + HTML5/CSS3 (zero runtime dependencies, zero trackers, zero external CDNs).
    - Interactive **Batch, Stack-Splitting & Deposit Risk Simulator** pre-loaded with the `62x Rune of Teleportation` benchmark.
    - Client-side **`SavedVariables.lua` Drag-and-Drop Parser** (`FileReader` API) with NPC-to-AH Arbitrage, Vendor Shuffle (zero-risk gold), and Full Market Explorer tables.
+   - **Loot Cockpit** (`/loot.html`): the same local drag-and-drop idea for the **ForeverRoll** history, see below.
 
 2. **`/addon/ForeverAHProfit` — ToS-Compliant WoW Lua Addon**
    - Pure Lua sandbox, zero global namespace pollution (only `ForeverAHProfitDB`).
@@ -23,8 +24,17 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
 
 4. **`/addon/ForeverRoll` — Animated d100 Roll Stage & Dungeon Loot History (DE/EN)**
    - Full replacement for Blizzard's default Need/Greed/Disenchant/Pass roll frames with custom animated d100 dice (`AnimationGroup` + custom 128×128 `.tga` textures).
-   - Tracks item rolls, `/roll` custom ranges, automatic **Deathroll** chains, and direct dungeon loot grouped per instance run (`/fr`, `/froll`, `/foreverroll`, `/rolls`).
+   - Tracks item rolls, `/roll` custom ranges, automatic **Deathroll** chains, and direct dungeon loot grouped per instance run (`/fr`, `/froll`, `/foreverroll`, `/rolls`). Its `ForeverRoll.lua` SavedVariables open in the web **Loot Cockpit**.
    - Includes a 3-tab History & Statistics browser, a 4-tab customization UI (themes, scale, alpha, animation speed, sounds, position), and solo test simulators.
+
+### Loot Cockpit (`/web/loot.html`)
+
+A dashboard for the `ForeverRoll.lua` SavedVariables (`WTF/Account/<ACCOUNT>/SavedVariables/ForeverRoll.lua`), separate from the AH Cockpit (own page, linked both ways, same design and i18n):
+
+- **Views:** overview, luck curve (wins against expected wins over time), personal drop table (instance → boss → item, your own observation: no rates), Deathroll record per opponent, distribution of your rolls. Filters for character and period; search in the drop table. DE and EN.
+- **Private by design:** the file is read in the browser only (no upload, no request, no library, a strict `Content-Security-Policy`). History and names are never stored; only display options (view, period, language) go to `localStorage`. *Anonymize names* is on by default: other players show as "Player N", your characters as "Own character N", everywhere on the page.
+- **Same numbers as the addon:** `js/lootParser.js` (second extractor on the `luaParser.js` tokenizer) and `js/lootStats.js` (pure evaluation, ports of `History:GetStatsEx`, `Drops:Get`, `History:GetRivals`); `js/lootView.js` draws markup and inline SVG without a DOM. `tests/loot-cockpit-addon.test.mjs` runs one history through the real addon (in the Lua harness, both clients) and through this code and compares the results.
+- **Limits:** runs without a `char` (old files) count as items and drops, and as yours only where the name is one of the file's own characters (as in the addon for a file of one character); the file is refused above 24 MB; no luck value is shown below the addon's minimum of 20 rolls. Money, bets and debts of the addon are not read.
 
 ---
 
@@ -47,6 +57,7 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
 |   - js/currency.js  (Exact copper -> G/S/C + inline SVGs)   |
 |   - js/engine.js    (Stack-splitting, ROI, Break-Even)      |
 |   - js/luaParser.js (Client-side Lua table tokenizer)       |
+|   - js/loot*.js     (ForeverRoll Loot Cockpit, loot.html)   |
 |   - js/presets.js   (Classic/Forever test scenarios)        |
 |   - js/app.js       (Reactive UI + Arbitrage Cockpit)       |
 +-------------------------------------------------------------+
