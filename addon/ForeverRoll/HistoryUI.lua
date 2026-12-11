@@ -2,7 +2,7 @@ local _, Addon = ...
 
 local tinsert, ipairs, tostring = table.insert, ipairs, tostring
 local strlower, format = string.lower, string.format
-local max = math.max
+local max, ceil = math.max, math.ceil
 
 local HistoryUI = {
     frame = nil,
@@ -48,8 +48,8 @@ function HistoryUI:Toggle()
     if self.frame:IsShown() then
         self.frame:Hide()
     else
+        self.frame:Show() -- Refresh does nothing while the frame is hidden
         self:Refresh()
-        self.frame:Show()
     end
 end
 
@@ -252,7 +252,14 @@ function HistoryUI:RenderRunsTab()
                 local wRoll = item.winRoll and (" (" .. tostring(item.winRoll) .. ")") or ""
                 outcomeStr = "|cff34d399" .. Addon:L("ROLL_WON_BY", Addon:FormatPlayerName(item.winner, item.winnerClass), rLbl .. wRoll) .. "|r"
             end
-            local bossTag = item.boss and (" |cff94a3b8[" .. item.boss .. "]|r") or ""
+            if item.inferred then
+                outcomeStr = outcomeStr .. " |cff94a3b8(" .. Addon:L("HIST_INFERRED") .. ")|r"
+            end
+            local bossName = item.boss
+            if not bossName and (selectedRun.instanceID or 0) ~= 0 then
+                bossName = Addon:L("HIST_BOSS_UNKNOWN")
+            end
+            local bossTag = bossName and (" |cff94a3b8[" .. bossName .. "]|r") or ""
             row.meta:SetText(outcomeStr .. bossTag)
 
             local parts = {}
@@ -266,7 +273,7 @@ function HistoryUI:RenderRunsTab()
             if #parts > 0 then
                 row.details:SetText("|cff94a3b8" .. Addon:L("HIST_PARTICIPANTS") .. "|r " .. table.concat(parts, "  |  "))
                 row.details:Show()
-                rowH = 74
+                rowH = 62 + max(12, ceil(row.details:GetStringHeight() or 12))
             else
                 row.details:Hide()
             end
@@ -282,7 +289,8 @@ function HistoryUI:RenderRunsTab()
     end
 
     if shown == 0 then
-        self.emptyText:SetText(Addon:L("HIST_NO_RUNS"))
+        local anyItems = #(selectedRun.items or {}) > 0
+        self.emptyText:SetText(Addon:L(anyItems and "HIST_NO_MATCH" or "HIST_RUN_EMPTY"))
         self.emptyText:Show()
     else
         self.emptyText:Hide()
@@ -319,7 +327,7 @@ function HistoryUI:RenderCustomTab()
 
         local kindLabel = (cr.kind == "DEATHROLL") and ("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r") or ("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r")
         row.title:SetText(format("%s (%d-%d)", kindLabel, cr.minVal or 1, cr.maxVal or 100))
-        row.sub:SetText(format("%s  |  %d rolls", Addon:FormatTimestamp(cr.startedAt), #(cr.rolls or {})))
+        row.sub:SetText(format("%s  |  %s", Addon:FormatTimestamp(cr.startedAt), Addon:L("HIST_ROLLS_COUNT", #(cr.rolls or {}))))
         row:SetScript("OnClick", function()
             self.selectedCustomId = cr.id
             self:Refresh()

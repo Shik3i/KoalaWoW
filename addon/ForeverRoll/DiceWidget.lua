@@ -184,7 +184,14 @@ function DiceWidget:Create(parent, size)
     end
     box.SetNumberDisplay = SetNumberDisplay
 
+    -- A data update during a running roll animation must not cut it short: the state is kept and
+    -- shown when the animation ends (PlayRoll starts a new roll and drops it)
     function box:SetStaticState(valueText, colorTbl, glowAlpha)
+        if self.scrambleActive then
+            self.pending = { valueText, colorTbl, glowAlpha }
+            return
+        end
+        self.pending = nil
         self:StopAll()
         local c = colorTbl or { 0.28, 0.42, 0.62, 1.0 }
         self.body:SetVertexColor(c[1], c[2], c[3], c[4] or 1.0)
@@ -212,9 +219,16 @@ function DiceWidget:Create(parent, size)
         if cfg.showDieSpin then
             self.settleGroup:Play()
         end
+
+        local pending = self.pending
+        if pending then
+            self.pending = nil
+            self:SetStaticState(pending[1], pending[2], pending[3])
+        end
     end
 
     function box:PlayRoll(finalValue, minVal, maxVal, colorTbl, glowAlpha)
+        self.pending = nil
         self:StopAll()
         local cfg = Addon:GetConfig()
         local dur = max(0.15, cfg.animDuration or 1.15)

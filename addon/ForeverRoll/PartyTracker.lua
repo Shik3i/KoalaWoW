@@ -3,6 +3,11 @@ local _, Addon = ...
 local floor, max = math.floor, math.max
 local format = string.format
 local ipairs, pairs, tostring, type, pcall = ipairs, pairs, tostring, type, pcall
+local time = time
+local SafeRead = Addon.SafeRead
+
+-- counters survive /reload when the same group is still around
+local RESTORE_MAX_AGE = 6 * 3600
 
 local PartyTracker = {
     initialized = false,
@@ -43,15 +48,6 @@ local function Pct(part, total)
         return 0
     end
     return floor(((part / total) * 100) + 0.5)
-end
-
-local canAccess = canaccessvalue or function() return true end
-
-local function SafeRead(val)
-    if val ~= nil and canAccess(val) then
-        return val
-    end
-    return nil
 end
 
 local function FindUnitFrame(unit)
@@ -145,12 +141,11 @@ local function CreateBadge(unit)
 
     badge:SetScript("OnEnter", function(self)
         if not GameTooltip or not GameTooltip.SetOwner then return end
-        local rawName = UnitName and UnitName(self.unit)
-        local name = SafeRead(rawName)
+        local name = Addon:GetUnitNameSafe(self.unit)
         if not name then return end
         local clean = Addon:StripRealm(name)
         local key = Addon:NormalizePlayerKey(name)
-        local _, classFile = UnitClass and UnitClass(self.unit)
+        local classFile = Addon:GetUnitClassFile(self.unit)
         local stats = PartyTracker.members[key]
 
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -188,11 +183,39 @@ local function CreateBadge(unit)
     return badge
 end
 
+-- keys of the other group members (names the client hides are skipped)
+local function CurrentRosterKeys()
+    local keys = {}
+    for _, unit in ipairs(TRACKED_UNITS) do
+        if unit ~= "player" and UnitExists and UnitExists(unit) then
+            local name = Addon:GetUnitNameSafe(unit)
+            if name then
+                keys[Addon:NormalizePlayerKey(name)] = true
+            end
+        end
+    end
+    return keys
+end
+
+-- counters live in ForeverRollDB.partySession so a /reload keeps them
+function PartyTracker:StartSession()
+    Addon:EnsureDB()
+    ForeverRollDB.partySession = { members = {}, roster = {}, savedAt = time and time() or 0 }
+    self.members = ForeverRollDB.partySession.members
+end
+
 function PartyTracker:Initialize()
     if self.initialized or not CreateFrame then
         return
     end
     self.initialized = true
+    Addon:EnsureDB()
+    local saved = ForeverRollDB.partySession
+    if type(saved) == "table" and type(saved.members) == "table" and type(saved.roster) == "table"
+        and (time and time() or 0) - (saved.savedAt or 0) < RESTORE_MAX_AGE then
+        self.restorable = saved
+    end
+    self:StartSession()
     for _, unit in ipairs(TRACKED_UNITS) do
         self.badges[unit] = CreateBadge(unit)
     end
@@ -200,7 +223,7 @@ function PartyTracker:Initialize()
 end
 
 function PartyTracker:ResetSession(announce)
-    self.members = {}
+    self:StartSession()
     self:RefreshAll()
     if announce then
         Addon:Print(Addon:L("MSG_PARTY_RESET"))
@@ -217,10 +240,32 @@ function PartyTracker:OnGroupRosterUpdate()
         return
     end
 
+    local roster = CurrentRosterKeys()
     if not self.wasInGroup then
-        -- Joined a new party: reset session counters automatically
+        -- Joined a new party: reset session counters automatically, unless this is the group
+        -- the saved counters belong to (/reload, relog)
         self.wasInGroup = true
-        self.members = {}
+        local saved = self.restorable
+        self.restorable = nil
+        local sameGroup = false
+        if saved then
+            for key in pairs(roster) do
+                if saved.roster[key] then
+                    sameGroup = true
+                    break
+                end
+            end
+        end
+        if sameGroup then
+            ForeverRollDB.partySession = saved
+            self.members = saved.members
+        else
+            self:StartSession()
+        end
+    end
+    if ForeverRollDB.partySession then
+        ForeverRollDB.partySession.roster = roster
+        ForeverRollDB.partySession.savedAt = time and time() or 0
     end
 
     self:RefreshAll()
@@ -234,30 +279,49 @@ function PartyTracker:OnGroupRosterUpdate()
     end
 end
 
+local function ApplyChoice(m, rollType, rollValue, sign)
+    if rollType == "NEED" then
+        m.need = m.need + sign
+    elseif rollType == "GREED" then
+        m.greed = m.greed + sign
+    elseif rollType == "DE" then
+        m.de = m.de + sign
+    elseif rollType == "PASS" then
+        m.pass = m.pass + sign
+    else
+        return
+    end
+    m.totalChoices = m.totalChoices + sign
+    if rollValue and rollValue > 0 then
+        m.rollSum = m.rollSum + sign * rollValue
+        m.rollCount = m.rollCount + sign
+    end
+end
+
+-- May run again for the same session when a late result line corrects a guess: the earlier
+-- contribution is taken back first
 function PartyTracker:RecordItemRollResult(session)
     if not session or session.isSimulated then
         return
     end
+    for key, counted in pairs(session.partyCounted or {}) do
+        local m = self.members[key]
+        if m then
+            ApplyChoice(m, counted.rollType, counted.rollValue, -1)
+        end
+    end
+    if session.partyWinnerKey and self.members[session.partyWinnerKey] then
+        local wm = self.members[session.partyWinnerKey]
+        wm.wins = wm.wins - 1
+    end
+    session.partyCounted = {}
+    session.partyWinnerKey = nil
+
     for _, p in ipairs(session.participants or {}) do
         local m = EnsureMember(p.name)
         if m then
-            if p.rollType == "NEED" then
-                m.need = m.need + 1
-                m.totalChoices = m.totalChoices + 1
-            elseif p.rollType == "GREED" then
-                m.greed = m.greed + 1
-                m.totalChoices = m.totalChoices + 1
-            elseif p.rollType == "DE" then
-                m.de = m.de + 1
-                m.totalChoices = m.totalChoices + 1
-            elseif p.rollType == "PASS" then
-                m.pass = m.pass + 1
-                m.totalChoices = m.totalChoices + 1
-            end
-            if p.rollValue and p.rollValue > 0 then
-                m.rollSum = m.rollSum + p.rollValue
-                m.rollCount = m.rollCount + 1
-            end
+            ApplyChoice(m, p.rollType, p.rollValue, 1)
+            session.partyCounted[Addon:NormalizePlayerKey(p.name)] = { rollType = p.rollType, rollValue = p.rollValue }
         end
     end
 
@@ -265,6 +329,7 @@ function PartyTracker:RecordItemRollResult(session)
         local wm = EnsureMember(session.winner)
         if wm then
             wm.wins = wm.wins + 1
+            session.partyWinnerKey = Addon:NormalizePlayerKey(session.winner)
         end
     end
 
@@ -313,8 +378,7 @@ function PartyTracker:UpdateBadge(unit)
         return
     end
 
-    local rawName = UnitName and UnitName(unit)
-    local name = SafeRead(rawName)
+    local name = Addon:GetUnitNameSafe(unit)
     if not name then
         badge:Hide()
         return

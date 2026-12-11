@@ -1,9 +1,10 @@
 local _, Addon = ...
 
 local tinsert, tremove, sort = table.insert, table.remove, table.sort
-local pairs, ipairs, tonumber, tostring, type = pairs, ipairs, tonumber, tostring, type
-local gsub, match, format = string.gsub, string.match, string.format
+local pairs, ipairs, tonumber, tostring, type, pcall = pairs, ipairs, tonumber, tostring, type, pcall
+local gsub, match, find, format = string.gsub, string.match, string.find, string.format
 local time = time
+local SafeRead = Addon.SafeRead
 
 local RollEngine = {
     activeItemRolls = {},      -- [rollID] = session
@@ -14,13 +15,17 @@ local RollEngine = {
 }
 Addon.RollEngine = RollEngine
 
--- Convert Blizzard GlobalString (including positional %1$s / %2$d) into a Lua pattern + capture order
+-- Convert Blizzard GlobalString (including positional %1$s / %2$d) into a Lua pattern + capture order.
+-- kinds[pos] tells whether argument `pos` is a number ("d") or a string ("s"); idPos is the argument
+-- holding the |HlootHistory:%d| id, which is not a roll value; literal is the fixed text length, used
+-- to try the most specific pattern first.
 local function CompileGlobalString(globalStr)
     if not globalStr or globalStr == "" then
         return nil
     end
 
     local captureOrder = {}
+    local kinds = {}
     local placeholderIdx = 0
     local temp = globalStr
 
@@ -28,14 +33,18 @@ local function CompileGlobalString(globalStr)
     temp = gsub(temp, "%%(%d+)%$([sd])", function(pos, kind)
         placeholderIdx = placeholderIdx + 1
         captureOrder[placeholderIdx] = tonumber(pos)
+        kinds[tonumber(pos)] = kind
         return kind == "d" and "\001D\002" or "\001S\002"
     end)
 
     temp = gsub(temp, "%%([sd])", function(kind)
         placeholderIdx = placeholderIdx + 1
         captureOrder[placeholderIdx] = placeholderIdx
+        kinds[placeholderIdx] = kind
         return kind == "d" and "\001D\002" or "\001S\002"
     end)
+
+    local literal = #gsub(temp, "\001[DS]\002", "")
 
     -- Escape Lua pattern magic characters
     temp = gsub(temp, "([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
@@ -47,11 +56,14 @@ local function CompileGlobalString(globalStr)
     return {
         pattern = "^" .. temp .. "$",
         order = captureOrder,
+        kinds = kinds,
+        literal = literal,
+        idPos = globalStr:sub(1, 16) == "|HlootHistory:%d" and captureOrder[1] or nil,
     }
 end
 
 local function MatchCompiled(compiled, text)
-    if not compiled or not text then
+    if not compiled or type(text) ~= "string" then
         return nil
     end
     local raw = { match(text, compiled.pattern) }
@@ -65,58 +77,88 @@ local function MatchCompiled(compiled, text)
     return ordered
 end
 
-local PATTERNS = {}
+-- Sort the captures of a matched loot line by what they are, not by where they stand:
+-- the clients and languages order player, item and roll differently.
+local function ReadCaptures(compiled, m)
+    local cap = {}
+    for pos = 1, #compiled.order do
+        local raw = m[pos]
+        if pos == compiled.idPos then
+            cap.lootID = tonumber(raw)
+        elseif compiled.kinds[pos] == "d" then
+            cap.roll = cap.roll or tonumber(raw)
+        elseif type(raw) == "string" and find(raw, "|Hitem:", 1, true) then
+            cap.item = cap.item or raw
+        elseif type(raw) == "string" and raw ~= "" then
+            -- strings without their own prefix may still carry the |HlootHistory| link in front of the name
+            cap.player = cap.player or gsub(raw, "^|HlootHistory:%d+|h.-|h:%s*", "")
+        end
+    end
+    return cap
+end
+
+local PATTERNS = { LINES = {} }
 
 local function InitPatterns()
     PATTERNS.RANDOM_ROLL = CompileGlobalString(RANDOM_ROLL_RESULT)
 
-    -- Selection announcements
-    PATTERNS.CHOICES = {
-        { gs = LOOT_ROLL_NEED, rollType = "NEED", selfPlayer = false },
-        { gs = LOOT_ROLL_NEED_SELF, rollType = "NEED", selfPlayer = true },
-        { gs = LOOT_ROLL_GREED, rollType = "GREED", selfPlayer = false },
-        { gs = LOOT_ROLL_GREED_SELF, rollType = "GREED", selfPlayer = true },
-        { gs = LOOT_ROLL_DISENCHANT, rollType = "DE", selfPlayer = false },
-        { gs = LOOT_ROLL_DISENCHANT_SELF, rollType = "DE", selfPlayer = true },
-        { gs = LOOT_ROLL_PASSED, rollType = "PASS", selfPlayer = false },
-        { gs = LOOT_ROLL_PASSED_SELF, rollType = "PASS", selfPlayer = true },
-        { gs = LOOT_ROLL_PASSED_AUTO, rollType = "PASS", selfPlayer = false },
-        { gs = LOOT_ROLL_PASSED_AUTO_FEMALE, rollType = "PASS", selfPlayer = false },
-        { gs = LOOT_ROLL_PASSED_SELF_AUTO, rollType = "PASS", selfPlayer = true },
-    }
-    for _, entry in ipairs(PATTERNS.CHOICES) do
-        entry.compiled = CompileGlobalString(entry.gs)
+    local lines = {}
+    local function add(gs, kind, rollType, selfPlayer)
+        -- the pre-1.15 "|Hitem:%d:%d:%d:%d" strings never appear in chat
+        if not gs or gs == "" or find(gs, "|Hitem:%d", 1, true) then
+            return
+        end
+        local compiled = CompileGlobalString(gs)
+        if compiled then
+            tinsert(lines, { compiled = compiled, kind = kind, rollType = rollType, selfPlayer = selfPlayer, index = #lines })
+        end
     end
 
-    -- Rolled number announcements (player + item + roll OR roll + item + player)
-    PATTERNS.ROLLED = {
-        { gs = LOOT_ROLL_ROLLED_NEED, rollType = "NEED", selfPlayer = false },
-        { gs = LOOT_ROLL_ROLLED_NEED_SELF, rollType = "NEED", selfPlayer = true },
-        { gs = LOOT_ROLL_ROLLED_GREED, rollType = "GREED", selfPlayer = false },
-        { gs = LOOT_ROLL_ROLLED_GREED_SELF, rollType = "GREED", selfPlayer = true },
-        { gs = LOOT_ROLL_ROLLED_DE, rollType = "DE", selfPlayer = false },
-        { gs = LOOT_ROLL_ROLLED_DE_SELF, rollType = "DE", selfPlayer = true },
-    }
-    for _, entry in ipairs(PATTERNS.ROLLED) do
-        entry.compiled = CompileGlobalString(entry.gs)
-    end
+    -- Selection announcements
+    add(LOOT_ROLL_NEED, "CHOICE", "NEED", false)
+    add(LOOT_ROLL_NEED_SELF, "CHOICE", "NEED", true)
+    add(LOOT_ROLL_NEED_SELF_OFF_SPEC, "CHOICE", "NEED", true)
+    add(LOOT_ROLL_GREED, "CHOICE", "GREED", false)
+    add(LOOT_ROLL_GREED_SELF, "CHOICE", "GREED", true)
+    add(LOOT_ROLL_DISENCHANT, "CHOICE", "DE", false)
+    add(LOOT_ROLL_DISENCHANT_SELF, "CHOICE", "DE", true)
+    add(LOOT_ROLL_PASSED, "CHOICE", "PASS", false)
+    add(LOOT_ROLL_PASSED_SELF, "CHOICE", "PASS", true)
+    add(LOOT_ROLL_PASSED_AUTO, "CHOICE", "PASS", false)
+    add(LOOT_ROLL_PASSED_AUTO_FEMALE, "CHOICE", "PASS", false)
+    add(LOOT_ROLL_PASSED_SELF_AUTO, "CHOICE", "PASS", true)
+
+    -- Rolled number announcements
+    add(LOOT_ROLL_ROLLED_NEED, "ROLLED", "NEED", false)
+    add(LOOT_ROLL_ROLLED_NEED_SELF, "ROLLED", "NEED", true)
+    add(LOOT_ROLL_ROLLED_GREED, "ROLLED", "GREED", false)
+    add(LOOT_ROLL_ROLLED_GREED_SELF, "ROLLED", "GREED", true)
+    add(LOOT_ROLL_ROLLED_DE, "ROLLED", "DE", false)
+    add(LOOT_ROLL_ROLLED_DE_SELF, "ROLLED", "DE", true)
 
     -- Winner announcements
-    PATTERNS.WON = {
-        { gs = LOOT_ROLL_WON, selfPlayer = false },
-        { gs = LOOT_ROLL_YOU_WON, selfPlayer = true },
-        { gs = LOOT_ROLL_WON_NO_SPAM_NEED, rollType = "NEED", selfPlayer = false },
-        { gs = LOOT_ROLL_WON_NO_SPAM_GREED, rollType = "GREED", selfPlayer = false },
-        { gs = LOOT_ROLL_WON_NO_SPAM_DE, rollType = "DE", selfPlayer = false },
-        { gs = LOOT_ROLL_YOU_WON_NO_SPAM_NEED, rollType = "NEED", selfPlayer = true },
-        { gs = LOOT_ROLL_YOU_WON_NO_SPAM_GREED, rollType = "GREED", selfPlayer = true },
-        { gs = LOOT_ROLL_YOU_WON_NO_SPAM_DE, rollType = "DE", selfPlayer = true },
-    }
-    for _, entry in ipairs(PATTERNS.WON) do
-        entry.compiled = CompileGlobalString(entry.gs)
-    end
+    add(LOOT_ROLL_WON, "WON", nil, false)
+    add(LOOT_ROLL_YOU_WON, "WON", nil, true)
+    add(LOOT_ROLL_WON_NO_SPAM_NEED, "WON", "NEED", false)
+    add(LOOT_ROLL_WON_NO_SPAM_NEED_OFF_SPEC, "WON", "NEED", false)
+    add(LOOT_ROLL_WON_NO_SPAM_GREED, "WON", "GREED", false)
+    add(LOOT_ROLL_WON_NO_SPAM_DE, "WON", "DE", false)
+    add(LOOT_ROLL_YOU_WON_NO_SPAM_NEED, "WON", "NEED", true)
+    add(LOOT_ROLL_YOU_WON_NO_SPAM_NEED_OFF_SPEC, "WON", "NEED", true)
+    add(LOOT_ROLL_YOU_WON_NO_SPAM_GREED, "WON", "GREED", true)
+    add(LOOT_ROLL_YOU_WON_NO_SPAM_DE, "WON", "DE", true)
 
-    PATTERNS.ALL_PASSED = CompileGlobalString(LOOT_ROLL_ALL_PASSED)
+    add(LOOT_ROLL_ALL_PASSED, "ALL_PASSED")
+
+    -- Most specific first: "You won: %s" before "%s won: %s" (which would read "You" as a player), and
+    -- "%s won: %s |cff(Need - %d)|r" before the plain "%s won: %s" that would swallow the roll
+    sort(lines, function(a, b)
+        if a.compiled.literal ~= b.compiled.literal then
+            return a.compiled.literal > b.compiled.literal
+        end
+        return a.index < b.index
+    end)
+    PATTERNS.LINES = lines
 
     PATTERNS.DIRECT_LOOT = {
         { gs = LOOT_ITEM_SELF_MULTIPLE, selfPlayer = true, multi = true },
@@ -194,7 +236,7 @@ function RollEngine:CastLootRoll(rollID, rollChoice)
             p.rollValue = math.random(1, 100)
         end
         session.localRolled = true
-        Addon:PlayRollSound("ROLL")
+        Addon:PlayRollSound("ROLL", true)
         if Addon.RollStageUI then
             Addon.RollStageUI:UpdateCard(session, p.rollValue)
         end
@@ -203,21 +245,32 @@ function RollEngine:CastLootRoll(rollID, rollChoice)
 
     if RollOnLoot then
         RollOnLoot(rollID, rollChoice)
-        Addon:PlayRollSound("ROLL")
+        Addon:PlayRollSound("ROLL", true)
     end
 end
 
-function RollEngine:SettleItemSession(session, outcome, winnerName, winType, winRoll)
+-- Settles a roll. `inferred` marks a guess made without a result line; a real result may replace it
+-- later (an "all passed" guess can turn into a win, a guessed winner into the real one).
+function RollEngine:SettleItemSession(session, outcome, winnerName, winType, winRoll, inferred)
     if not session then
         return
     end
-    if session.settled and not (session.outcome == "ALL_PASSED" and outcome == "WON") then
-        return
+    if session.settled then
+        local replacesGuess = session.inferred and not inferred
+        local passedToWon = session.outcome == "ALL_PASSED" and outcome == "WON"
+        if not (replacesGuess or passedToWon) then
+            return
+        end
     end
     session.settled = true
     session.settledAt = Now()
     session.outcome = outcome or "WON"
+    session.inferred = inferred and true or nil
 
+    for _, p in ipairs(session.participants) do
+        p.isWinner = false
+    end
+    session.winner, session.winnerClass, session.winType, session.winRoll = nil, nil, nil, nil
     if winnerName then
         local cleanWinner = Addon:StripRealm(winnerName)
         session.winner = cleanWinner
@@ -234,23 +287,29 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
         self.activeItemRolls[session.rollID] = nil
     end
 
-    if Addon.History and not session.recordedInHistory then
+    local isMyWin = Addon:IsLocalPlayer(session.winner)
+    if isMyWin and not session.winSoundPlayed then
+        session.winSoundPlayed = true
+        Addon:PlayRollSound("WIN", true)
+    end
+
+    -- The card comes first: an error in history or badges must not leave it showing a pending roll.
+    -- An own win always gets a card, also when the card was pushed off the stage meanwhile.
+    if Addon.RollStageUI then
+        if isMyWin then
+            Addon.RollStageUI:ShowCard(session, session.winRoll)
+        else
+            Addon.RollStageUI:UpdateCard(session, nil)
+        end
+        Addon.RollStageUI:ScheduleAutoHide(session.id)
+    end
+
+    if Addon.History then
         session.recordedInHistory = true
         Addon.History:RecordItemRoll(session)
     end
-    if Addon.PartyTracker and not session.recordedInParty then
-        session.recordedInParty = true
+    if Addon.PartyTracker then
         Addon.PartyTracker:RecordItemRollResult(session)
-    end
-
-    local isMyWin = Addon:IsLocalPlayer(session.winner)
-    if isMyWin then
-        Addon:PlayRollSound("WIN")
-    end
-
-    if Addon.RollStageUI then
-        Addon.RollStageUI:UpdateCard(session, isMyWin and session.winRoll or nil)
-        Addon.RollStageUI:ScheduleAutoHide(session.id)
     end
 end
 
@@ -279,7 +338,45 @@ function RollEngine:IsRollCovered(rollID)
     return Addon.RollStageUI and Addon.RollStageUI:OffersRollButtons(session.id) or false
 end
 
+-- open (unsettled) real rolls, how many a card covers, how many were handed back to Blizzard
+function RollEngine:CountOpenRolls()
+    local open, covered, handed = 0, 0, 0
+    for rollID, session in pairs(self.activeItemRolls) do
+        if not session.settled and not session.isSimulated then
+            open = open + 1
+            if session.handedToBlizzard then
+                handed = handed + 1
+            elseif self:IsRollCovered(rollID) then
+                covered = covered + 1
+            end
+        end
+    end
+    return open, covered, handed
+end
+
+-- best candidate by choice (Need > Greed > Disenchant), then by roll
+local ROLL_PRIORITY = { NEED = 3, GREED = 2, DE = 1, PASS = 0 }
+local function FindBestParticipant(session)
+    local best = nil
+    for _, p in ipairs(session.participants or {}) do
+        local prio = ROLL_PRIORITY[p.rollType] or 0
+        if prio > 0 then
+            if not best or prio > ROLL_PRIORITY[best.rollType]
+                or (prio == ROLL_PRIORITY[best.rollType] and (p.rollValue or 0) > (best.rollValue or 0)) then
+                best = p
+            end
+        end
+    end
+    return best
+end
+
 function RollEngine:OnStartLootRoll(rollID, rollTime)
+    if type(rollID) ~= "number" then
+        return
+    end
+    if type(rollTime) ~= "number" then
+        rollTime = nil
+    end
     local cfg = Addon:GetConfig()
     if not Addon:IsContextAllowed() or not cfg.showItemRolls then
         return
@@ -311,6 +408,7 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
         reasonNeed = reasonNeed,
         reasonGreed = reasonGreed,
         reasonDisenchant = reasonDisenchant,
+        boss = Addon.History and Addon.History:GetCurrentBoss() or nil,
         localRolled = false,
         settled = false,
         participants = {},
@@ -326,23 +424,15 @@ function RollEngine:OnStartLootRoll(rollID, rollTime)
         Addon.RollStageUI:ShowCard(session)
     end
 
-    -- Safe fallback cleanup only well after the roll timer expires
+    -- Safe fallback cleanup only well after the roll timer expires; what it saves is a guess
     if C_Timer and C_Timer.After then
         C_Timer.After((session.rollTime or 60) + 20, function()
             if not session.settled then
-                local prio = { NEED = 3, GREED = 2, DE = 1, PASS = 0 }
-                local best = nil
-                for _, p in ipairs(session.participants or {}) do
-                    if (prio[p.rollType] or 0) > 0 then
-                        if not best or (prio[p.rollType] > prio[best.rollType]) or (prio[p.rollType] == prio[best.rollType] and (p.rollValue or 0) > (best.rollValue or 0)) then
-                            best = p
-                        end
-                    end
-                end
+                local best = FindBestParticipant(session)
                 if best then
-                    self:SettleItemSession(session, "WON", best.name, best.rollType, best.rollValue)
+                    self:SettleItemSession(session, "WON", best.name, best.rollType, best.rollValue, true)
                 else
-                    self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil)
+                    self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil, true)
                 end
             end
             if self.activeItemRolls[rollID] == session then
@@ -355,7 +445,7 @@ end
 function RollEngine:OnCancelLootRoll(rollID)
     -- CANCEL_LOOT_ROLL fires as soon as the LOCAL player chooses Need/Greed/Pass;
     -- do NOT mark the whole group as ALL_PASSED here!
-    local session = self.activeItemRolls[rollID]
+    local session = rollID and self.activeItemRolls[rollID]
     if not session then
         return
     end
@@ -365,122 +455,83 @@ function RollEngine:OnCancelLootRoll(rollID)
     end
 end
 
+-- The BoP / disenchant confirmation only appears after the player chose Need, Greed or Disenchant.
+-- The popup is closed too: Blizzard shows it either way and no roll frame may be left to close it.
+function RollEngine:OnConfirmLootRoll(rollID, rollType)
+    if type(rollID) ~= "number" or not Addon:GetConfig().autoConfirmBoP or not ConfirmLootRoll then
+        return
+    end
+    ConfirmLootRoll(rollID, rollType)
+    if StaticPopup_Hide then
+        StaticPopup_Hide("CONFIRM_LOOT_ROLL", rollID)
+        if C_Timer and C_Timer.After then
+            -- Blizzard's own handler may run after ours and open the popup then
+            C_Timer.After(0, function() StaticPopup_Hide("CONFIRM_LOOT_ROLL", rollID) end)
+        end
+    end
+end
+
+function RollEngine:HandleLootLine(entry, cap)
+    local isSelf = entry.selfPlayer
+    local player = isSelf and Addon:GetPlayerName() or cap.player
+
+    if entry.kind == "ALL_PASSED" then
+        local session = FindSessionByItemLink(cap.item)
+        if session then
+            self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil)
+        end
+    elseif entry.kind == "WON" then
+        local session = FindSessionByItemLink(cap.item)
+        if session and player then
+            self:SettleItemSession(session, "WON", player, entry.rollType, cap.roll)
+        end
+    elseif entry.kind == "ROLLED" then
+        local session = FindSessionByItemLink(cap.item)
+        if session and player then
+            local p = FindOrAddParticipant(session, player)
+            p.rollType = entry.rollType
+            p.rollValue = cap.roll
+            local isMe = Addon:IsLocalPlayer(player)
+            if isMe then
+                session.localRolled = true
+            end
+            if cap.roll == 100 then Addon:PlayRollSound("CRIT100", isMe) end
+            if cap.roll == 1 then Addon:PlayRollSound("FAIL1", isMe) end
+            if Addon.RollStageUI then
+                Addon.RollStageUI:UpdateCard(session, isMe and cap.roll or nil)
+            end
+        end
+    elseif entry.kind == "CHOICE" then
+        local session = FindSessionByItemLink(cap.item)
+        if session and player then
+            local p = FindOrAddParticipant(session, player)
+            p.rollType = entry.rollType
+            if Addon:IsLocalPlayer(player) then
+                session.localRolled = true
+            end
+            if Addon.RollStageUI then
+                Addon.RollStageUI:UpdateCard(session, nil)
+            end
+        end
+    end
+end
+
 function RollEngine:OnChatMsgLoot(msg)
-    if not msg or not Addon:IsContextAllowed() then
+    msg = SafeRead(msg)
+    if type(msg) ~= "string" or not Addon:IsContextAllowed() then
         return
     end
 
-    -- 1. Check All Passed
-    if PATTERNS.ALL_PASSED then
-        local m = MatchCompiled(PATTERNS.ALL_PASSED, msg)
-        if m and m[1] then
-            local session = FindSessionByItemLink(m[1])
-            if session then
-                self:SettleItemSession(session, "ALL_PASSED", nil, nil, nil)
-                return
-            end
-        end
-    end
-
-    -- 2. Check Won announcements
-    for _, entry in ipairs(PATTERNS.WON) do
+    -- Roll announcements: the first (most specific) matching pattern decides
+    for _, entry in ipairs(PATTERNS.LINES) do
         local m = MatchCompiled(entry.compiled, msg)
         if m then
-            local winner, itemLink, winRoll
-            for _, rawVal in ipairs(m) do
-                local val = type(rawVal) == "string" and gsub(rawVal, "|HlootHistory:.-|h.-|h", "") or rawVal
-                local num = tonumber(val)
-                if num then
-                    -- Guard 1..100 so |HlootHistory:<id>|h (e.g. 47332353) never overwrites the real roll
-                    if num >= 1 and num <= 100 and not winRoll then
-                        winRoll = num
-                    end
-                elseif type(val) == "string" and match(val, "|Hitem:") then
-                    itemLink = val
-                elseif not entry.selfPlayer and not winner and type(val) == "string" and val ~= "" then
-                    winner = val
-                end
-            end
-            if entry.selfPlayer then
-                winner = Addon:GetPlayerName()
-            end
-            local session = FindSessionByItemLink(itemLink)
-            if session then
-                self:SettleItemSession(session, "WON", winner, entry.rollType, winRoll)
-                return
-            end
+            self:HandleLootLine(entry, ReadCaptures(entry.compiled, m))
+            return
         end
     end
 
-    -- 3. Check Rolled numbers (e.g., "Need Roll - 84 for [Item] by Player")
-    for _, entry in ipairs(PATTERNS.ROLLED) do
-        local m = MatchCompiled(entry.compiled, msg)
-        if m then
-            -- Determine which capture is number (1..100), itemLink, player
-            local rollVal, itemLink, player
-            for _, rawVal in ipairs(m) do
-                local val = type(rawVal) == "string" and gsub(rawVal, "|HlootHistory:.-|h.-|h", "") or rawVal
-                local num = tonumber(val)
-                if num then
-                    if num >= 1 and num <= 100 and not rollVal then
-                        rollVal = num
-                    end
-                elseif type(val) == "string" and match(val, "|Hitem:") then
-                    itemLink = val
-                elseif type(val) == "string" and val ~= "" and not player then
-                    player = val
-                end
-            end
-            if entry.selfPlayer then
-                player = Addon:GetPlayerName()
-            end
-            local session = FindSessionByItemLink(itemLink)
-            if session and player then
-                local p = FindOrAddParticipant(session, player)
-                p.rollType = entry.rollType
-                p.rollValue = rollVal
-                local isMe = Addon:IsLocalPlayer(player)
-                if isMe then
-                    session.localRolled = true
-                end
-                if rollVal == 100 then Addon:PlayRollSound("CRIT100") end
-                if rollVal == 1 then Addon:PlayRollSound("FAIL1") end
-                if Addon.RollStageUI then
-                    Addon.RollStageUI:UpdateCard(session, isMe and rollVal or nil)
-                end
-                return
-            end
-        end
-    end
-
-    -- 4. Check Choice announcements (Need / Greed / DE / Pass selected)
-    for _, entry in ipairs(PATTERNS.CHOICES) do
-        local m = MatchCompiled(entry.compiled, msg)
-        if m then
-            local player, itemLink
-            if entry.selfPlayer then
-                player = Addon:GetPlayerName()
-                itemLink = m[1]
-            else
-                player = m[1]
-                itemLink = m[2]
-            end
-            local session = FindSessionByItemLink(itemLink)
-            if session and player then
-                local p = FindOrAddParticipant(session, player)
-                p.rollType = entry.rollType
-                if Addon:IsLocalPlayer(player) then
-                    session.localRolled = true
-                end
-                if Addon.RollStageUI then
-                    Addon.RollStageUI:UpdateCard(session, nil)
-                end
-                return
-            end
-        end
-    end
-
-    -- 5. Check Direct Loot (for dungeon history)
+    -- Direct loot (for dungeon history)
     for _, entry in ipairs(PATTERNS.DIRECT_LOOT) do
         local m = MatchCompiled(entry.compiled, msg)
         if m then
@@ -495,9 +546,9 @@ function RollEngine:OnChatMsgLoot(msg)
                 count = entry.multi and tonumber(m[3]) or 1
             end
             if itemLink and Addon.History then
-                local itemName, _, quality, _, _, _, _, _, _, texture = GetItemInfo and GetItemInfo(itemLink)
-                Addon.History:RecordDirectLoot(player, itemLink, itemName or itemLink, quality or 1, texture, count)
-                if Addon.PartyTracker then
+                local itemName, quality, texture = Addon:GetItemData(itemLink)
+                local saved = Addon.History:RecordDirectLoot(player, itemLink, itemName or itemLink, quality or 1, texture, count)
+                if saved and Addon.PartyTracker then
                     Addon.PartyTracker:RecordDirectLoot(player)
                 end
                 return
@@ -506,8 +557,49 @@ function RollEngine:OnChatMsgLoot(msg)
     end
 end
 
+-- Only the two players of a chain take turns: nobody answers their own roll, nobody else joins in
+local function CanContinueDeathroll(dr, player)
+    local key = Addon:NormalizePlayerKey(player)
+    local last = dr.rolls[#dr.rolls]
+    if last and Addon:NormalizePlayerKey(last.player) == key then
+        return false
+    end
+    local first = dr.rolls[1] and Addon:NormalizePlayerKey(dr.rolls[1].player)
+    for _, r in ipairs(dr.rolls) do
+        local k = Addon:NormalizePlayerKey(r.player)
+        if k ~= first then
+            return key == first or key == k -- the second duelist is known
+        end
+    end
+    return true
+end
+
+-- A chain nobody continues ends as aborted instead of staying on the stage forever
+local function ScheduleDeathrollTimeout(dr)
+    if not C_Timer or not C_Timer.After then
+        return
+    end
+    local token = (dr.timeoutToken or 0) + 1
+    dr.timeoutToken = token
+    C_Timer.After((Addon:GetConfig().deathrollTimeoutSec or 90) + 1, function()
+        if dr.timeoutToken ~= token or dr.finished then
+            return
+        end
+        dr.finished = true
+        dr.aborted = true
+        if Addon.History then
+            Addon.History:RecordCustomRollSession(dr)
+        end
+        if Addon.RollStageUI then
+            Addon.RollStageUI:UpdateCard(dr, nil)
+            Addon.RollStageUI:ScheduleAutoHide(dr.id)
+        end
+    end)
+end
+
 function RollEngine:OnChatMsgSystem(msg)
-    if not msg or not Addon:IsContextAllowed() or not PATTERNS.RANDOM_ROLL then
+    msg = SafeRead(msg)
+    if type(msg) ~= "string" or not Addon:IsContextAllowed() or not PATTERNS.RANDOM_ROLL then
         return
     end
     local m = MatchCompiled(PATTERNS.RANDOM_ROLL, msg)
@@ -526,12 +618,13 @@ function RollEngine:OnChatMsgSystem(msg)
     local cfg = Addon:GetConfig()
     local now = Now()
     local classFile = Addon.History and Addon.History:FindClassInActiveRun(player) or nil
+    local isOwn = Addon:IsLocalPlayer(player)
 
     -- Check if this continues an active Deathroll chain (minVal == 1 and maxVal == lastValue)
     if cfg.showDeathrolls and minVal == 1 then
         for i = #self.activeDeathrolls, 1, -1 do
             local dr = self.activeDeathrolls[i]
-            if not dr.finished and (now - (dr.updatedAt or 0)) <= (cfg.deathrollTimeoutSec or 90) and dr.nextMax == maxVal then
+            if not dr.finished and (now - (dr.updatedAt or 0)) <= (cfg.deathrollTimeoutSec or 90) and dr.nextMax == maxVal and CanContinueDeathroll(dr, player) then
                 dr.updatedAt = now
                 tinsert(dr.rolls, {
                     player = player,
@@ -549,10 +642,12 @@ function RollEngine:OnChatMsgSystem(msg)
                     if #dr.rolls >= 2 then
                         dr.winner = dr.rolls[#dr.rolls - 1].player
                     end
-                    Addon:PlayRollSound("FAIL1")
+                    Addon:PlayRollSound("FAIL1", isOwn)
                     if Addon.RollStageUI then
                         Addon.RollStageUI:ScheduleAutoHide(dr.id)
                     end
+                else
+                    ScheduleDeathrollTimeout(dr)
                 end
                 if Addon.History then
                     Addon.History:RecordCustomRollSession(dr)
@@ -565,7 +660,6 @@ function RollEngine:OnChatMsgSystem(msg)
         end
     end
 
-    -- Check if a new Deathroll could start (e.g., maxVal > 100 or a 1-1000 roll, or any 1..N > 1 where next roll matches)
     -- Also group standard /roll (e.g. 1-100) within 20 seconds
     if not cfg.showCustomRolls and not cfg.showDeathrolls then
         return
@@ -616,8 +710,9 @@ function RollEngine:OnChatMsgSystem(msg)
     end
     targetGroup.winner = best and best.player or nil
 
-    -- Also register as potential Deathroll seed if minVal == 1 and value > 1 and maxVal >= 20
-    if cfg.showDeathrolls and minVal == 1 and maxVal >= 20 and value > 1 then
+    -- A roll can open a Deathroll if it narrows the range (a roll of the full maximum gives the next
+    -- player nothing to answer: /roll 100 after a 100 is a group roll, not a duel)
+    if cfg.showDeathrolls and minVal == 1 and maxVal >= 20 and value > 1 and value < maxVal then
         local drSeed = {
             id = "dr_" .. tostring(now) .. "_" .. tostring(math.random(1000, 9999)),
             kind = "DEATHROLL",
@@ -645,16 +740,16 @@ function RollEngine:OnChatMsgSystem(msg)
     end
 
     if value == maxVal and maxVal >= 100 then
-        Addon:PlayRollSound("CRIT100")
+        Addon:PlayRollSound("CRIT100", isOwn)
     elseif value == 1 then
-        Addon:PlayRollSound("FAIL1")
+        Addon:PlayRollSound("FAIL1", isOwn)
     end
 
     if Addon.History then
         Addon.History:RecordCustomRollSession(targetGroup)
     end
     if cfg.showCustomRolls and Addon.RollStageUI then
-        local animVal = Addon:IsLocalPlayer(player) and value or nil
+        local animVal = isOwn and value or nil
         Addon.RollStageUI:ShowCard(targetGroup, animVal)
         Addon.RollStageUI:ScheduleAutoHide(targetGroup.id)
     end
@@ -671,7 +766,7 @@ function RollEngine:SimulateItemRoll()
     }
     local pick = sampleItems[((self.simCounter - 1) % #sampleItems) + 1]
     local me = Addon:GetPlayerName()
-    local _, myClass = UnitClass and UnitClass("player")
+    local myClass = Addon:GetUnitClassFile("player")
 
     local session = {
         id = "sim_item_" .. tostring(simID),
@@ -719,16 +814,7 @@ function RollEngine:SimulateItemRoll()
                 })
                 session.localRolled = true
             end
-            -- Pick highest NEED, else GREED, else DE
-            local prio = { NEED = 3, GREED = 2, DE = 1, PASS = 0 }
-            local best = nil
-            for _, p in ipairs(session.participants) do
-                if (prio[p.rollType] or 0) > 0 then
-                    if not best or (prio[p.rollType] > prio[best.rollType]) or (prio[p.rollType] == prio[best.rollType] and (p.rollValue or 0) > (best.rollValue or 0)) then
-                        best = p
-                    end
-                end
-            end
+            local best = FindBestParticipant(session)
             if best then
                 self:SettleItemSession(session, "WON", best.name, best.rollType, best.rollValue)
             else
@@ -741,12 +827,13 @@ end
 function RollEngine:SimulateCustomRoll()
     self.simCounter = self.simCounter + 1
     local me = Addon:GetPlayerName()
-    local _, myClass = UnitClass and UnitClass("player")
+    local myClass = Addon:GetUnitClassFile("player")
     local v1 = math.random(1, 100)
     local v2 = math.random(1, 100)
     local session = {
         id = "sim_custom_" .. tostring(Now()) .. "_" .. tostring(self.simCounter),
         kind = "CUSTOM",
+        isSimulated = true,
         minVal = 1,
         maxVal = 100,
         startedAt = Now(),
@@ -768,13 +855,14 @@ end
 function RollEngine:SimulateDeathroll()
     self.simCounter = self.simCounter + 1
     local me = Addon:GetPlayerName()
-    local _, myClass = UnitClass and UnitClass("player")
+    local myClass = Addon:GetUnitClassFile("player")
     local r1 = math.random(120, 650)
     local r2 = math.random(15, r1)
     local r3 = math.random(2, r2)
     local session = {
         id = "sim_dr_" .. tostring(Now()) .. "_" .. tostring(self.simCounter),
         kind = "DEATHROLL",
+        isSimulated = true,
         minVal = 1,
         maxVal = 1000,
         nextMax = 1,
@@ -812,8 +900,12 @@ if eventFrame then
     eventFrame:RegisterEvent("CHAT_MSG_SYSTEM")
     eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    -- Forever confirms disenchant rolls with their own event; Era has no such event
+    pcall(eventFrame.RegisterEvent, eventFrame, "CONFIRM_DISENCHANT_ROLL")
 
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
+        -- values the client hides from addons must never be compared or matched
+        arg1, arg2, arg3, arg4, arg5 = SafeRead(arg1), SafeRead(arg2), SafeRead(arg3), SafeRead(arg4), SafeRead(arg5)
         if event == "ADDON_LOADED" and arg1 == Addon.name then
             Addon:EnsureDB()
             InitPatterns()
@@ -827,6 +919,7 @@ if eventFrame then
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then Addon.History:OnZoneOrInstanceChanged() end
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
+            if Addon.RollStageUI then Addon.RollStageUI:SetCombatState(nil) end
         elseif event == "GROUP_ROSTER_UPDATE" then
             Addon:ApplyBlizzardRollFrameVisibility()
             if Addon.History then
@@ -842,17 +935,19 @@ if eventFrame then
             RollEngine:OnStartLootRoll(arg1, arg2)
         elseif event == "CANCEL_LOOT_ROLL" then
             RollEngine:OnCancelLootRoll(arg1)
-        elseif event == "CONFIRM_LOOT_ROLL" then
-            if Addon:GetConfig().autoConfirmBoP and ConfirmLootRoll then
-                ConfirmLootRoll(arg1, arg2)
-            end
+        elseif event == "CONFIRM_LOOT_ROLL" or event == "CONFIRM_DISENCHANT_ROLL" then
+            RollEngine:OnConfirmLootRoll(arg1, arg2)
         elseif event == "CHAT_MSG_LOOT" then
             RollEngine:OnChatMsgLoot(arg1)
         elseif event == "CHAT_MSG_SYSTEM" then
             RollEngine:OnChatMsgSystem(arg1)
         elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+            -- InCombatLockdown() still reports false while PLAYER_REGEN_DISABLED fires: take the state from the event
+            if Addon.History and event == "PLAYER_REGEN_DISABLED" then
+                Addon.History:OnCombatStart()
+            end
             if Addon.RollStageUI then
-                Addon.RollStageUI:UpdateCombatVisibility()
+                Addon.RollStageUI:SetCombatState(event == "PLAYER_REGEN_DISABLED")
             end
         end
     end)

@@ -8,6 +8,7 @@
 ## SavedVariables: ForeverRollDB
 
 Locales.lua
+Compat.lua
 Core.lua
 History.lua
 PartyTracker.lua

@@ -80,6 +80,7 @@ local DEFAULT_CONFIG = {
     soundOnWin = true,
     soundOnCrit100 = true,
     soundOnFail1 = true,
+    soundOwnOnly = true, -- 1s and 100s of other players stay silent
 
     -- Appearance & Animation
     theme = "MIDNIGHT",
@@ -138,9 +139,6 @@ function Addon:EnsureDB()
     end
     if type(ForeverRollDB.customRolls) ~= "table" then
         ForeverRollDB.customRolls = {}
-    end
-    if type(ForeverRollDB.stats) ~= "table" then
-        ForeverRollDB.stats = {}
     end
 
     CopyDefaults(ForeverRollDB.config, DEFAULT_CONFIG)
@@ -208,8 +206,7 @@ function Addon:IsLocalPlayer(name)
 end
 
 function Addon:GetPlayerName()
-    local name = UnitName and UnitName("player") or "Player"
-    return self:StripRealm(name)
+    return self:StripRealm(self:GetUnitNameSafe("player") or "Player")
 end
 
 function Addon:GetItemIDFromLink(itemLink)
@@ -218,26 +215,6 @@ function Addon:GetItemIDFromLink(itemLink)
     end
     local idStr = match(itemLink, "item:(%d+)")
     return idStr and tonumber(idStr) or nil
-end
-
-function Addon:GetQualityColor(quality)
-    local q = tonumber(quality) or 1
-    if GetItemQualityColor then
-        local r, g, b = GetItemQualityColor(q)
-        if r and g and b then
-            return r, g, b
-        end
-    end
-    local fallback = {
-        [0] = { 0.62, 0.62, 0.62 },
-        [1] = { 1.00, 1.00, 1.00 },
-        [2] = { 0.12, 1.00, 0.00 },
-        [3] = { 0.00, 0.44, 0.87 },
-        [4] = { 0.64, 0.21, 0.93 },
-        [5] = { 1.00, 0.50, 0.00 },
-    }
-    local c = fallback[q] or fallback[1]
-    return c[1], c[2], c[3]
 end
 
 function Addon:GetClassColorHex(classFile)
@@ -270,19 +247,23 @@ function Addon:FormatTimestamp(ts)
     return tostring(ts)
 end
 
-function Addon:PlayRollSound(kind)
+-- Only SOUNDKIT names that exist in both clients. isOwn: the roll belongs to the local player
+function Addon:PlayRollSound(kind, isOwn)
     local cfg = self:GetConfig()
     if not cfg.soundEnabled or not PlaySound then
+        return
+    end
+    if cfg.soundOwnOnly and (kind == "CRIT100" or kind == "FAIL1") and not isOwn then
         return
     end
     local sk = SOUNDKIT
     local soundID = nil
     if kind == "WIN" and cfg.soundOnWin then
-        soundID = (sk and (sk.UI_EPICLOOT_TOAST or sk.IG_QUEST_COMPLETE)) or 888
+        soundID = (sk and sk.UI_EPICLOOT_TOAST) or 31578
     elseif kind == "CRIT100" and cfg.soundOnCrit100 then
-        soundID = (sk and (sk.ACHIEVEMENT_MENU_OPEN or sk.LEVEL_UP)) or 888
+        soundID = (sk and sk.ACHIEVEMENT_MENU_OPEN) or 13832
     elseif kind == "FAIL1" and cfg.soundOnFail1 then
-        soundID = (sk and (sk.IG_QUEST_ABANDON or sk.RAID_WARNING)) or 8959
+        soundID = (sk and sk.IG_QUEST_LOG_ABANDON_QUEST) or 846
     elseif kind == "ROLL" then
         soundID = (sk and sk.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
     end
@@ -397,6 +378,63 @@ function Addon:HasBlizzardRollFrame(rollID)
     return false
 end
 
+-- open Blizzard roll frames and how many of them are currently muted by a card
+function Addon:CountBlizzardRollFrames()
+    local shown, muted = 0, 0
+    for i = 1, NUM_BLIZZARD_ROLL_FRAMES do
+        local frame = _G["GroupLootFrame" .. i]
+        if frame and frame:IsShown() then
+            shown = shown + 1
+            if mutedRollFrames[frame] then
+                muted = muted + 1
+            end
+        end
+    end
+    return shown, muted
+end
+
+local KNOWN_LOOT_ADDONS = { "FlareUI", "ElvUI", "XLoot", "XLootGroup" }
+
+local function IsAddonLoaded(name)
+    local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    if not isLoaded then
+        return false
+    end
+    return isLoaded(name) and true or false
+end
+
+local function PrintStatus()
+    local cfg = Addon:GetConfig()
+    local yes, no = Addon:L("STATUS_YES"), Addon:L("STATUS_NO")
+    local function yn(v) return v and yes or no end
+
+    local version, build, toc
+    if GetBuildInfo then
+        local v, b, _, t = GetBuildInfo()
+        version, build, toc = v, b, t
+    end
+    Addon:Print(Addon:L("STATUS_HEADER", Addon.version))
+    Addon:Print(Addon:L("STATUS_CLIENT", tostring(version or "?"), tostring(build or "?"), tostring(toc or "?")))
+    Addon:Print(Addon:L("STATUS_MODE", yn(cfg.enabled), yn(Addon:ShouldReplaceBlizzardRollFrames()), yn(cfg.showItemRolls), Addon:L("FILTER_" .. tostring(cfg.groupModeFilter))))
+
+    local open, covered, handed = 0, 0, 0
+    if Addon.RollEngine then
+        open, covered, handed = Addon.RollEngine:CountOpenRolls()
+    end
+    Addon:Print(Addon:L("STATUS_ROLLS", open, covered, handed))
+
+    local shown, muted = Addon:CountBlizzardRollFrames()
+    Addon:Print(Addon:L("STATUS_FRAMES", shown, muted))
+
+    local found = {}
+    for _, name in ipairs(KNOWN_LOOT_ADDONS) do
+        if IsAddonLoaded(name) then
+            tinsert(found, name)
+        end
+    end
+    Addon:Print(Addon:L("STATUS_ADDONS", #found > 0 and table.concat(found, ", ") or Addon:L("STATUS_NONE")))
+end
+
 local function HandleSlashCommand(rawMsg)
     local msg = strlower(strtrim(rawMsg or ""))
     if msg == "" or msg == "config" or msg == "options" or msg == "settings" then
@@ -429,6 +467,8 @@ local function HandleSlashCommand(rawMsg)
         if Addon.RollEngine then Addon.RollEngine:SimulateDeathroll() end
     elseif msg == "resetparty" or msg == "partyreset" then
         if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
+    elseif msg == "status" then
+        PrintStatus()
     else
         Addon:Print(Addon:L("HELP_HEADER"))
         Addon:Print(Addon:L("HELP_CONFIG"))
@@ -437,6 +477,8 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_TEST"))
         Addon:Print(Addon:L("HELP_RESET"))
         Addon:Print(Addon:L("HELP_RESETPARTY"))
+        Addon:Print(Addon:L("HELP_STATUS"))
+        Addon:Print(Addon:L("HELP_ALIASES"))
     end
 end
 

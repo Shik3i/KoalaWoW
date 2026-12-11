@@ -82,6 +82,10 @@ local function CreateRollActionButton(parent, labelText, colorRgb, tooltipKey, r
 
     btn:SetScript("OnClick", function(self)
         local card = self:GetParent()
+        -- a card that just slid into place under the mouse must not take a click meant for its neighbour
+        if card and RollStageUI:IsClickLocked(card) then
+            return
+        end
         if card and card.session and card.session.rollID then
             Addon.RollEngine:CastLootRoll(card.session.rollID, self.rollChoice)
         end
@@ -223,13 +227,43 @@ local function CreateCard(parent)
         card.lines[i] = fs
     end
 
-    -- Outcome banner
-    local outcomeText = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    outcomeText:SetJustifyH("LEFT")
-    outcomeText:SetWordWrap(false)
-    card.outcomeText = outcomeText
-
     return card
+end
+
+-- Winner first, then Need > Greed > Disenchant > Pass by roll. At most `limit` lines in total: when
+-- some are left out the last line is the "+N" summary and the local player always stays visible.
+local CHOICE_RANK = { NEED = 4, GREED = 3, DE = 2, PASS = 1 }
+local function SelectParticipantLines(participants, limit)
+    local sorted = {}
+    for i, p in ipairs(participants) do
+        sorted[i] = p
+    end
+    sort(sorted, function(a, b)
+        if (a.isWinner and 1 or 0) ~= (b.isWinner and 1 or 0) then
+            return a.isWinner and true or false
+        end
+        local ra, rb = CHOICE_RANK[a.rollType] or 0, CHOICE_RANK[b.rollType] or 0
+        if ra ~= rb then return ra > rb end
+        local va, vb = a.rollValue or 0, b.rollValue or 0
+        if va ~= vb then return va > vb end
+        return (a.name or "") < (b.name or "")
+    end)
+    if #sorted <= limit then
+        return sorted, 0
+    end
+    local shown = limit - 1
+    local result = {}
+    for i = 1, shown do
+        result[i] = sorted[i]
+    end
+    local mineIdx
+    for i, p in ipairs(sorted) do
+        if Addon:IsLocalPlayer(p.name) then mineIdx = i break end
+    end
+    if mineIdx and mineIdx > shown then
+        result[shown] = sorted[mineIdx]
+    end
+    return result, #sorted - shown
 end
 
 function RollStageUI:AcquireCard()
@@ -253,6 +287,8 @@ function RollStageUI:ReleaseCard(card)
     card.session = nil
     card.timerElapsed = nil
     card.lastShownSec = nil
+    card.slotOffset = nil
+    card.clickLockUntil = nil
     card:Hide()
 end
 
@@ -421,12 +457,14 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
             card.timerFill:Hide()
             card:SetScript("OnUpdate", nil)
             if session.outcome == "ALL_PASSED" then
-                card.subText:SetText("|cff94a3b8" .. Addon:L("ROLL_ALL_PASSED") .. "|r")
+                local guess = session.inferred and (" (" .. Addon:L("HIST_INFERRED") .. ")") or ""
+                card.subText:SetText("|cff94a3b8" .. Addon:L("ROLL_ALL_PASSED") .. guess .. "|r")
             elseif session.winner then
                 local wName = Addon:FormatPlayerName(session.winner, session.winnerClass)
                 local reason = GetRollLabel(session.winType)
                 local prefixColor = isMyWin and "|cff34d399" or "|cffcbd5e1"
-                card.subText:SetText(prefixColor .. Addon:L("ROLL_WON_BY", wName, reason) .. "|r")
+                local guess = session.inferred and (" |cff94a3b8(" .. Addon:L("HIST_INFERRED") .. ")|r") or ""
+                card.subText:SetText(prefixColor .. Addon:L("ROLL_WON_BY", wName, reason) .. "|r" .. guess)
             end
         else
             card.timerBg:Show()
@@ -511,8 +549,8 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         local anchorPrev = showButtons and card.btnNeed or card.iconBtn
         local lineCount = 0
         if cfg.showParticipantList and #(session.participants or {}) > 0 then
-            for i, p in ipairs(session.participants) do
-                if i > 5 then break end
+            local shown, hidden = SelectParticipantLines(session.participants, 5)
+            for i, p in ipairs(shown) do
                 lineCount = i
                 local fs = card.lines[i]
                 fs:ClearAllPoints()
@@ -528,11 +566,19 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
                 fs:SetText(Addon:FormatPlayerName(p.name, p.classFile) .. " - " .. tagColor .. GetRollLabel(p.rollType) .. valStr .. "|r" .. winBadge)
                 fs:Show()
             end
+            if hidden > 0 then
+                lineCount = lineCount + 1
+                local fs = card.lines[lineCount]
+                fs:ClearAllPoints()
+                fs:SetPoint("TOPLEFT", card.lines[lineCount - 1], "BOTTOMLEFT", 0, -2)
+                fs:SetPoint("RIGHT", card, "RIGHT", -72, 0)
+                fs:SetText("|cff94a3b8" .. Addon:L("ROLL_MORE_PARTICIPANTS", hidden) .. "|r")
+                fs:Show()
+            end
         end
         for i = lineCount + 1, 5 do
             card.lines[i]:Hide()
         end
-        card.outcomeText:Hide()
 
         local baseH = showButtons and 84 or 62
         local listH = lineCount > 0 and (lineCount * 14 + 8) or 0
@@ -555,7 +601,9 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
 
         if session.kind == "DEATHROLL" then
             card.titleText:SetText("|cfff87171" .. Addon:L("ROLL_DEATHROLL") .. "|r (" .. tostring(session.minVal) .. "-" .. tostring(session.maxVal) .. ")")
-            if session.finished and session.loser then
+            if session.aborted then
+                card.subText:SetText("|cff94a3b8" .. Addon:L("ROLL_DEATHROLL_ABORTED") .. "|r")
+            elseif session.finished and session.loser then
                 card.subText:SetText("|cfffca5a5" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(session.loser)) .. "|r")
             else
                 card.subText:SetText("|cfffbbf24" .. Addon:L("ROLL_NEXT_LIMIT", session.nextMax or session.maxVal) .. "|r")
@@ -617,7 +665,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
             fs:SetPoint("RIGHT", card, "RIGHT", -84, 0)
             local badge = ""
             if session.kind == "DEATHROLL" and r.value == 1 then
-                badge = " |cfff87171[BOOM]|r"
+                badge = " |cfff87171[" .. Addon:L("ROLL_BOOM") .. "]|r"
             elseif session.kind == "CUSTOM" and session.winner == r.player then
                 badge = " |cff34d399[" .. Addon:L("ROLL_WINNER") .. "]|r"
             end
@@ -627,7 +675,6 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         for i = lineIdx + 1, 5 do
             card.lines[i]:Hide()
         end
-        card.outcomeText:Hide()
 
         card:SetSize(width, max(78, 52 + lineIdx * 14 + (compact and 0 or 8)))
     end
@@ -678,29 +725,81 @@ function RollStageUI:UpdateCard(session, animateRollValue)
     end
 end
 
+local CLICK_LOCK_SECONDS = 0.25
+local STAGE_CHECK_INTERVAL = 0.2
+
+function RollStageUI:IsClickLocked(card)
+    return card and card.clickLockUntil ~= nil and GetTime() < card.clickLockUntil
+end
+
+-- the mouse is on the stage (anchor or any card): cards must not move away from it
+function RollStageUI:IsMouseOnStage()
+    local function over(frame)
+        return frame and frame.IsMouseOver and frame:IsMouseOver() and frame:IsShown()
+    end
+    if over(self.anchor) then
+        return true
+    end
+    for _, card in ipairs(self.activeCards) do
+        if over(card) then
+            return true
+        end
+    end
+    return false
+end
+
+-- waits for the mouse to leave the stage, then closes the gaps; no closure, removes itself when done
+local function StageOnUpdate(anchor, elapsed)
+    anchor.idle = (anchor.idle or 0) + elapsed
+    if anchor.idle < STAGE_CHECK_INTERVAL then
+        return
+    end
+    anchor.idle = 0
+    if not RollStageUI:IsMouseOnStage() then
+        RollStageUI:ReflowCards()
+    end
+end
+
+-- Every card hangs on the anchor at its own offset. Normally the stack is compact. While the mouse is
+-- on the stage placed cards keep their slot (never move up) and new cards are appended below them.
 function RollStageUI:ReflowCards()
     if not self.anchor then return end
     local cfg = Addon:GetConfig()
-    local dir = cfg.growDirection or "DOWN"
+    local up = (cfg.growDirection or "DOWN") == "UP"
     local gap = cfg.compactMode and 4 or 8
-    local prev = self.anchor
+    local paused = self:IsMouseOnStage()
+    local compactCursor, cursor = 0, 0
+    local deferred = false
+    local now = GetTime()
 
-    for i, card in ipairs(self.activeCards) do
-        card:ClearAllPoints()
-        if i == 1 then
-            if dir == "UP" then
-                card:SetPoint("BOTTOMLEFT", self.anchor, "TOPLEFT", 0, gap)
-            else
-                card:SetPoint("TOPLEFT", self.anchor, "BOTTOMLEFT", 0, -gap)
-            end
-        else
-            if dir == "UP" then
-                card:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, gap)
-            else
-                card:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -gap)
-            end
+    for _, card in ipairs(self.activeCards) do
+        local h = card:GetHeight() or 0
+        local offset = cursor
+        if paused and card.slotOffset and card.slotOffset > cursor then
+            offset = card.slotOffset
         end
-        prev = card
+        if offset ~= compactCursor then
+            deferred = true
+        end
+        if card.slotOffset and card.slotOffset ~= offset and card:IsShown() then
+            card.clickLockUntil = now + CLICK_LOCK_SECONDS
+        end
+        card.slotOffset = offset
+        card:ClearAllPoints()
+        if up then
+            card:SetPoint("BOTTOMLEFT", self.anchor, "TOPLEFT", 0, gap + offset)
+        else
+            card:SetPoint("TOPLEFT", self.anchor, "BOTTOMLEFT", 0, -gap - offset)
+        end
+        cursor = offset + h + gap
+        compactCursor = compactCursor + h + gap
+    end
+
+    if deferred then
+        self.anchor:SetScript("OnUpdate", StageOnUpdate)
+    else
+        self.anchor:SetScript("OnUpdate", nil)
+        self.anchor.idle = nil
     end
 end
 
@@ -764,11 +863,21 @@ function RollStageUI:NudgePosition(dx, dy)
     self:ApplyLayout()
 end
 
+-- PLAYER_REGEN_DISABLED fires while InCombatLockdown() still reports false, so the events set the state
+function RollStageUI:SetCombatState(inCombat)
+    self.inCombat = inCombat
+    self:UpdateCombatVisibility()
+end
+
 function RollStageUI:UpdateCombatVisibility()
     if not self.anchor then return end
     local cfg = Addon:GetConfig()
+    local inCombat = self.inCombat
+    if inCombat == nil then
+        inCombat = InCombatLockdown and InCombatLockdown() or false
+    end
     -- Never hide the stage while a roll still needs the player's choice
-    if cfg.hideInCombat and InCombatLockdown and InCombatLockdown() and not self:HasPendingChoiceCard() then
+    if cfg.hideInCombat and inCombat and not self:HasPendingChoiceCard() then
         self.anchor:Hide()
     else
         self.anchor:Show()

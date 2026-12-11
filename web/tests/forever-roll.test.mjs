@@ -73,7 +73,9 @@ test("ForeverRoll audit fixes: cross-version APIs, zero-GC handlers, simulator r
 
   const rollEngine = fs.readFileSync(path.join(addonDir, "RollEngine.lua"), "utf8");
   assert.match(rollEngine, /self\.activeItemRolls\[simID\]\s*=\s*session/, "SimulateItemRoll must register session in activeItemRolls");
-  assert.match(rollEngine, /num\s*>=\s*1\s+and\s+num\s*<=\s*100/, "RollEngine must guard loot roll values to 1..100 against lootHistory IDs");
+  // adapted for B1: the parser no longer range-checks numbers, it reads the |HlootHistory:%d| id by its role and never as a roll
+  assert.match(rollEngine, /idPos/, "RollEngine must separate the lootHistory id from the roll value");
+  assert.match(rollEngine, /cap\.lootID\s*=/, "RollEngine must keep the lootHistory id out of the roll value");
   assert.match(rollEngine, /function RollEngine:OnCancelLootRoll[\s\S]*?localRolled\s*=\s*true/, "OnCancelLootRoll must only mark localRolled and never settle ALL_PASSED immediately");
 
   const stageUI = fs.readFileSync(path.join(addonDir, "RollStageUI.lua"), "utf8");

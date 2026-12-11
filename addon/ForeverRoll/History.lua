@@ -33,16 +33,15 @@ function History:UpdateRunRoster(run)
                 unit = "player"
             end
             if UnitExists and UnitExists(unit) then
-                local name = UnitName(unit)
-                local _, classFile = UnitClass(unit)
+                local name = Addon:GetUnitNameSafe(unit)
                 if name then
-                    roster[Addon:NormalizePlayerKey(name)] = classFile or "WARRIOR"
+                    roster[Addon:NormalizePlayerKey(name)] = Addon:GetUnitClassFile(unit) or "WARRIOR"
                 end
             end
         end
     end
     local pName = Addon:GetPlayerName()
-    local _, pClass = UnitClass and UnitClass("player")
+    local pClass = Addon:GetUnitClassFile("player")
     local pKey = Addon:NormalizePlayerKey(pName)
     if pKey ~= "" and not roster[pKey] then
         roster[pKey] = pClass or "WARRIOR"
@@ -125,12 +124,35 @@ function History:OnZoneOrInstanceChanged()
     self:EnsureActiveRun()
 end
 
+-- Only a kill names the boss, and only for a few minutes or until the next fight starts
+local BOSS_MEMORY_SECONDS = 180
+
 function History:OnEncounterEnd(encounterName, success)
+    if not success then
+        return
+    end
     local run = self:EnsureActiveRun()
-    if run and encounterName and encounterName ~= "" then
+    if run and type(encounterName) == "string" and encounterName ~= "" then
         run.lastBoss = encounterName
+        run.lastBossAt = Now()
         run.updatedAt = Now()
     end
+end
+
+function History:OnCombatStart()
+    local run = self:FindRunById(self.activeRunId)
+    if run then
+        run.lastBoss = nil
+        run.lastBossAt = nil
+    end
+end
+
+function History:GetCurrentBoss()
+    local run = self:FindRunById(self.activeRunId)
+    if run and run.lastBoss and (Now() - (run.lastBossAt or 0)) <= BOSS_MEMORY_SECONDS then
+        return run.lastBoss
+    end
+    return nil
 end
 
 function History:FindClassInActiveRun(playerName)
@@ -139,18 +161,17 @@ function History:FindClassInActiveRun(playerName)
     if run and run.roster and key ~= "" and run.roster[key] then
         return run.roster[key]
     end
-    if Addon:IsLocalPlayer(playerName) and UnitClass then
-        local _, cf = UnitClass("player")
-        return cf
+    if Addon:IsLocalPlayer(playerName) then
+        return Addon:GetUnitClassFile("player")
     end
     return nil
 end
 
+-- Stores the result of an item roll; a later correction of the same roll updates its entry in place
 function History:RecordItemRoll(session)
-    if not session or not session.itemLink then
+    if not session or not session.itemLink or session.isSimulated then
         return
     end
-    local run = self:EnsureActiveRun()
     local participantsCopy = {}
     for _, p in ipairs(session.participants or {}) do
         tinsert(participantsCopy, {
@@ -162,16 +183,17 @@ function History:RecordItemRoll(session)
         })
     end
 
-    local entry = {
+    local fresh = {
         id = session.id or tostring(Now()) .. "_" .. tostring(session.itemID or 0),
         timestamp = session.settledAt or session.startedAt or Now(),
-        boss = session.boss or run.lastBoss,
+        boss = session.boss,
         itemLink = session.itemLink,
         itemName = session.itemName or session.itemLink,
         itemID = session.itemID or Addon:GetItemIDFromLink(session.itemLink),
         texture = session.texture,
         quality = session.quality or 1,
         outcome = session.outcome or "WON", -- WON | ALL_PASSED | CANCELLED
+        inferred = session.inferred and true or nil, -- guessed after the roll timer, not read from a result line
         winner = session.winner,
         winnerClass = session.winnerClass or (session.winner and self:FindClassInActiveRun(session.winner)) or nil,
         winType = session.winType,
@@ -179,8 +201,21 @@ function History:RecordItemRoll(session)
         participants = participantsCopy,
     }
 
-    tinsert(run.items, 1, entry)
-    run.updatedAt = Now()
+    local entry = session.historyEntry
+    if entry then
+        for key in pairs(entry) do
+            entry[key] = nil
+        end
+        for key, value in pairs(fresh) do
+            entry[key] = value
+        end
+    else
+        local run = self:EnsureActiveRun()
+        entry = fresh
+        session.historyEntry = entry
+        tinsert(run.items, 1, entry)
+        run.updatedAt = Now()
+    end
 
     if session.winner then
         self.recentWonLinks[session.itemLink] = Now()
@@ -191,20 +226,21 @@ function History:RecordItemRoll(session)
     end
 end
 
+-- returns true when the item was saved (the party counters follow that)
 function History:RecordDirectLoot(playerName, itemLink, itemName, quality, texture, count)
     local cfg = Addon:GetConfig()
     if not cfg.trackDirectLoot then
-        return
+        return false
     end
     if (quality or 1) < (cfg.minDirectLootQuality or 2) then
-        return
+        return false
     end
 
     -- Deduplicate against recently won rolled items (within 15s)
     local now = Now()
     local wonAt = self.recentWonLinks[itemLink]
     if wonAt and (now - wonAt) < 15 then
-        return
+        return false
     end
 
     local run = self:EnsureActiveRun()
@@ -212,7 +248,7 @@ function History:RecordDirectLoot(playerName, itemLink, itemName, quality, textu
     local entry = {
         id = "direct_" .. tostring(now) .. "_" .. tostring(Addon:GetItemIDFromLink(itemLink) or 0),
         timestamp = now,
-        boss = run.lastBoss,
+        boss = self:GetCurrentBoss(),
         itemLink = itemLink,
         itemName = itemName or itemLink,
         itemID = Addon:GetItemIDFromLink(itemLink),
@@ -233,10 +269,11 @@ function History:RecordDirectLoot(playerName, itemLink, itemName, quality, textu
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then
         Addon.HistoryUI:Refresh()
     end
+    return true
 end
 
 function History:RecordCustomRollSession(session)
-    if not session then
+    if not session or session.isSimulated then
         return
     end
     Addon:EnsureDB()
@@ -259,6 +296,7 @@ function History:RecordCustomRollSession(session)
             existing.winner = session.winner
             existing.loser = session.loser
             existing.finished = session.finished
+            existing.aborted = session.aborted
             if Addon.HistoryUI and Addon.HistoryUI.Refresh then
                 Addon.HistoryUI:Refresh()
             end
@@ -276,6 +314,7 @@ function History:RecordCustomRollSession(session)
         winner = session.winner,
         loser = session.loser,
         finished = session.finished and true or false,
+        aborted = session.aborted and true or nil,
         rolls = {},
     }
     for _, r in ipairs(session.rolls or {}) do
@@ -351,13 +390,18 @@ function History:GetStats()
         end
     end
 
+    -- the opening roll of a Deathroll is stored in its /roll group and in the chain: count each roll once
+    local seenRolls = {}
     for _, cr in ipairs(ForeverRollDB.customRolls) do
         if cr.kind == "DEATHROLL" and cr.finished then
             if Addon:IsLocalPlayer(cr.winner) then drWins = drWins + 1 end
             if Addon:IsLocalPlayer(cr.loser) then drLosses = drLosses + 1 end
         end
         for _, r in ipairs(cr.rolls or {}) do
-            if Addon:IsLocalPlayer(r.player) and r.value then
+            local rollKey = tostring(r.player) .. "|" .. tostring(r.timestamp) .. "|" .. tostring(r.value) .. "|" .. tostring(r.minVal) .. "-" .. tostring(r.maxVal)
+            local isNew = not seenRolls[rollKey]
+            seenRolls[rollKey] = true
+            if isNew and Addon:IsLocalPlayer(r.player) and r.value then
                 if r.minVal == 1 and r.maxVal == 100 then
                     rollSum = rollSum + r.value
                     rollCount = rollCount + 1

@@ -55,6 +55,8 @@ end
 function ConfigUI:Refresh()
     if not self.frame then return end
     local cfg = Addon:GetConfig()
+    -- SetValue fires OnValueChanged, which must not write the step-snapped value back into the config
+    self.refreshing = true
     for _, ctrl in ipairs(self.controls) do
         if ctrl.kind == "CHECK" then
             ctrl.widget:SetChecked(cfg[ctrl.key] and true or false)
@@ -68,6 +70,7 @@ function ConfigUI:Refresh()
             ctrl.valueText:SetText(ctrl.formatter and ctrl.formatter(val) or tostring(val))
         end
     end
+    self.refreshing = false
 end
 
 function ConfigUI:RefreshLocale()
@@ -197,6 +200,9 @@ local function AddSlider(parent, x, y, width, labelKey, configKey, minVal, maxVa
     sl:SetThumbTexture(thumb)
 
     sl:SetScript("OnValueChanged", function(_, value)
+        if ConfigUI.refreshing then
+            return
+        end
         local rounded = math.floor((value / step) + 0.5) * step
         local cfg = Addon:GetConfig()
         cfg[configKey] = rounded
@@ -318,7 +324,7 @@ function ConfigUI:Initialize()
     end)
 
     AddSlider(p1, 0, -290, 240, "CFG_AUTOHIDE_SEC", "autoHideSeconds", 0, 60, 2, function(v)
-        return v == 0 and "Off" or (tostring(v) .. "s")
+        return v == 0 and Addon:L("CFG_VALUE_OFF") or (tostring(v) .. "s")
     end)
     AddSlider(p1, 260, -290, 240, "CFG_DEATHROLL_TIMEOUT", "deathrollTimeoutSec", 30, 300, 15, function(v)
         return tostring(v) .. "s"
@@ -330,6 +336,7 @@ function ConfigUI:Initialize()
     AddCheckbox(p1, 270, -46, "CFG_SOUND_WIN", "soundOnWin")
     AddCheckbox(p1, 270, -70, "CFG_SOUND_CRIT100", "soundOnCrit100")
     AddCheckbox(p1, 270, -94, "CFG_SOUND_FAIL1", "soundOnFail1")
+    AddCheckbox(p1, 270, -118, "CFG_SOUND_OWN_ONLY", "soundOwnOnly", "CFG_SOUND_OWN_ONLY_TT")
 
     -- TAB 2: Appearance
     local p2 = self.panels[2]
