@@ -27,6 +27,7 @@ local LOCALES = {
 
         -- Buttons & tooltips
         BTN_NEED_TT = "Roll Need on this item",
+        CHOSEN_BY = "%s already chosen by: %s",
         BTN_GREED_TT = "Roll Greed on this item",
         BTN_DE_TT = "Roll Disenchant on this item",
         BTN_PASS_TT = "Pass on this item",
@@ -468,6 +469,7 @@ local LOCALES = {
         CFG_BADGE_STYLE = "Party counter",
         CFG_BADGE_STYLE_TT = "What the small counter next to the party frames shows. Percentages are always in its tooltip once there are 5 rolls.",
         BADGE_WINS_ROLLS = "Wins + rolls",
+        BADGE_WINS_ROLLS_SHORT = "Wins + rolls (numbers only)",
         BADGE_WINS = "Wins only",
         BADGE_PERCENT = "Percentages",
         BADGE_LETTER_NEED = "N",
@@ -1084,6 +1086,7 @@ local LOCALES = {
 
         -- Buttons & tooltips
         BTN_NEED_TT = "Bedarf auf diesen Gegenstand würfeln",
+        CHOSEN_BY = "Schon %s gewählt: %s",
         BTN_GREED_TT = "Gier auf diesen Gegenstand würfeln",
         BTN_DE_TT = "Entzaubern auf diesen Gegenstand würfeln",
         BTN_PASS_TT = "Auf diesen Gegenstand verzichten",
@@ -1525,6 +1528,7 @@ local LOCALES = {
         CFG_BADGE_STYLE = "Gruppen-Zähler",
         CFG_BADGE_STYLE_TT = "Was der kleine Zähler neben den Gruppenfenstern zeigt. Prozente stehen im Tooltip, sobald es 5 Würfe gibt.",
         BADGE_WINS_ROLLS = "Siege + Würfe",
+        BADGE_WINS_ROLLS_SHORT = "Siege + Würfe (nur Zahlen)",
         BADGE_WINS = "Nur Siege",
         BADGE_PERCENT = "Prozente",
         BADGE_LETTER_NEED = "B",

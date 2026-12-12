@@ -496,6 +496,9 @@ function PartyTracker:BadgeLabel(stats, style)
             Addon:L("BADGE_LETTER_PASS"), Pct(stats.pass, tot))
     elseif style == "WINS" then
         return format("%s |cff34d399%d|r", BADGE_ICON, stats.wins)
+    elseif style == "WINS_ROLLS_SHORT" then
+        -- the same numbers without the word: a narrower badge
+        return format("%s |cff34d399%d|r |cff94a3b8·|r %d", BADGE_ICON, stats.wins, stats.totalChoices)
     end
     return format("%s |cff34d399%d|r |cff94a3b8·|r %s", BADGE_ICON, stats.wins, Addon:L("BADGE_ROLLS", stats.totalChoices))
 end

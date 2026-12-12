@@ -90,6 +90,7 @@ local function NeedsSecondClick(session)
 end
 
 local FitLabel -- defined with the layout code below
+local CHOICE_OF_BUTTON = { [1] = "NEED", [2] = "GREED", [3] = "DE", [0] = "PASS" } -- a button's rollChoice
 local MarkPass -- F3, defined with the layout code below
 
 function RollStageUI:Disarm()
@@ -137,6 +138,11 @@ local function CreateRollActionButton(parent, labelText, colorRgb, tooltipKey, r
         if GameTooltip and GameTooltip.SetOwner then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(Addon:L(self.labelKey or "ROLL_NEED"), self.baseColor[1], self.baseColor[2], self.baseColor[3])
+            local owner = self:GetParent()
+            local chosen = owner and RollStageUI.OthersChose(owner.session, CHOICE_OF_BUTTON[self.rollChoice]) or nil
+            if chosen and #chosen > 0 then
+                GameTooltip:AddLine(Addon:L("CHOSEN_BY", Addon:L(self.labelKey or "ROLL_NEED"), table.concat(chosen, ", ")), 0.98, 0.75, 0.14, true)
+            end
             if self:IsEnabled() then
                 GameTooltip:AddLine(Addon:L(self.tooltipKey), 0.9, 0.92, 0.96, true)
             else
@@ -1199,26 +1205,48 @@ local function VisibleButtons(card)
     return list
 end
 
+-- the other players who chose Need, Greed, Disenchant or Pass while the own choice is still open (from the chat
+-- lines and the loot history, as far as the client tells them before the roll ends)
+function RollStageUI.OthersChose(session, rollType)
+    if type(session) ~= "table" or session.kind ~= "ITEM" or session.settled or not rollType then return nil end
+    local names = {}
+    for _, p in ipairs(session.participants or {}) do
+        if p.rollType == rollType and p.name and not Addon:IsLocalPlayer(p.name) then
+            names[#names + 1] = Addon:StripRealm(p.name)
+        end
+    end
+    return names
+end
+
 -- the label of a button for the width it has: the full word, or its first letters with a dot (the tooltip
--- always has the full word). UTF-8 safe, never below two characters.
+-- always has the full word). UTF-8 safe, never below two characters. Each button carries the number of players
+-- who already chose it, so it is seen before the own click.
 FitLabel = function(card, btn, w)
     local label
-    if RollStageUI.armedCard == card and btn == card.btnNeed then
+    local armed = RollStageUI.armedCard == card and btn == card.btnNeed
+    if armed then
         label = Addon:L("BTN_NEED_SURE")
     else
         label = Addon:L(btn.labelKey or "ROLL_NEED")
     end
+    local badge, count = "", 0
+    if not armed then
+        local others = RollStageUI.OthersChose(card.session, CHOICE_OF_BUTTON[btn.rollChoice])
+        count = others and #others or 0
+        if count > 0 then badge = " |cfffbbf24" .. count .. "|r" end
+    end
+    btn.choiceCount = count
     local chars = {}
     for ch in label:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
     local text = label
     local keep = #chars
-    btn.text:SetText(text)
+    btn.text:SetText(text .. badge)
     while keep > 1 and btn.text:GetStringWidth() + 8 > w do
         keep = keep - 1
         text = table.concat(chars, "", 1, keep) .. "."
-        btn.text:SetText(text)
+        btn.text:SetText(text .. badge)
     end
-    if RollStageUI.armedCard == card and btn == card.btnNeed then
+    if armed then
         btn.text:SetText("|cfffbbf24" .. text .. "|r")
     end
 end
