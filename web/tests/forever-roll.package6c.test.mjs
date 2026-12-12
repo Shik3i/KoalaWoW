@@ -604,7 +604,7 @@ matrix("6c/15: old SavedVariables: the window shows them and changes nothing it 
     CK("theme shown", Ctl("theme").widget:GetText():find(ADDON:L("THEME_ARCANE"), 1, true) ~= nil, true)
     CK("context shown", Ctl("contextModes.WORLD").widget:GetText():find(ADDON:L("CTX_MODE_OFF"), 1, true) ~= nil, true)
     CK("sound choice shown", Ctl("soundChoices.WIN").widget:GetText():find(ADDON:L("SNDCHOICE_COIN"), 1, true) ~= nil, true)
-    CK("a new default is filled in", Ctl("badgeStyle").widget:GetText():find(ADDON:L("BADGE_WINS_ROLLS"), 1, true) ~= nil, true)
+    CK("a new default is filled in", Ctl("badgeStyle").widget:GetText():find(ADDON:L("BADGE_WINS_ROLLS_SHORT"), 1, true) ~= nil, true)
     for i = 1, #C.cats do C:SelectCategory(i) end
     C:Search("sound") C:Search("")
     CK("unknown field kept", ForeverRollDB.config.futureThing, 5)

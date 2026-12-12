@@ -71,6 +71,25 @@ matrix("party counter: wins and rolls as numbers only, without the word", (env) 
     CK("short has no word", short:find(ADDON:L("BADGE_ROLLS", 12), 1, true), nil)
     CK("shorter", #short < #long, true)
     CK("named in the options", ADDON:L("BADGE_WINS_ROLLS_SHORT") ~= "BADGE_WINS_ROLLS_SHORT", true)
+    CK("the default", ADDON.DEFAULT_CONFIG.badgeStyle, "WINS_ROLLS_SHORT")
+    CK("this config", ADDON:GetConfig().badgeStyle, "WINS_ROLLS_SHORT")
+  `);
+  noFails(env);
+});
+
+matrix("party counter: the old default turns into the short one once; a later choice of the word stays", (env) => {
+  env.login();
+  env.run(`
+    local c = ForeverRollDB.config
+    c.badgeStyle = "WINS_ROLLS" c.badgeShortMigrated = nil
+    ADDON.cfgDB = nil ADDON:EnsureDB()
+    CK("turned into the short one", c.badgeStyle, "WINS_ROLLS_SHORT")
+    c.badgeStyle = "WINS_ROLLS"
+    ADDON.cfgDB = nil ADDON:EnsureDB()
+    CK("the word chosen again stays", c.badgeStyle, "WINS_ROLLS")
+    c.badgeStyle = "PERCENT" c.badgeShortMigrated = nil
+    ADDON.cfgDB = nil ADDON:EnsureDB()
+    CK("another style stays", c.badgeStyle, "PERCENT")
   `);
   noFails(env);
 });

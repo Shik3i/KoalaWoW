@@ -455,7 +455,8 @@ matrix("6a/7: own balance: alone, in a party and in a raid next to the player fr
     Group(4) CK("party: badge stays", BadgeOn(PF), true)
     Win(PNAME)
     local t = Plain(Badge().text._t)
-    CK("one win and one roll: " .. t, t:find("1", 1, true) ~= nil and t:find(ADDON:L("BADGE_ROLLS", 1), 1, true) ~= nil, true)
+    CK("one win and one roll: " .. t, t:find("1 · 1", 1, true) ~= nil, true)
+    CK("by default without the word", t:find(ADDON:L("BADGE_ROLLS", 1), 1, true), nil)
     Raid(10)
     CK("raid: the own badge stays", BadgeOn(PF), true)
     CK("raid: the party badges stay away", Badge("party1"):IsShown(), false)
@@ -464,6 +465,8 @@ matrix("6a/7: own balance: alone, in a party and in a raid next to the player fr
     CK("left the group: still there", BadgeOn(PF), true)
     CK("and the session is kept to read", Plain(Badge().text._t) == t, true)
     -- styles
+    Cfg().badgeStyle = "WINS_ROLLS" ADDON.PartyTracker:RefreshAll()
+    CK("style WINS_ROLLS has the word", Plain(Badge().text._t):find(ADDON:L("BADGE_ROLLS", 1), 1, true) ~= nil, true)
     Cfg().badgeStyle = "WINS" ADDON.PartyTracker:RefreshAll()
     CK("style WINS has no rolls", Plain(Badge().text._t):find(ADDON:L("BADGE_ROLLS", 1), 1, true), nil)
     Cfg().badgeStyle = "PERCENT" ADDON.PartyTracker:RefreshAll()

@@ -180,7 +180,7 @@ local DEFAULT_CONFIG = {
     ownBalancePoint = nil,    -- 6a: where the free badge stands when no unit frame is found (placed in Edit Mode / after /fr move)
     raidTooltip = true,       -- 6a: "ForeverRoll: <counter>" in the tooltip of a raid member
     partyTooltip = false,     -- 6a: the same in the tooltip of a party member
-    badgeStyle = "WINS_ROLLS", -- WINS_ROLLS | WINS_ROLLS_SHORT | WINS | PERCENT
+    badgeStyle = "WINS_ROLLS_SHORT", -- WINS_ROLLS_SHORT | WINS_ROLLS | WINS | PERCENT
     partyCounterSide = "RIGHT", -- RIGHT | LEFT
     partyCounterOffsetX = 6,
     partyCounterOffsetY = 0,
@@ -364,6 +364,11 @@ function Addon:EnsureDB()
             if c.groupModeFilter == "INSTANCE" then
                 c.contextModes.WORLD = "OFF" -- as before: no cards, no tracking, Blizzard's frames work
             end
+        end
+        -- the party counter lost the word "rolls" by default: the old default turns into the new one, once
+        if not c.badgeShortMigrated then
+            c.badgeShortMigrated = true
+            if c.badgeStyle == "WINS_ROLLS" then c.badgeStyle = "WINS_ROLLS_SHORT" end
         end
     end
     self.activeCfg = cfg
