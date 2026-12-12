@@ -11,6 +11,7 @@ local RollStageUI = {
     activeCards = {}, -- ordered list of visible card frames
     hideTimers = {},  -- [sessionId] = token
     minimapBtn = nil,
+    queuedMini = {},  -- [sessionId] = true: a waiting roll shown as a mini row under the action field
 }
 Addon.RollStageUI = RollStageUI
 
@@ -318,25 +319,31 @@ local function InDragZone(card)
 end
 
 local function StartStageDrag(card)
-    local anchor = RollStageUI.anchor
+    local anchor = RollStageUI:AnchorOf(card)
     local ok = anchor and not Addon:GetConfig().stageLocked
         and ((IsAltKeyDown and IsAltKeyDown()) or InDragZone(card))
     downCard, downX, downY = nil, nil, nil
     if ok then
         anchor.dragging = true
         anchor.dragCard = card
+        RollStageUI.dragAnchor = anchor
         anchor:StartMoving()
     end
 end
 
 local function StopStageDrag()
-    local anchor = RollStageUI.anchor
+    local anchor = RollStageUI.dragAnchor
     downCard, downX, downY = nil, nil, nil
     if anchor and anchor.dragging then
         anchor.dragging, anchor.dragCard = nil, nil
+        RollStageUI.dragAnchor = nil
         anchor:StopMovingOrSizing()
         RollStageUI.dragEndedAt = GetTime()
-        RollStageUI:SaveStagePosition()
+        if anchor == RollStageUI.actionAnchor then
+            RollStageUI:SaveActionPosition()
+        else
+            RollStageUI:SaveStagePosition()
+        end
     end
 end
 
@@ -372,7 +379,9 @@ local function CardMouseUp(self, button)
     local s = self.session
     downCard, downX, downY = nil, nil, nil
     if button ~= "LeftButton" or not s or Locked(self) or JustDragged() then return end
-    if s.minimized and not s.settled then
+    if RollStageUI.queuedMini[s.id] and not s.settled then
+        RollStageUI:BringToFront(s.id)
+    elseif s.minimized and not s.settled then
         RollStageUI:ExpandCard(s.id)
     elseif s.kind == "ITEM" and s.settled and IsShiftKeyDown and IsShiftKeyDown() then
         RollStageUI:InsertResultIntoChat(s)
@@ -748,7 +757,14 @@ function RollStageUI:ReleaseCard(card)
     if not card then return end
     if self.armedCard == card then self.armedCard = nil end
     -- a hidden card gets no OnDragStop: without this the stage would stick to the cursor
-    if self.anchor and self.anchor.dragCard == card then StopStageDrag() end
+    local held = self.dragAnchor
+    if held and held.dragCard == card then StopStageDrag() end
+    if card.queuedState or card.queueBadge then
+        card.queuedState = nil
+        if card.queueBadge then card.queueBadge:Hide() end
+        if self.frontCard == card then self.frontCard = nil end
+    end
+    if card.session then self.queuedMini[card.session.id] = nil end
     card.fadingOut = false
     if card.fadeOut and card.fadeOut:IsPlaying() then card.fadeOut:Stop() end
     if card.fadeIn and card.fadeIn:IsPlaying() then card.fadeIn:Stop() end
@@ -857,6 +873,7 @@ end
 
 function RollStageUI:OffersRollButtons(sessionId)
     local card = self:FindActiveCard(sessionId)
+    if card and card.queuedState and IsAwaitingLocalChoice(card) then return true end -- waits in the action field
     return card and self.anchor:IsShown() and card:IsShown() and card.btnPass:IsShown() and true or false
 end
 
@@ -1103,7 +1120,7 @@ function RollStageUI:BuildCardModel(session)
     m.myRoll = mine and mine.rollValue or nil
     m.myRollType = mine and mine.rollType or nil
     m.settled = session.settled and true or false
-    m.minimized = session.minimized and not session.settled and not session.localRolled and true or false
+    m.minimized = (session.minimized or self.queuedMini[session.id]) and not session.settled and not session.localRolled and true or false
     m.title = session.itemName or session.itemLink or "Item"
     m.quality = session.quality
     m.texture = session.texture
@@ -2232,7 +2249,15 @@ function RollStageUI:ShowCard(session, animateRollValue)
     local idx = 1
     -- the recap and the raid roll never make room by removing a card: an open roll keeps its window (C4, C10)
     if session.kind == "RECAP" or session.kind == "RAID" then idx = #self.activeCards + 1 end
-    while #self.activeCards >= maxCards and idx <= #self.activeCards do
+    local function Count()
+        if not self:IsSplit() then return #self.activeCards end
+        local n = 0
+        for _, c in ipairs(self.activeCards) do
+            if not IsAwaitingLocalChoice(c) then n = n + 1 end
+        end
+        return n
+    end
+    while Count() >= maxCards and idx <= #self.activeCards do
         local candidate = self.activeCards[idx]
         local cs = candidate.session
         if IsAwaitingLocalChoice(candidate) or (cs and cs.wish and not cs.settled) or (cs and cs.kind == "RAID" and not cs.finished) then
@@ -2341,6 +2366,9 @@ function RollStageUI:IsMouseOnStage()
     if self.anchor and self.anchor:IsMouseEnabled() and over(self.anchor) then
         return true
     end
+    if self.actionAnchor and self.actionAnchor:IsMouseEnabled() and over(self.actionAnchor) then
+        return true
+    end
     for _, card in ipairs(self.activeCards) do
         if over(card) then
             return true
@@ -2365,7 +2393,9 @@ end
 function RollStageUI:PlaceCard(card, x, off)
     local gap = Addon:GetConfig().compactMode and 4 or 8
     card:ClearAllPoints()
-    if (Addon:GetConfig().growDirection or "DOWN") == "UP" then
+    if card.queuedState then
+        card:SetPoint("TOPLEFT", self.actionAnchor, "BOTTOMLEFT", x, -gap - off)
+    elseif self:GrowsUp() then
         card:SetPoint("BOTTOMLEFT", self.anchor, "TOPLEFT", x, gap + off)
     else
         card:SetPoint("TOPLEFT", self.anchor, "BOTTOMLEFT", x, -gap - off)
@@ -2412,6 +2442,187 @@ end
 
 local COLUMN_GAP = 8
 
+-- ---------------------------------------------------------------------------------------------------
+-- The split stage (default): an action field shows one roll that waits for the player's choice, the others wait
+-- behind it (a "+N" mark, or mini rows under it). After the choice the card goes to the results list, which hangs on
+-- the stage anchor in a top corner and grows away from the edge. Off: one stack as before.
+-- ---------------------------------------------------------------------------------------------------
+function RollStageUI:IsSplit()
+    return Addon:GetConfig().splitStage ~= false
+end
+
+function RollStageUI:PointKey()
+    return self:IsSplit() and "feedPoint" or "stagePoint"
+end
+
+function RollStageUI:AnchorOf(card)
+    if card and card.queuedState and self.actionAnchor then return self.actionAnchor end
+    return self.anchor
+end
+
+-- the results list grows away from the screen edge it sits at; the single stack follows the option
+function RollStageUI:GrowsUp()
+    if not self:IsSplit() then
+        return (Addon:GetConfig().growDirection or "DOWN") == "UP"
+    end
+    local a = self.anchor
+    local top = a and a.GetTop and a:GetTop()
+    local es = a and a.GetEffectiveScale and a:GetEffectiveScale()
+    if not top or not es or es <= 0 or not UIParent then return false end
+    local screenH = UIParent:GetHeight() * UIParent:GetEffectiveScale() / es
+    return top < screenH / 2
+end
+
+-- the order of the waiting rolls: the one in the field stays until it is answered; then wish list items, then the
+-- roll that runs out first
+local function QueueOrder(a, b)
+    local sa, sb = a.session, b.session
+    if (sa.wish and true or false) ~= (sb.wish and true or false) then return sa.wish and true or false end
+    local ea, eb = sa.expiresAt or sa.startedAt or 0, sb.expiresAt or sb.startedAt or 0
+    if ea ~= eb then return ea < eb end
+    return (sa.rollID or 0) < (sb.rollID or 0)
+end
+
+function RollStageUI:BringToFront(sessionId)
+    self.frontPick = sessionId
+    self:ReflowCards()
+end
+
+-- the "+N" mark: a click shows the next waiting roll, the one in the field goes to the end of the line
+function RollStageUI:SkipFront()
+    local q = self.queue or {}
+    if #q >= 2 then self:BringToFront(q[2].session.id) end
+end
+
+local function QueueBadge(card)
+    if card.queueBadge then return card.queueBadge end
+    local b = CreateFrame("Button", nil, card, BACKDROP_TPL)
+    b:SetSize(30, 16)
+    b:SetFrameLevel((card:GetFrameLevel() or 1) + 4)
+    if b.SetBackdrop then
+        b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        b:SetBackdropColor(0.35, 0.25, 0.02, 0.95)
+        b:SetBackdropBorderColor(0.98, 0.75, 0.14, 0.9)
+    end
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
+    b:SetScript("OnClick", function() RollStageUI:SkipFront() end)
+    b:SetScript("OnEnter", function(self)
+        if not GameTooltip or not GameTooltip.SetOwner then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Addon:L("QUEUE_TT"), 0.98, 0.75, 0.14)
+        for i, c in ipairs(RollStageUI.queue or {}) do
+            if i > 1 then GameTooltip:AddLine(c.session.itemLink or c.session.itemName or "?", 1, 1, 1) end
+        end
+        GameTooltip:AddLine(Addon:L("QUEUE_TT_CLICK"), 0.7, 0.75, 0.82, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function()
+        if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+    end)
+    card.queueBadge = b
+    return b
+end
+
+-- a waiting roll that ran out or was answered somewhere else leaves the queue without a click on the stage
+local function ActionOnUpdate(anchor, elapsed)
+    anchor.tick = (anchor.tick or 0) + elapsed
+    if anchor.tick < 0.5 then return end
+    anchor.tick = 0
+    for _, card in ipairs(RollStageUI.queue or {}) do
+        if not IsAwaitingLocalChoice(card) then
+            RollStageUI:ReflowCards()
+            return
+        end
+    end
+end
+
+-- places the action field; returns the cards that go to the results list
+function RollStageUI:LayoutActionField(cards)
+    local queue, rest = {}, {}
+    for _, card in ipairs(cards) do
+        if IsAwaitingLocalChoice(card) and not card.session.minimized then
+            queue[#queue + 1] = card
+        else
+            rest[#rest + 1] = card
+        end
+    end
+    sort(queue, QueueOrder)
+    -- the roll in the field stays in front until it is answered (nothing moves under the cursor); a picked one comes first
+    local keep = self.frontPick or (self.frontCard and self.frontCard.session and self.frontCard.session.id)
+    for i, card in ipairs(queue) do
+        if card.session.id == keep then
+            if i > 1 then tremove(queue, i) tinsert(queue, 1, card) end
+            break
+        end
+    end
+    self.frontPick = nil
+    self.queue = queue
+    local mini = (Addon:GetConfig().queueStyle or "BADGE") == "MINI"
+    local gap = Addon:GetConfig().compactMode and 4 or 8
+    local off = 0
+    local newFront = queue[1]
+    if newFront ~= self.frontCard and newFront then
+        newFront.clickLockUntil = GetTime() + CLICK_LOCK_SECONDS -- a click meant for the last roll does not hit this one
+    end
+    self.frontCard = newFront
+    for i, card in ipairs(queue) do
+        local state = i == 1 and "FRONT" or (mini and "MINI" or "HIDDEN")
+        local wasMini = self.queuedMini[card.session.id] and true or false
+        self.queuedMini[card.session.id] = state == "MINI" or nil
+        local changed = card.queuedState ~= state or wasMini ~= (state == "MINI")
+        card.queuedState = state
+        card.slotCol, card.slotOffset, card.glideT, card.drawOff = nil, nil, nil, nil
+        if changed then self:PopulateCard(card, card.session, nil) end
+        if state == "HIDDEN" then
+            card:Hide()
+        else
+            if not card:IsShown() then card:Show() end
+            self:PlaceCard(card, 0, off)
+            off = off + (card:GetHeight() or 0) + (state == "FRONT" and gap or 2)
+        end
+        if card.queueBadge then card.queueBadge:Hide() end
+    end
+    if newFront and #queue > 1 and not mini then
+        local b = QueueBadge(newFront)
+        b.text:SetText("+" .. (#queue - 1))
+        b:ClearAllPoints()
+        b:SetPoint("TOPRIGHT", newFront, "TOPRIGHT", -28, -6)
+        b:Show()
+    end
+    -- the cards that left the field start fresh in the list
+    for _, card in ipairs(rest) do
+        if card.queuedState then
+            card.queuedState = nil
+            self.queuedMini[card.session.id] = nil
+            if card.queueBadge then card.queueBadge:Hide() end
+            if not card:IsShown() and card.inUse and not card.fadingOut then card:Show() end
+            self:PopulateCard(card, card.session, nil)
+        end
+    end
+    if #queue > 0 then
+        self.actionAnchor:SetScript("OnUpdate", ActionOnUpdate)
+    else
+        self.actionAnchor:SetScript("OnUpdate", nil)
+    end
+    return rest
+end
+
+-- the split stage switched off: every card back on the one stack
+function RollStageUI:LeaveSplit()
+    for _, card in ipairs(self.activeCards) do
+        if card.queuedState then
+            card.queuedState = nil
+            if card.session then self.queuedMini[card.session.id] = nil end
+            if card.queueBadge then card.queueBadge:Hide() end
+            if card.inUse and not card.fadingOut then card:Show() end
+            if card.session then self:PopulateCard(card, card.session, nil) end
+        end
+    end
+    self.queue, self.frontCard = nil, nil
+    if self.actionAnchor then self.actionAnchor:SetScript("OnUpdate", nil) end
+end
+
 -- Every card hangs on the anchor at its own (column, offset). Normally the stack is compact. While the
 -- mouse is on the stage placed cards keep their slot (never move up) and new cards are appended after
 -- them. A stack that does not fit the screen switches to slim rows and then to further columns.
@@ -2419,7 +2630,13 @@ function RollStageUI:ReflowCards()
     if not self.anchor then return end
     self:UpdateHandle() -- test cards on the stage show the bar
     local cfg = Addon:GetConfig()
-    local up = (cfg.growDirection or "DOWN") == "UP"
+    local stack = self.activeCards
+    if self:IsSplit() then
+        stack = self:LayoutActionField(self.activeCards)
+    elseif self.queue then
+        self:LeaveSplit()
+    end
+    local up = self:GrowsUp()
     local gap = cfg.compactMode and 4 or 8
     local width = cfg.cardWidth or 360
     local paused = self:IsMouseOnStage()
@@ -2427,7 +2644,7 @@ function RollStageUI:ReflowCards()
 
     if room then
         local fullSum = 0
-        for _, card in ipairs(self.activeCards) do
+        for _, card in ipairs(stack) do
             fullSum = fullSum + (card.fullHeight or card:GetHeight() or 0) + gap
         end
         local want = fullSum + gap > room
@@ -2435,7 +2652,7 @@ function RollStageUI:ReflowCards()
             self.condensed = want
             -- the rows change their height, so the buttons move inside EVERY card (also those whose slot stays)
             local lockUntil = GetTime() + CLICK_LOCK_SECONDS
-            for _, card in ipairs(self.activeCards) do
+            for _, card in ipairs(stack) do
                 if card.session then
                     self:PopulateCard(card, card.session, nil)
                     if card:IsShown() then
@@ -2470,7 +2687,7 @@ function RollStageUI:ReflowCards()
     local motion = Motion()
     local now = GetTime()
 
-    for _, card in ipairs(self.activeCards) do
+    for _, card in ipairs(stack) do
         local h = card:GetHeight() or 0
         if limit and cOff > 0 and cOff + h > limit then
             cCol, cOff = cCol + 1, 0
@@ -2540,9 +2757,14 @@ function RollStageUI:IsKeyEligible(card)
     return IsAwaitingLocalChoice(card)
 end
 
--- "top" follows the way the stack grows: the first card when it grows down, the last one when it grows up
+-- "top" follows the way the stack grows: the first card when it grows down, the last one when it grows up.
+-- With the action field it is the roll in the field.
 function RollStageUI:GetKeyTarget()
-    local up = (Addon:GetConfig().growDirection or "DOWN") == "UP"
+    if self:IsSplit() then
+        local front = self.frontCard
+        return front and self:IsKeyEligible(front) and front or nil
+    end
+    local up = self:GrowsUp()
     local found
     for _, card in ipairs(self.activeCards) do
         if self:IsKeyEligible(card) then
@@ -2598,7 +2820,8 @@ function RollStageUI:CollectPassable()
     local list = {}
     for _, card in ipairs(self.activeCards) do
         local s = card.session
-        if s and card:IsShown() and card.btnPass:IsShown() and s.kind == "ITEM" and not s.isSimulated and s.rollID
+        local offered = (card:IsShown() and card.btnPass:IsShown()) or card.queuedState ~= nil
+        if s and offered and s.kind == "ITEM" and not s.isSimulated and s.rollID
             and not s.wish and not s.settled and not s.localRolled and not s.minimized and IsAwaitingLocalChoice(card) then
             list[#list + 1] = card
         end
@@ -2707,8 +2930,9 @@ end
 function RollStageUI:RefreshLocale()
     Addon:SetBindingLabels()
     if self.anchor and self.anchor.label then
-        self.anchor.label:SetText(Addon:L("STAGE_ANCHOR"))
+        self.anchor.label:SetText(Addon:L(self:IsSplit() and "FEED_ANCHOR" or "STAGE_ANCHOR"))
     end
+    if self.actionAnchor then self.actionAnchor.label:SetText(Addon:L("ACTION_ANCHOR")) end
     if self.doneBtn then self.doneBtn.text:SetText(Addon:L("BTN_DONE")) end
     for _, card in ipairs(self.activeCards) do
         if card.session then
@@ -2723,13 +2947,16 @@ function RollStageUI:ApplyLayout()
     local cfg = Addon:GetConfig()
     self.anchor:SetScale(cfg.scale or 1.0)
     self.anchor:SetWidth(cfg.cardWidth or 360)
+    self.actionAnchor:SetScale(cfg.scale or 1.0)
+    self.actionAnchor:SetWidth(cfg.cardWidth or 360)
 
     -- The position is kept in UIParent units and divided by the scale when applied, so changing the
     -- scale scales the stage around its place instead of letting it wander. Data saved by older versions
     -- (offsets in the scaled space, no `ui` mark) are converted once.
     local scale = cfg.scale or 1.0
     if scale <= 0 then scale = 1.0 end
-    local sp = cfg.stagePoint
+    local split = self:IsSplit()
+    local sp = cfg[self:PointKey()]
     if sp and sp.point and not sp.ui then
         sp.x, sp.y, sp.ui = (sp.x or 0) * (self.lastScale or scale), (sp.y or 0) * (self.lastScale or scale), true
     end
@@ -2737,15 +2964,30 @@ function RollStageUI:ApplyLayout()
     self.anchor:ClearAllPoints()
     if sp and sp.point then
         self.anchor:SetPoint(sp.point, UIParent, sp.relPoint or sp.point, (sp.x or 0) / scale, (sp.y or 0) / scale)
+    elseif split then
+        -- the results: a top corner, the list grows down (under the minimap)
+        self.anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -40 / scale, -230 / scale)
     else
         self.anchor:SetPoint("CENTER", UIParent, "CENTER", 0 / scale, 140 / scale)
     end
+    -- the action field: one roll at a time, in the middle a little below the centre
+    local ap = cfg.actionPoint
+    self.actionAnchor:ClearAllPoints()
+    if ap and ap.point then
+        self.actionAnchor:SetPoint(ap.point, UIParent, ap.relPoint or ap.point, (ap.x or 0) / scale, (ap.y or 0) / scale)
+    else
+        self.actionAnchor:SetPoint("CENTER", UIParent, "CENTER", 0, -110 / scale)
+    end
+    if split then self.actionAnchor:Show() else self.actionAnchor:Hide() end
+    self.anchor.label:SetText(Addon:L(split and "FEED_ANCHOR" or "STAGE_ANCHOR"))
 
     self:UpdateHandle()
 
     if self.passAllBtn then
         self.passAllBtn:ClearAllPoints()
-        if (cfg.growDirection or "DOWN") == "UP" then
+        if split then
+            self.passAllBtn:SetPoint("BOTTOMRIGHT", self.actionAnchor, "TOPRIGHT", 0, 4)
+        elseif self:GrowsUp() then
             self.passAllBtn:SetPoint("TOPRIGHT", self.anchor, "BOTTOMRIGHT", 0, -4)
         else
             self.passAllBtn:SetPoint("BOTTOMRIGHT", self.anchor, "TOPRIGHT", 0, 4)
@@ -2777,6 +3019,19 @@ function RollStageUI:UpdateHandle()
     if not anchor then return end
     if Addon:GetConfig().stageLocked then self.moveMode = false end
     local show = self:IsHandleWanted()
+    local action = self.actionAnchor
+    if action then
+        if show and self:IsSplit() then
+            action:EnableMouse(true) action.bg:Show() action.label:Show()
+        else
+            if action.barDragging then
+                action.barDragging = nil
+                action:StopMovingOrSizing()
+                self:SaveActionPosition()
+            end
+            action:EnableMouse(false) action.bg:Hide() action.label:Hide()
+        end
+    end
     if show then
         anchor:EnableMouse(true)
         anchor.bg:Show()
@@ -2818,11 +3073,24 @@ local function StageEditModeChanged()
     RollStageUI:UpdateHandle()
 end
 
--- reads the anchor's place after the player moved it and stores it in UIParent units
+-- reads the anchor's place after the player moved it and stores it in UIParent units (the results list of the
+-- split stage has a place of its own)
 function RollStageUI:SaveStagePosition()
     local scale = Addon:GetConfig().scale or 1.0
     local point, _, relPoint, x, y = self.anchor:GetPoint(1)
-    Addon:GetConfig().stagePoint = {
+    Addon:GetConfig()[self:PointKey()] = {
+        point = point,
+        relPoint = relPoint,
+        x = floor((x or 0) * scale + 0.5),
+        y = floor((y or 0) * scale + 0.5),
+        ui = true,
+    }
+end
+
+function RollStageUI:SaveActionPosition()
+    local scale = Addon:GetConfig().scale or 1.0
+    local point, _, relPoint, x, y = self.actionAnchor:GetPoint(1)
+    Addon:GetConfig().actionPoint = {
         point = point,
         relPoint = relPoint,
         x = floor((x or 0) * scale + 0.5),
@@ -2833,13 +3101,14 @@ end
 
 function RollStageUI:NudgePosition(dx, dy)
     local cfg = Addon:GetConfig()
-    if not cfg.stagePoint then
+    local key = self:PointKey()
+    if not cfg[key] then
         local point, _, relPoint, x, y = self.anchor:GetPoint(1)
         local scale = cfg.scale or 1.0
-        cfg.stagePoint = { point = point or "CENTER", relPoint = relPoint or "CENTER", x = (x or 0) * scale, y = (y or 140) * scale, ui = true }
+        cfg[key] = { point = point or "CENTER", relPoint = relPoint or "CENTER", x = (x or 0) * scale, y = (y or 140) * scale, ui = true }
     end
-    cfg.stagePoint.x = (cfg.stagePoint.x or 0) + dx
-    cfg.stagePoint.y = (cfg.stagePoint.y or 0) + dy
+    cfg[key].x = (cfg[key].x or 0) + dx
+    cfg[key].y = (cfg[key].y or 0) + dy
     self:ApplyLayout()
 end
 
@@ -3054,6 +3323,35 @@ function RollStageUI:Initialize()
             RollStageUI:RestoreLastCard()
         end
     end)
+
+    -- the action field of the split stage: one roll at a time; its bar shows while the stage can be moved
+    local action = CreateFrame("Frame", "ForeverRollActionAnchor", UIParent)
+    action:SetSize(360, 22)
+    action:SetFrameStrata("MEDIUM")
+    action:SetMovable(true)
+    action:SetClampedToScreen(true)
+    action:RegisterForDrag("LeftButton")
+    action.bg = action:CreateTexture(nil, "BACKGROUND")
+    action.bg:SetAllPoints(action)
+    action.bg:SetColorTexture(0.42, 0.30, 0.04, 0.85)
+    action.label = action:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    action.label:SetPoint("CENTER", action, "CENTER", 0, 0)
+    action.label:SetText(Addon:L("ACTION_ANCHOR"))
+    action:SetScript("OnDragStart", function(self)
+        if not Addon:GetConfig().stageLocked then
+            self.barDragging = true
+            self:StartMoving()
+        end
+    end)
+    action:SetScript("OnDragStop", function(self)
+        self.barDragging = nil
+        self:StopMovingOrSizing()
+        RollStageUI:SaveActionPosition()
+    end)
+    action:EnableMouse(false)
+    action.bg:Hide()
+    action.label:Hide()
+    self.actionAnchor = action
 
     -- F2 button: on the free side of the bar, only while two or more rolls wait
     local passAll = CreateFrame("Button", nil, anchor, BACKDROP_TPL)

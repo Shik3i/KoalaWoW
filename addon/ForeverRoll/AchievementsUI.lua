@@ -72,7 +72,7 @@ function AchievementsUI:PlaceToast()
     t:ClearAllPoints()
     t:SetScale(cfg.scale or 1.0)
     if anchor then
-        if (cfg.growDirection or "DOWN") == "UP" then
+        if stage:GrowsUp() then
             t:SetPoint("TOP", anchor, "BOTTOM", 0, -TOAST_LIFT)
         else
             t:SetPoint("BOTTOM", anchor, "TOP", 0, TOAST_LIFT)

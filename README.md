@@ -24,6 +24,7 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
 4. **`/addon/ForeverRoll` — Animated d100 Roll Stage & Dungeon Loot History (DE/EN)**
    - Full replacement for Blizzard's default Need/Greed/Disenchant/Pass roll frames with custom animated d100 dice (`AnimationGroup` + custom 128×128 `.tga` textures).
    - Tracks item rolls, `/roll` custom ranges, automatic **Deathroll** chains, and direct dungeon loot grouped per instance run (`/fr`, `/froll`, `/foreverroll`, `/rolls`).
+   - Split stage (default, can be switched off): the roll that waits for your choice stands alone in an action field in the middle, the others wait behind it as a "+N" mark or as small rows; after your choice the card goes to a results list in a top corner. Both parts are moved apart (`/fr move`, Edit Mode).
    - Includes a 3-tab History & Statistics browser, a 4-tab customization UI (themes, scale, alpha, animation speed, sounds, position), and solo test simulators.
 
 5. **`/addon/GoldClock` — Gold per Hour (DE/EN)**

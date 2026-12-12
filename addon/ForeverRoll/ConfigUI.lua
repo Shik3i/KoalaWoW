@@ -1242,6 +1242,10 @@ local function BuildPages(X)
     P.position = function(L)
         L:Header("CS_STAGEPOS")
         L:Check("stageLocked", "CFG_STAGE_LOCKED", { onChanged = X.applyStage })
+        L:Check("splitStage", "CFG_SPLIT_STAGE", { onChanged = X.applyStage })
+        L:Cycle("queueStyle", "CFG_QUEUE_STYLE", { "BADGE", "MINI" }, function(v)
+            return Addon:L("QUEUE_" .. tostring(v))
+        end, { onChanged = X.applyStage })
         L:Cycle("growDirection", "CFG_GROW_DIR", { "DOWN", "UP" }, function(v)
             return Addon:L("GROW_" .. tostring(v))
         end, { onChanged = X.applyStage })
@@ -1249,6 +1253,8 @@ local function BuildPages(X)
             { labelKey = "BTN_MOVE_STAGE", w = 220, onClick = function() if Addon.RollStageUI then Addon.RollStageUI:SetMoveMode(true) end end },
             { labelKey = "BTN_RESET_POS", w = 220, onClick = function()
                 Addon:GetConfig().stagePoint = nil
+                Addon:GetConfig().feedPoint = nil
+                Addon:GetConfig().actionPoint = nil
                 X.applyStage()
                 Addon:Print(Addon:L("STAGE_POS_RESET"))
             end },

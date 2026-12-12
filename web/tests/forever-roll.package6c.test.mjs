@@ -11,17 +11,19 @@ const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 // every option of the old window (HEAD 5cd8fec), by config key; the dotted ones are the sub-keys of a table
 const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat showItemRolls showCustomRolls showDeathrolls trackDirectLoot logOpenWorld showRivalLine masterLootHelp showAchievements yieldRollsToFlareUI autoHideSeconds deathrollTimeoutSec soundEnabled soundOnWin soundOnCrit100 soundOnFail1 soundOwnOnly scale alpha cardWidth maxVisibleCards compactMode animDuration showDieSpin showGlowEffects showClassColors showParticipantList stageLocked minimapButtonEnabled showPartyCounters showOwnBalance partyCounterOffsetX partyCounterOffsetY raidTooltip partyTooltip maxRuns maxCustomRolls retainDays keepEpicWins wishlistEnabled showUpgradeHint passHints classHints showRecap playerTooltips groupJoinHint softResShow reducedMotion showPassAllButton autoHideLost autoHideAllPassed deathrollMinMax customRollWindow soundNewRoll soundWarn flashTaskbar showItemPrice fontScale colorblind winEffectOthers minDirectLootQuality theme growDirection cardBorder partyCounterSide locale showDisenchantButton badgeStyle soundChannel fontFace diceSkin rollAnimation winAnimation minCardQuality contextModes.WORLD contextModes.DUNGEON contextModes.RAID soundChoices.NEWROLL soundChoices.WARN soundChoices.ROLL soundChoices.WIN soundChoices.CRIT100 soundChoices.FAIL1 soundChoices.WISH`.split(" ")
   // package 7 (second audit): new options of the window
-  .concat(["streamerMode", "speakWins", "cardTexture"]); // package 8: cardTexture
+  .concat(["streamerMode", "speakWins", "cardTexture"]) // package 8: cardTexture
+  .concat(["splitStage", "queueStyle"]); // the split stage: action field and results list
 
 // DEFAULT_CONFIG fields that are deliberately NOT an option of the window
 //   schemaVersion, contextMigrated, groupModeFilter   internal data/migration state
 //   flareUIAsked                                       "the one-time question was answered" (set by the FlareUI checkbox)
 //   stagePoint, ownBalancePoint, tournamentPoint       positions: set by dragging, "reset position" button, Edit Mode
+//   feedPoint, actionPoint                             the same for the two parts of the split stage
 //   minimapAngle                                       set by dragging the minimap button
 //   tournamentLimit, tournamentPairing                 live in the tournament window (/fr tournament)
 //   customAccent                                       set by the colour picker button; reset with the "Appearance" page
 //   tourDone                                           package 7: "the first-start tour was seen" (set by the tour)
-const NOT_IN_WINDOW = ["schemaVersion", "contextMigrated", "groupModeFilter", "flareUIAsked", "stagePoint", "ownBalancePoint", "tournamentPoint", "minimapAngle", "tournamentLimit", "tournamentPairing", "customAccent", "contextModes", "soundChoices", "tourDone"];
+const NOT_IN_WINDOW = ["schemaVersion", "contextMigrated", "groupModeFilter", "flareUIAsked", "stagePoint", "feedPoint", "actionPoint", "ownBalancePoint", "tournamentPoint", "minimapAngle", "tournamentLimit", "tournamentPairing", "customAccent", "contextModes", "soundChoices", "tourDone"];
 
 const lua = (arr) => `{ ${arr.map((s) => JSON.stringify(s)).join(", ")} }`;
 const CATS = ["general", "cards", "look", "position", "group", "raid", "sounds", "history", "advanced"];

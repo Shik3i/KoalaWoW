@@ -137,7 +137,9 @@ local DEFAULT_CONFIG = {
     alpha = 0.94,
     cardWidth = 360,
     compactMode = false,
-    growDirection = "DOWN", -- DOWN | UP
+    growDirection = "DOWN", -- DOWN | UP (the single stack; the results list of the split stage grows away from its edge)
+    splitStage = true,      -- an action field for the roll that waits for you, the results in a list in a top corner
+    queueStyle = "BADGE",   -- BADGE ("+2" at the action field) | MINI (the waiting rolls as small rows under it)
     maxVisibleCards = 4,
     animDuration = 1.15,
     showDieSpin = true,
@@ -171,6 +173,8 @@ local DEFAULT_CONFIG = {
     -- Position & Minimap
     stageLocked = false,
     stagePoint = nil,
+    feedPoint = nil,   -- the results list of the split stage
+    actionPoint = nil, -- the action field of the split stage
     minimapButtonEnabled = true,
     minimapAngle = 220,
 
@@ -1288,6 +1292,8 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("STAGE_UNLOCKED_MSG"))
     elseif msg == "resetpos" then
         Addon:GetConfig().stagePoint = nil
+        Addon:GetConfig().feedPoint = nil
+        Addon:GetConfig().actionPoint = nil
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
         Addon:Print(Addon:L("STAGE_POS_RESET"))
     elseif msg == "test" or msg == "testitem" then

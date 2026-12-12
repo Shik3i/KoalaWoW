@@ -523,6 +523,8 @@ function Login()
   Fire("ADDON_LOADED", "ForeverRoll")
   -- the older tests record in the open world: the option is off by default, so these runs switch it on
   if not KEEP_DEFAULTS then ADDON:GetConfig().logOpenWorld = true end
+  -- they were written for the single stack: the split stage (on by default) has tests of its own
+  if not KEEP_DEFAULTS and not SPLIT_STAGE then ADDON:GetConfig().splitStage = false end
   if not BLIZZ_LAST then blizzReopens() end
   Fire("PLAYER_ENTERING_WORLD")
   if BLIZZ_LAST then HookBlizzardEvents() blizzReopens() end

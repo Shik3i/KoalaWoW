@@ -304,7 +304,7 @@ Addon.Share = Share
 
 -- not shared: internal state, positions and the "seen" flags
 local SKIP = { schemaVersion = true, contextMigrated = true, groupModeFilter = true, flareUIAsked = true, tourDone = true,
-    stagePoint = true, ownBalancePoint = true, tournamentPoint = true, minimapAngle = true, customAccent = true }
+    stagePoint = true, feedPoint = true, actionPoint = true, ownBalancePoint = true, tournamentPoint = true, minimapAngle = true, customAccent = true }
 local SUBTABLES = { contextModes = true, soundChoices = true }
 Share.SKIP = SKIP
 
