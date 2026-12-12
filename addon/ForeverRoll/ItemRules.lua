@@ -138,6 +138,51 @@ function ItemRules:ArmorUnusable(classFile, link, level)
     return false
 end
 
+-- Q4: "Already known" (recipes, pets, mounts, toys): read from the item tooltip. Cached per item once the tooltip
+-- had more than its name line (an item that is not loaded yet is asked again later).
+ItemRules.known = {}
+local KNOWN_CLASSES = { [9] = true, [15] = true } -- recipe, miscellaneous (pets, mounts, toys)
+local scanTip
+local function TooltipLines(link)
+    if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+        local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+        if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+        local out = {}
+        for i, l in ipairs(data.lines) do out[i] = SafeRead(l.leftText) end
+        return out
+    end
+    if not CreateFrame then return nil end
+    if not scanTip then
+        scanTip = CreateFrame("GameTooltip", "ForeverRollScanTooltip", nil, "GameTooltipTemplate")
+    end
+    if not scanTip.SetHyperlink or not scanTip.NumLines then return nil end
+    scanTip:SetOwner(WorldFrame or UIParent, "ANCHOR_NONE")
+    scanTip:ClearLines()
+    if not pcall(scanTip.SetHyperlink, scanTip, link) then return nil end
+    local out = {}
+    for i = 1, scanTip:NumLines() or 0 do
+        local fs = _G["ForeverRollScanTooltipTextLeft" .. i]
+        out[i] = fs and fs.GetText and SafeRead(fs:GetText()) or nil
+    end
+    scanTip:Hide()
+    return out
+end
+
+function ItemRules:IsKnown(link)
+    if type(link) ~= "string" or not ITEM_SPELL_KNOWN then return false end
+    local id, _, classID = Instant(link)
+    if not id or not KNOWN_CLASSES[classID] then return false end
+    if self.known[id] ~= nil then return self.known[id] end
+    local lines = TooltipLines(link)
+    if not lines then return false end
+    local known = false
+    for _, t in ipairs(lines) do
+        if t == ITEM_SPELL_KNOWN then known = true break end
+    end
+    if known or #lines > 1 then self.known[id] = known end
+    return known
+end
+
 -- F3: why "Pass" is suggested for the local player (nil = no suggestion). Only a mark; nothing is chosen.
 function ItemRules:PassReason(session)
     if not session then return nil end
@@ -145,6 +190,7 @@ function ItemRules:PassReason(session)
     local class = Addon:GetUnitClassFile("player")
     local level = UnitLevel and SafeRead(UnitLevel("player")) or nil
     if class and session.itemLink and self:ArmorUnusable(class, session.itemLink, level) then return "CLASS" end
+    if session.itemLink and self:IsKnown(session.itemLink) then return "KNOWN" end
     local id = session.itemID
     if id then
         for slot = 1, 19 do

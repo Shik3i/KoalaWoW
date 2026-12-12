@@ -1826,14 +1826,14 @@ function RollStageUI:LayoutCardBody(card, session, model, animating)
             if session.aborted then
                 card.subText:SetText("|cff94a3b8" .. Addon:L("ROLL_DEATHROLL_ABORTED") .. "|r")
             elseif session.finished and session.loser then
-                card.subText:SetText("|cfffca5a5" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(session.loser)) .. "|r")
+                card.subText:SetText("|cfffca5a5" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:DisplayName(session.loser)) .. "|r")
             else
                 card.subText:SetText("|cfffbbf24" .. Addon:L("ROLL_NEXT_LIMIT", session.nextMax or session.maxVal) .. "|r")
             end
         else
             card.titleText:SetText("|cff38bdf8" .. Addon:L("ROLL_CUSTOM") .. "|r (" .. tostring(session.minVal) .. "-" .. tostring(session.maxVal) .. ")")
             if session.winner then
-                card.subText:SetText("|cff34d399" .. Addon:L("ROLL_WON_SIMPLE", Addon:StripRealm(session.winner)) .. "|r")
+                card.subText:SetText("|cff34d399" .. Addon:L("ROLL_WON_SIMPLE", Addon:DisplayName(session.winner)) .. "|r")
             else
                 card.subText:SetText("")
             end
@@ -1870,7 +1870,7 @@ function RollStageUI:LayoutCardBody(card, session, model, animating)
             elseif session.finished and not session.aborted and (session.bet or 0) > 0 and not session.debtNoted then
                 label = Addon:L("DUEL_NOTE_DEBT")
             elseif not session.finished and not session.aborted then
-                card.rivalText:SetText((text and (text .. "  |  ") or "") .. Addon:L("DUEL_WAITING", Addon:StripRealm(session.opponent or "?")))
+                card.rivalText:SetText((text and (text .. "  |  ") or "") .. Addon:L("DUEL_WAITING", Addon:DisplayName(session.opponent or "?")))
                 card.rivalText:Show()
                 if topAnchor == card.subText then
                     card.rivalText:ClearAllPoints()

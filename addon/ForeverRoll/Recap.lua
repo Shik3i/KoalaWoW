@@ -123,7 +123,9 @@ function Recap:Build(run)
     end
     local value, priced = 0, 0
     if Addon.PriceSource and Addon.PriceSource.RunValue then value, priced = Addon.PriceSource:RunValue(run) end
-    return { items = items, best = best, lucky = lucky, unlucky = unlucky, value = priced > 0 and value or nil }
+    local gold = tonumber(run.moneyGained) -- Q7: own share, without vendor, trade and mail
+    return { items = items, best = best, lucky = lucky, unlucky = unlucky, value = priced > 0 and value or nil,
+        gold = gold and gold > 0 and gold or nil }
 end
 
 -- the lines of the card (and the pieces of the chat text), in the language of the addon
@@ -134,6 +136,7 @@ function Recap:Lines(data)
     if data.lucky then lines[#lines + 1] = Addon:L("RECAP_LUCKY", data.lucky.name, data.lucky.wins) end
     if data.unlucky then lines[#lines + 1] = Addon:L("RECAP_UNLUCKY", data.unlucky.name, data.unlucky.rolls) end
     if data.value then lines[#lines + 1] = Addon:L("RECAP_VALUE", Addon:FormatMoney(data.value)) end
+    if data.gold then lines[#lines + 1] = Addon:L("RECAP_GOLD", Addon:FormatMoney(data.gold)) end
     return lines
 end
 

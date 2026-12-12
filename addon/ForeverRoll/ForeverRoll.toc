@@ -43,3 +43,4 @@ Export.lua
 SoftResUI.lua
 TournamentUI.lua
 ConfigUI.lua
+Extras.lua

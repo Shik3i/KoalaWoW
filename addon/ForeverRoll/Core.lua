@@ -187,6 +187,11 @@ local DEFAULT_CONFIG = {
     -- History Limits
     maxRuns = 150,
     maxCustomRolls = 500,
+
+    -- Package 7 (second audit)
+    streamerMode = false,     -- Q6: other players appear as "Player 1", "Player 2" on cards and in the history
+    speakWins = false,        -- Q9: own wins are read out (text-to-speech of the game)
+    tourDone = false,         -- Q2: the first-start tour was seen
 }
 Addon.DEFAULT_CONFIG = DEFAULT_CONFIG -- 6c: the options window resets one page to these values
 
@@ -701,8 +706,28 @@ function Addon:GetClassColorHex(classFile)
     return format("%02x%02x%02x", floor(c.r * 255 + 0.5), floor(c.g * 255 + 0.5), floor(c.b * 255 + 0.5))
 end
 
-function Addon:FormatPlayerName(name, classFile)
+-- Q6: the name as shown (not as posted to the chat): in streamer mode other players become "Player 1", "Player 2", ...
+-- numbered in the order they first appear in this session; nothing of it is saved
+function Addon:DisplayName(name)
     local clean = self:StripRealm(name or "?")
+    if not self:GetConfig().streamerMode or not name or name == "?" or self:IsLocalPlayer(name) then return clean end
+    local map = self.streamerNames
+    if not map then
+        map = { n = 0 }
+        self.streamerNames = map
+    end
+    local key = self:NormalizePlayerKey(name) or clean
+    local idx = map[key]
+    if not idx then
+        map.n = map.n + 1
+        idx = map.n
+        map[key] = idx
+    end
+    return self:L("STREAMER_NAME", idx)
+end
+
+function Addon:FormatPlayerName(name, classFile)
+    local clean = self:DisplayName(name or "?")
     local cfg = self:GetConfig()
     if cfg.showClassColors and classFile then
         return "|cff" .. self:GetClassColorHex(classFile) .. clean .. "|r"
@@ -950,7 +975,7 @@ function Addon:CountBlizzardRollFrames()
     return shown, muted
 end
 
-local KNOWN_LOOT_ADDONS = { "FlareUI", "ElvUI", "XLoot", "XLootGroup" }
+local KNOWN_LOOT_ADDONS = { "FlareUI", "ElvUI", "XLoot", "XLootGroup", "XLoot_Group" }
 
 local function IsAddonLoaded(name)
     local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
@@ -1009,6 +1034,11 @@ local function PrintStatus()
         end
     end
     Addon:Print(Addon:L("STATUS_ADDONS", #found > 0 and table.concat(found, ", ") or Addon:L("STATUS_NONE")))
+    if Addon.LootAddons then
+        for _, a in ipairs(Addon.LootAddons:List()) do
+            Addon:Print(Addon:L("LOOTADDONS_LINE", a.name, Addon:L("LOOTADDON_" .. a.state))) -- Q1
+        end
+    end
 end
 
 -- money as whole copper: 1g = 10000c, 1s = 100c
@@ -1204,6 +1234,12 @@ local function HandleSlashCommand(rawMsg)
         Addon.SoftRes:Slash(strtrim(rawMsg or ""):sub(3)) -- C12: soft reserve import window
     elseif msg == "last" then
         if Addon.RollStageUI then Addon.RollStageUI:RestoreLastCard() end
+    elseif msg == "intro" or msg == "tutorial" then
+        Addon.Tour:Start() -- Q2 ("tour" is the tournament)
+    elseif msg == "share" then
+        Addon.Share:Show() -- Q8
+    elseif msg == "split" or msg:sub(1, 6) == "split " then
+        Addon.Gold:Slash(strtrim(rawMsg or ""):sub(6)) -- Q7
     else
         Addon:Print(Addon:L("HELP_HEADER"))
         Addon:Print(Addon:L("HELP_CONFIG"))
@@ -1213,6 +1249,9 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_ACH"))
         Addon:Print(Addon:L("HELP_LOCK"))
         Addon:Print(Addon:L("HELP_MOVE"))
+        Addon:Print(Addon:L("HELP_TOUR"))
+        Addon:Print(Addon:L("HELP_SHARE"))
+        Addon:Print(Addon:L("HELP_SPLIT"))
         Addon:Print(Addon:L("HELP_OWNER"))
         Addon:Print(Addon:L("HELP_TEST"))
         Addon:Print(Addon:L("HELP_RESET"))

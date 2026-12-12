@@ -234,13 +234,13 @@ function Layout:Header(key)
 end
 
 -- a short explanation inside a page (wraps, grey)
-function Layout:Note(key)
+function Layout:Note(key, textFn)
     local fs = self.page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     fs:SetJustifyH("LEFT")
     fs:SetJustifyV("TOP")
     fs:SetTextColor(0.66, 0.72, 0.80, 1)
-    fs:SetText(Addon:L(key))
-    local rec = { fs = fs, key = key, cat = self.cat }
+    fs:SetText(textFn and textFn() or Addon:L(key))
+    local rec = { fs = fs, key = key, cat = self.cat, textFn = textFn }
     tinsert(ConfigUI.notes, rec)
     local page = self.page
     return self:Add({
@@ -627,6 +627,9 @@ function ConfigUI:Refresh()
         end
     end
     self.refreshing = false
+    for _, n in ipairs(self.notes) do
+        if n.textFn then n.fs:SetText(n.textFn()) end -- Q1: the state of other loot addons can change any time
+    end
     self:ApplyDependencies(cfg)
     self:RefreshPreview()
 end
@@ -661,7 +664,7 @@ function ConfigUI:RefreshLocale()
     for _, h in ipairs(self.headers) do
         h.fs:SetText("|cff34d399" .. Addon:L(h.key) .. "|r")
     end
-    for _, n in ipairs(self.notes) do n.fs:SetText(Addon:L(n.key)) end
+    for _, n in ipairs(self.notes) do n.fs:SetText(n.textFn and n.textFn() or Addon:L(n.key)) end
     for _, ctrl in ipairs(self.controls) do
         if ctrl.kind == "CHECK" and ctrl.label then
             ctrl.label:SetText(Addon:L(ctrl.labelKey))
@@ -1098,10 +1101,16 @@ local function BuildPages(X)
             X.applyStage()
         end })
         L:Note("CFG_NOTE_OWNER")
+        L:Note("CFG_LOOT_ADDONS", function() return Addon.LootAddons and Addon.LootAddons:Text() or "" end) -- Q1
         L:Header("CS_ADDON")
         L:Check("enabled", "CFG_ENABLED", { onChanged = function() Addon:ApplyBlizzardRollFrameVisibility() end })
         L:Check("minimapButtonEnabled", "CFG_MINIMAP_BTN", { onChanged = function()
             if Addon.RollStageUI then Addon.RollStageUI:UpdateMinimapButton() end
+        end })
+        L:Check("streamerMode", "CFG_STREAMER", { onChanged = function() -- Q6
+            Addon.streamerNames = nil
+            X.redrawCards()
+            if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
         end })
         L:Header("CS_WHERE")
         for _, ctx in ipairs({ "WORLD", "DUNGEON", "RAID" }) do
@@ -1120,6 +1129,7 @@ local function BuildPages(X)
         L:Buttons({
             { labelKey = "BTN_OPEN_HISTORY", w = 170, onClick = function() if Addon.HistoryUI then Addon.HistoryUI:Toggle() end end },
             { labelKey = "BTN_OPEN_ACH", w = 170, onClick = function() if Addon.AchievementsUI then Addon.AchievementsUI:Toggle() end end },
+            { labelKey = "BTN_TOUR", w = 170, onClick = function() if Addon.Tour then Addon.Tour:Start() end end }, -- Q2
         })
     end
 
@@ -1314,6 +1324,7 @@ local function BuildPages(X)
         end
         L:Header("CS_ATTENTION")
         L:Check("flashTaskbar", "CFG_FLASH_TASKBAR")
+        L:Check("speakWins", "CFG_SPEAK_WINS") -- Q9
     end
 
     P.history = function(L)
@@ -1347,6 +1358,7 @@ local function BuildPages(X)
         L:Header("CS_EXPORT")
         L:Buttons({
             { labelKey = "BTN_EXPORT", w = 220, onClick = function() if Addon.Export then Addon.Export:Show() end end },
+            { labelKey = "BTN_SHARE", w = 220, onClick = function() if Addon.Share then Addon.Share:Show() end end }, -- Q8
         })
         L:Header("SEC_PROFILE")
         L:Profile()

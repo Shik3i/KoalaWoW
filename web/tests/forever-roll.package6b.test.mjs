@@ -548,6 +548,7 @@ matrix("6b/9: reduced motion wins: no spin, no bounce, no confetti, no beam, no 
 matrix("6b/10: ten cards with confetti at once: a fixed pool, no new objects after the first time", (env) => {
   env.login();
   env.run(`${PRE}
+    Cfg().tourDone = true -- package 7: the first-start tour (its own frames, built once) must not pop up in this count
     -- ten full cards need room: a stage that does not fit the screen switches to slim rows, and a slim row has no die
     Cfg().maxVisibleCards = 12
     Cfg().scale = 0.8

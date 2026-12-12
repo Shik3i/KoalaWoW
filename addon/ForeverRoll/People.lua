@@ -353,6 +353,7 @@ end
 
 function People:Label(p)
     local name = self:Name(p)
+    if Addon:GetConfig().streamerMode then name = Addon:DisplayName(name) end -- Q6 (off: the name with its realm tail)
     if p.class and Addon:GetConfig().showClassColors then
         return "|cff" .. Addon:GetClassColorHex(p.class) .. name .. "|r"
     end

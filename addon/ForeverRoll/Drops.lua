@@ -189,6 +189,39 @@ local function Build(self, charKey)
     return { groups = groups, byKey = byKey }
 end
 
+-- Q5: where an item dropped, over all characters: { seen, mine, group, boss } of the place it was seen most. nil = never.
+function Drops:Where(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return nil end
+    local idx = self:Get(nil)
+    if not idx.where then
+        local w = {}
+        for _, g in ipairs(idx.groups) do
+            for _, b in ipairs(g.bosses) do
+                for _, it in ipairs(b.items) do
+                    local x = w[it.itemID]
+                    if not x then
+                        x = { seen = 0, mine = 0, best = 0 }
+                        w[it.itemID] = x
+                    end
+                    x.seen, x.mine = x.seen + it.seen, x.mine + it.mine
+                    if it.seen > x.best then x.best, x.group, x.boss = it.seen, g, b end
+                end
+            end
+        end
+        idx.where = w
+    end
+    return idx.where[itemID]
+end
+
+function Drops:WhereText(itemID)
+    local w = self:Where(itemID)
+    if not w then return Addon:L("WISH_NOT_SEEN") end
+    local place = self:GroupName(w.group)
+    if w.boss and w.boss.kind == "BOSS" then place = place .. " - " .. self:BossName(w.boss) end
+    return Addon:L("WISH_WHERE", place, w.seen, w.mine)
+end
+
 -- the index for all characters (char = nil) or one; built once per state of the history
 function Drops:Get(char)
     Addon:EnsureDB()

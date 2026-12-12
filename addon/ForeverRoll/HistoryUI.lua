@@ -583,7 +583,8 @@ function HistoryUI:BindLeftWindow()
                 row.wish = e.wish
                 SetRowColors(row, self.selectedListKey == "w" .. tostring(e.wish.id))
                 row.title:SetText("|cffffd24d" .. Addon.Wishlist:Describe(e.wish) .. "|r")
-                row.sub:SetText(Addon:L("LIST_WISH") .. "  |  " .. HistoryUI.FormatWhen(e.wish.addedAt))
+                row.sub:SetText(Addon:L("LIST_WISH") .. "  |  " .. HistoryUI.FormatWhen(e.wish.addedAt)
+                    .. (Addon.Drops and Addon.Drops.WhereText and ("  |  " .. Addon.Drops:WhereText(e.wish.id)) or "")) -- Q5
             elseif e.note then
                 row.note = e.note
                 SetRowColors(row, self.selectedListKey == "n" .. tostring(e.note.key))
@@ -718,7 +719,7 @@ local function BindRollRow(row, cr, r, i)
         tag = "|cff94a3b8" .. Addon:L(r.spec == "OFF" and "RAID_SPEC_OFF" or "RAID_SPEC_MAIN") .. "|r "
     end
     if cr.kind == "DEATHROLL" and r.value == 1 then
-        tag = "|cfff87171" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:StripRealm(r.player)) .. "|r"
+        tag = "|cfff87171" .. Addon:L("ROLL_LOST_DEATHROLL", Addon:DisplayName(r.player)) .. "|r"
     elseif isWinner then
         tag = tag .. "|cff34d399" .. Addon:L("ROLL_WINNER") .. "|r"
     end
@@ -1303,7 +1304,7 @@ function HistoryUI:BuildPeopleRows(p)
     end
     local function text(s) add({ kind = "text", text = s }, PEOPLE_H_TEXT) end
     local function head(s) add({ kind = "head", text = s }, PEOPLE_H_HEAD) end
-    local short = Addon:StripRealm(People:Name(p))
+    local short = Addon:DisplayName(People:Name(p))
     add({ kind = "sum", text = People:Label(p), meta = Addon:L("PEOPLE_SUM", p.shared, p.wins, p.need, p.greed, p.de) }, PEOPLE_H_SUM)
     text(Addon:L("PEOPLE_LUCK", format("%+.1f", p.luck), p.wins, p.expected))
     local ago = Addon.Notes:AgoText(p.last)
@@ -1560,7 +1561,7 @@ function HistoryUI:RenderStats()
     local lines = {}
     for i, r in ipairs(Addon.History:GetRivals(self.statsChar).list) do
         if i > 3 then break end
-        local line = Addon:L("RIVAL_RECORD", Addon:StripRealm(r.name), r.wins, r.losses)
+        local line = Addon:L("RIVAL_RECORD", Addon:DisplayName(r.name), r.wins, r.losses)
         if r.streak >= 2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_WIN", r.streak)
         elseif r.streak <= -2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_LOSS", -r.streak) end
         lines[#lines + 1] = line

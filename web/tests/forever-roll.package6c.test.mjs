@@ -9,7 +9,9 @@ import { OPTIONS_LUA } from "./helpers/options.mjs";
 const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 
 // every option of the old window (HEAD 5cd8fec), by config key; the dotted ones are the sub-keys of a table
-const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat showItemRolls showCustomRolls showDeathrolls trackDirectLoot logOpenWorld showRivalLine masterLootHelp showAchievements yieldRollsToFlareUI autoHideSeconds deathrollTimeoutSec soundEnabled soundOnWin soundOnCrit100 soundOnFail1 soundOwnOnly scale alpha cardWidth maxVisibleCards compactMode animDuration showDieSpin showGlowEffects showClassColors showParticipantList stageLocked minimapButtonEnabled showPartyCounters showOwnBalance partyCounterOffsetX partyCounterOffsetY raidTooltip partyTooltip maxRuns maxCustomRolls retainDays keepEpicWins wishlistEnabled showUpgradeHint passHints classHints showRecap playerTooltips groupJoinHint softResShow reducedMotion showPassAllButton autoHideLost autoHideAllPassed deathrollMinMax customRollWindow soundNewRoll soundWarn flashTaskbar showItemPrice fontScale colorblind winEffectOthers minDirectLootQuality theme growDirection cardBorder partyCounterSide locale showDisenchantButton badgeStyle soundChannel fontFace diceSkin rollAnimation winAnimation minCardQuality contextModes.WORLD contextModes.DUNGEON contextModes.RAID soundChoices.NEWROLL soundChoices.WARN soundChoices.ROLL soundChoices.WIN soundChoices.CRIT100 soundChoices.FAIL1 soundChoices.WISH`.split(" ");
+const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat showItemRolls showCustomRolls showDeathrolls trackDirectLoot logOpenWorld showRivalLine masterLootHelp showAchievements yieldRollsToFlareUI autoHideSeconds deathrollTimeoutSec soundEnabled soundOnWin soundOnCrit100 soundOnFail1 soundOwnOnly scale alpha cardWidth maxVisibleCards compactMode animDuration showDieSpin showGlowEffects showClassColors showParticipantList stageLocked minimapButtonEnabled showPartyCounters showOwnBalance partyCounterOffsetX partyCounterOffsetY raidTooltip partyTooltip maxRuns maxCustomRolls retainDays keepEpicWins wishlistEnabled showUpgradeHint passHints classHints showRecap playerTooltips groupJoinHint softResShow reducedMotion showPassAllButton autoHideLost autoHideAllPassed deathrollMinMax customRollWindow soundNewRoll soundWarn flashTaskbar showItemPrice fontScale colorblind winEffectOthers minDirectLootQuality theme growDirection cardBorder partyCounterSide locale showDisenchantButton badgeStyle soundChannel fontFace diceSkin rollAnimation winAnimation minCardQuality contextModes.WORLD contextModes.DUNGEON contextModes.RAID soundChoices.NEWROLL soundChoices.WARN soundChoices.ROLL soundChoices.WIN soundChoices.CRIT100 soundChoices.FAIL1 soundChoices.WISH`.split(" ")
+  // package 7 (second audit): new options of the window
+  .concat(["streamerMode", "speakWins"]);
 
 // DEFAULT_CONFIG fields that are deliberately NOT an option of the window
 //   schemaVersion, contextMigrated, groupModeFilter   internal data/migration state
@@ -18,7 +20,8 @@ const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat 
 //   minimapAngle                                       set by dragging the minimap button
 //   tournamentLimit, tournamentPairing                 live in the tournament window (/fr tournament)
 //   customAccent                                       set by the colour picker button; reset with the "Appearance" page
-const NOT_IN_WINDOW = ["schemaVersion", "contextMigrated", "groupModeFilter", "flareUIAsked", "stagePoint", "ownBalancePoint", "tournamentPoint", "minimapAngle", "tournamentLimit", "tournamentPairing", "customAccent", "contextModes", "soundChoices"];
+//   tourDone                                           package 7: "the first-start tour was seen" (set by the tour)
+const NOT_IN_WINDOW = ["schemaVersion", "contextMigrated", "groupModeFilter", "flareUIAsked", "stagePoint", "ownBalancePoint", "tournamentPoint", "minimapAngle", "tournamentLimit", "tournamentPairing", "customAccent", "contextModes", "soundChoices", "tourDone"];
 
 const lua = (arr) => `{ ${arr.map((s) => JSON.stringify(s)).join(", ")} }`;
 const CATS = ["general", "cards", "look", "position", "group", "raid", "sounds", "history", "advanced"];
@@ -680,6 +683,7 @@ matrix("6c/18: opening again builds nothing new; the frames are reused", (env) =
   env.run(OPTIONS_LUA);
   env.run(`
     local C = ADDON.ConfigUI
+    Cfg().tourDone = true -- package 7: the first-start tour (its own frames, built once) must not pop up in this count
     local n0 = CREATED.n
     CK("no window before the first open (D7)", C.frame, nil)
     C:Toggle()

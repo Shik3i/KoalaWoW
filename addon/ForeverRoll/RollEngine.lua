@@ -360,6 +360,7 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
     if isMyWin and not session.winSoundPlayed then
         session.winSoundPlayed = true
         Addon:PlayRollSound("WIN", true)
+        if Addon.Speech then Addon.Speech:Win(session) end -- Q9 (off by default)
     elseif not isMyWin and session.winner and not session.winSoundPlayed and Addon:GetConfig().winEffectOthers then
         session.winSoundPlayed = true -- 6b: the option "also for the wins of others" has the tone as well (default: only yours)
         Addon:PlayRollSound("WIN", false)
