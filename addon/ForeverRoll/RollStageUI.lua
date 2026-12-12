@@ -45,6 +45,41 @@ local function Motion()
     return not Addon:GetConfig().reducedMotion
 end
 
+-- 6b: the border styles of a card (the tooltip border is the one that was always there). Only textures that both
+-- clients have: Backdrop.lua of both defines "Interface\\Tooltips\\UI-Tooltip-Border" and UI-Tooltip-Background.
+local BACKDROPS = {
+    TOOLTIP = {
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 12, edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    },
+    THIN = {
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 12, edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    },
+    NONE = {
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        tile = true, tileSize = 12, edgeSize = 0,
+        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+    },
+}
+local LOSE_BG, LOSE_BORDER = { 0.18, 0.06, 0.08 }, { 0.92, 0.28, 0.30 }
+local WISH_BORDER = { 1.0, 0.82, 0.20 }
+local INK_TEXT, INK_MUTED = { 0.10, 0.13, 0.18 }, { 0.30, 0.34, 0.40 }
+
+-- 6b: a colour for text that stands directly on the card: on a light card it is darkened until it reads
+local function InkRGB(card, r, g, b)
+    if Addon:GetTheme().light then r, g, b = Addon.Look.InkColor(r, g, b, card.bgc) end
+    return r, g, b, 1
+end
+local function InkIf(card, text)
+    if Addon:GetTheme().light then return Addon.Look.InkText(text, card.bgc) end
+    return text
+end
+
 local function Locked(card)
     return card and card.clickLockUntil ~= nil and GetTime() < card.clickLockUntil
 end
@@ -410,6 +445,8 @@ local function CreateCard(parent)
             insets = { left = 3, right = 3, top = 3, bottom = 3 },
         })
     end
+    card.borderStyle = "TOOLTIP"
+    card.bgc = { 0, 0, 0 } -- the colour of the card ground (what the text has to stand out against)
 
     -- plain click on the card body: a minimized roll opens again (F7: Shift-click on a finished card
     -- puts its result into the chat edit box; nothing is ever sent)
@@ -710,6 +747,8 @@ function RollStageUI:ReleaseCard(card)
     if card.fadeOut and card.fadeOut:IsPlaying() then card.fadeOut:Stop() end
     if card.fadeIn and card.fadeIn:IsPlaying() then card.fadeIn:Stop() end
     if card.dice then card.dice:StopAll() end
+    Addon.WinFx:Stop(card) -- 6b: a reused card carries nothing of the last win animation
+    card.winFxFor, card.inBegin = nil, nil
     card.revealing, card.deferResult = false, false
     card.revealer:SetScript("OnUpdate", nil)
     card:SetScript("OnUpdate", nil)
@@ -946,7 +985,7 @@ local function CardTimerOnUpdate(self, elapsed)
     if self.lastShownSec ~= sec then
         self.lastShownSec = sec
         local text = "|cffcbd5e1" .. Addon:L("ROLL_SECONDS_LEFT", sec) .. "|r"
-        self.subText:SetText(text)
+        self.subText:SetText(InkIf(self, text))
     end
 end
 
@@ -972,9 +1011,9 @@ local function RaidTimerOnUpdate(self, elapsed)
     if self.lastShownSec ~= sec then
         self.lastShownSec = sec
         if self.condensedApplied then
-            self.titleText:SetText(Addon.RaidRoll:Title(s, true))
+            self.titleText:SetText(InkIf(self, Addon.RaidRoll:Title(s, true)))
         else
-            self.subText:SetText(Addon.RaidRoll:SubText(s))
+            self.subText:SetText(InkIf(self, Addon.RaidRoll:SubText(s)))
         end
     end
 end
@@ -1525,7 +1564,48 @@ local function LayoutRaid(card, session, width, compact)
     card:SetSize(width, card.fullHeight)
 end
 
+-- 6b: on a light card every text that stands directly on it is made dark enough (colour escapes of the texts and the
+-- base colour of the lines); with a dark card the base colours are those of the font objects again
+local function InkOne(fs, bg, base)
+    local t = fs:GetText()
+    if type(t) == "string" and t ~= "" then
+        local n = Addon.Look.InkText(t, bg)
+        if n ~= t then fs:SetText(n) end
+    end
+    if base then fs:SetTextColor(base[1], base[2], base[3], 1) end
+end
+
+local function ApplyInk(card)
+    local light = Addon:GetTheme().light and true or false
+    if not light and not card.inkLight then return end
+    if light then
+        local bg = card.bgc
+        -- an item title and the chip have a colour of their own (quality, choice); the others only their escapes
+        local own = card.session and card.session.kind ~= "ITEM"
+        InkOne(card.titleText, bg, own and INK_TEXT or nil)
+        InkOne(card.choiceChip, bg, nil)
+        InkOne(card.subText, bg, INK_TEXT)
+        InkOne(card.dejaText, bg, INK_MUTED)
+        InkOne(card.srText, bg, INK_MUTED)
+        InkOne(card.rivalText, bg, INK_MUTED)
+        for _, fs in ipairs(card.lines) do InkOne(fs, bg, INK_TEXT) end
+    else
+        if card.session and card.session.kind ~= "ITEM" then card.titleText:SetTextColor(1, 0.82, 0, 1) end
+        card.subText:SetTextColor(1, 1, 1, 1)
+        card.dejaText:SetTextColor(0.5, 0.5, 0.5, 1)
+        card.srText:SetTextColor(0.5, 0.5, 0.5, 1)
+        card.rivalText:SetTextColor(0.5, 0.5, 0.5, 1)
+        for _, fs in ipairs(card.lines) do fs:SetTextColor(1, 1, 1, 1) end
+    end
+    card.inkLight = light
+end
+
 function RollStageUI:LayoutCard(card, session, model, animating)
+    self:LayoutCardBody(card, session, model, animating)
+    ApplyInk(card)
+end
+
+function RollStageUI:LayoutCardBody(card, session, model, animating)
     local cfg = Addon:GetConfig()
     ApplyCardFonts(card)
     local theme = Addon:GetTheme()
@@ -1554,19 +1634,25 @@ function RollStageUI:LayoutCard(card, session, model, animating)
 
     -- Style card backdrop (green highlight ONLY when YOU win, and not before the die has settled)
     if card.SetBackdrop then
-        if model.kind == "ITEM" and model.win and not hideResult then
-            card:SetBackdropColor(theme.winBg[1], theme.winBg[2], theme.winBg[3], cfg.alpha or 0.94)
-            card:SetBackdropBorderColor(theme.winBorder[1], theme.winBorder[2], theme.winBorder[3], 0.95)
-        elseif session.kind == "DEATHROLL" and session.finished then
-            card:SetBackdropColor(0.18, 0.06, 0.08, cfg.alpha or 0.94)
-            card:SetBackdropBorderColor(0.92, 0.28, 0.30, 0.95)
-        elseif wishNow then
-            card:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.94)
-            card:SetBackdropBorderColor(1.0, 0.82, 0.20, 1.0)
-        else
-            card:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.94)
-            card:SetBackdropBorderColor(theme.border[1], theme.border[2], theme.border[3], 0.92)
+        local style = Addon.Look:GetBorder()
+        if card.borderStyle ~= style then
+            card:SetBackdrop(BACKDROPS[style])
+            card.borderStyle = style
         end
+        local bgT, boT, boA
+        if model.kind == "ITEM" and model.win and not hideResult then
+            bgT, boT, boA = theme.winBg, theme.winBorder, 0.95
+        elseif session.kind == "DEATHROLL" and session.finished then
+            bgT, boT, boA = theme.loseBg or LOSE_BG, theme.loseBorder or LOSE_BORDER, 0.95
+        elseif wishNow then
+            bgT, boT, boA = theme.bg, WISH_BORDER, 1.0
+        else
+            bgT, boT, boA = theme.bg, theme.border, 0.92
+        end
+        card:SetBackdropColor(bgT[1], bgT[2], bgT[3], Addon.Look.BgAlpha(cfg, theme))
+        card:SetBackdropBorderColor(boT[1], boT[2], boT[3], style == "NONE" and 0 or boA)
+        local bc = card.bgc
+        bc[1], bc[2], bc[3] = bgT[1], bgT[2], bgT[3]
     end
     card.timerBg:SetWidth(max(120, width - 150))
     card.subText:SetJustifyH("LEFT")
@@ -1577,7 +1663,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
             card.iconBtn.tex:SetTexture(model.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
             local qr, qg, qb = Addon:GetQualityColor(model.quality)
             card.titleText:SetText(model.title)
-            card.titleText:SetTextColor(qr, qg, qb, 1)
+            card.titleText:SetTextColor(InkRGB(card, qr, qg, qb))
             card.iconBtn.countText:SetText("")
             card.iconBtn.lock:Hide()
             LayoutChip(card, session, model)
@@ -1596,7 +1682,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         card.titleText:SetPoint("TOPLEFT", card.iconBtn, "TOPRIGHT", 8, -1)
         card.titleText:SetPoint("RIGHT", card, "RIGHT", -72, 0)
         card.titleText:SetText(model.title)
-        card.titleText:SetTextColor(qr, qg, qb, 1)
+        card.titleText:SetTextColor(InkRGB(card, qr, qg, qb))
 
         if model.settled then
             card.timerBg:Hide()
@@ -1650,7 +1736,7 @@ function RollStageUI:LayoutCard(card, session, model, animating)
         if model.chip then
             card.choiceChip:SetText(model.chip)
             local c = model.chipColor
-            card.choiceChip:SetTextColor(c[1], c[2], c[3], 1)
+            card.choiceChip:SetTextColor(InkRGB(card, c[1], c[2], c[3]))
             card.choiceChip:Show()
         else
             card.choiceChip:Hide()
@@ -1940,6 +2026,11 @@ local function WillRoll(card, animateRollValue)
     if Dense(card.session) or not Motion() or not Addon:GetConfig().showDieSpin then
         return false
     end
+    -- 6b: "short" and "off" have no roll to wait for
+    local rm = Addon.Look:GetRollAnim()
+    if rm == "OFF" or rm == "SHORT" then
+        return false
+    end
     if animateRollValue and max(0.15, Addon:GetConfig().animDuration or 1.15) > 0.20 then
         return true
     end
@@ -1968,6 +2059,7 @@ function RollStageUI:PopulateCard(card, session, animateRollValue)
         card.deferResult = false
         self:BeginReveal(card)
     end
+    self:TryWinEffect(card) -- a decided roll whose die is at rest (the win of someone else, a roll without animation)
 end
 
 -- The die has settled: the result text and border appear, the participant lines turn up one by one
@@ -1975,6 +2067,8 @@ function RollStageUI:OnDiceFinished(card)
     if card.session and card.deferResult then
         card.deferResult = false
         self:BeginReveal(card)
+    elseif card.session then
+        self:TryWinEffect(card) -- the die of a deathroll or a raid roll has settled
     end
 end
 
@@ -1982,7 +2076,9 @@ function RollStageUI:BeginReveal(card)
     local session = card.session
     if not session or not card.inUse then return end
     card.revealing = false
+    card.inBegin = true -- the win animation starts when the lines are in (below, or in EndReveal)
     self:PopulateCard(card, session, nil)
+    card.inBegin = nil
     if Motion() and (card.revealCount or 0) > 0 and not Dense(session) then
         card.revealing = true
         card.revealShown, card.revealT = 0, 0
@@ -1990,6 +2086,8 @@ function RollStageUI:BeginReveal(card)
             card.lines[i]:Hide()
         end
         card.revealer:SetScript("OnUpdate", RevealOnUpdate)
+    else
+        self:TryWinEffect(card)
     end
 end
 
@@ -2000,10 +2098,58 @@ function RollStageUI:EndReveal(card)
         card.lines[i]:Show()
     end
     -- the winner lights up
-    if Motion() and card.session and card.session.winner and Addon:IsLocalPlayer(card.session.winner)
-        and Addon:GetConfig().showGlowEffects and card.dice.glowAnim then
-        card.dice.glowAnim:Play()
+    self:TryWinEffect(card)
+end
+
+-- 6b: who won on this card: "OWN", "OTHER" or nil (not decided, nobody)
+local function WinOwner(session)
+    local k = session.kind
+    if k == "ITEM" then
+        if not session.settled or not session.winner then return nil end
+        return Addon:IsLocalPlayer(session.winner) and "OWN" or "OTHER"
+    elseif k == "DEATHROLL" then
+        if not session.finished or session.aborted or not session.winner then return nil end
+        return Addon:IsLocalPlayer(session.winner) and "OWN" or "OTHER"
+    elseif k == "RAID" then
+        if not session.finished or not session.winnerKey then return nil end
+        local mine = Addon.RaidRoll:MyRoll(session)
+        return (mine and mine.key == session.winnerKey) and "OWN" or "OTHER"
     end
+    return nil
+end
+
+-- The win animation of a card, once per roll: when the result is there (die at rest, lines in). Own wins always,
+-- the wins of others only with the option. Reduced motion plays none (WinFx).
+function RollStageUI:TryWinEffect(card)
+    local s = card.session
+    if not s or not card.inUse or card.winFxFor == s or card.revealing or card.inBegin or card.deferResult then return end
+    if card.dice.scrambleActive or not card:IsVisible() then return end
+    local who = WinOwner(s)
+    if not who then return end
+    card.winFxFor = s
+    if Dense(s) then return end
+    if who == "OTHER" and not Addon:GetConfig().winEffectOthers then return end
+    Addon.WinFx:Play(card)
+end
+
+-- 6b: the look changed (skin, animations, border, profile): what is running ends on the spot, every die is tinted in
+-- the new skin and the cards are laid out again. A win animation that has not played is not started by this.
+function RollStageUI:ApplyLook()
+    if not self.anchor then return end
+    for _, card in ipairs(self.cardPool) do
+        card.dice:Complete()
+        Addon.WinFx:Stop(card)
+        card.dice:ReapplySkin()
+        if card.inUse and card.session and WinOwner(card.session) then card.winFxFor = card.session end
+    end
+    self:ApplyLayout()
+end
+
+-- 6b: the "Preview" button: a test card of the look as chosen (item card, own win). Nothing is rolled, nothing is
+-- sent to the chat, nothing is recorded.
+function RollStageUI:ShowLookPreview()
+    if not Addon.RollEngine then return end
+    return Addon.RollEngine:SimulateItemRoll(true)
 end
 
 -- everything that is moving finishes on the spot (reduced motion switched on, or a stage reset)
@@ -2011,6 +2157,7 @@ function RollStageUI:FinishAllMotion()
     for _, card in ipairs(self.cardPool) do
         if card.inUse then
             card.dice:Complete()
+            Addon.WinFx:Stop(card) -- 6b
             if card.fadeIn:IsPlaying() then card.fadeIn:Stop() end
             card.revealing, card.deferResult = false, false
             card.revealer:SetScript("OnUpdate", nil)
@@ -2067,6 +2214,7 @@ function RollStageUI:ShowCard(session, animateRollValue)
     if Motion() and card.fadeIn then
         card.fadeIn:Play()
     end
+    self:TryWinEffect(card) -- a decided roll that is shown for the first time
     tinsert(self.activeCards, card)
     self:OrderForWish()
     self:ReflowCards()

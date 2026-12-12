@@ -64,6 +64,15 @@ function M:UnregisterEvent(e) for i, f in ipairs(EV[e] or {}) do if f == self th
 function M:GetParent() return self._parent end
 -- the last border colour (r, g, b, a) so that tests can read what a card or button was given
 function M:SetBackdropBorderColor(r, g, b, a) self._bc = { r, g, b, a } end
+-- what the addon gave to colours, textures and fonts (read by the look tests; no pixels are drawn)
+function M:SetBackdropColor(r, g, b, a) self._bg = { r, g, b, a } end
+function M:SetTextColor(r, g, b, a) self._tc = { r, g, b, a } end
+function M:SetVertexColor(r, g, b, a) self._vc = { r, g, b, a } end
+function M:SetDesaturated(b) self._desat = b and true or false end
+function M:SetBlendMode(m) self._blend = m end
+function M:SetColorTexture(r, g, b, a) self._ct = { r, g, b, a } end
+function M:SetTexture(p) self._tex = p end
+function M:SetBackdrop(t) self._backdrop = t end
 function M:SetEnabled(b) self._en = b end
 function M:IsEnabled() return self._en ~= false end
 function M:SetSize(w, h) self._w = w self._h = h end
@@ -143,7 +152,9 @@ function AG:Play()
 end
 function AG:Stop() self._playing = false end
 PLAYED = {}
+CREATED = { n = 0 } -- every frame, texture, font string and animation group that was made (the "no new objects" tests count them)
 function M:CreateAnimationGroup()
+  CREATED.n = CREATED.n + 1
   return setmetatable({ _anims = {}, _s = {}, _playing = false, _owner = self }, AG)
 end
 
@@ -188,7 +199,7 @@ local function new(parent)
   local o = { _shown = true, _s = {}, _parent = parent }
   return setmetatable(o, { __index = function(_, k)
     if M[k] then return M[k] end
-    if type(k) == "string" and k:find("^Create") then return function(self) return new(self) end end
+    if type(k) == "string" and k:find("^Create") then return function(self) CREATED.n = CREATED.n + 1 return new(self) end end
     if type(k) == "string" and k:find("^[A-Z]") and not k:find("^SetScale[FT]") then return function() end end
   end })
 end
@@ -196,6 +207,7 @@ UIParent = new()
 UIParent._w, UIParent._h = 1920, 1080
 Minimap = new()
 CreateFrame = function(_, name, parent)
+  CREATED.n = CREATED.n + 1
   local f = new(parent or UIParent)
   if parent then
     parent._children = rawget(parent, "_children") or {}
@@ -310,6 +322,7 @@ SOUNDKIT = {
   UI_EPICLOOT_TOAST = 31578, ACHIEVEMENT_MENU_OPEN = 13832, RAID_WARNING = 8959,
   IG_MAINMENU_OPTION_CHECKBOX_ON = 856, IG_QUEST_LOG_ABANDON_QUEST = 846,
   IG_QUEST_LIST_OPEN = 875, ALARM_CLOCK_WARNING_2 = 18871, UI_BNET_TOAST = 18019, READY_CHECK = 8960, IG_QUEST_LIST_COMPLETE = 878,
+  LOOT_WINDOW_COIN_SOUND = 120, UI_RAID_BOSS_DEFEATED = 50111, UI_LEGENDARY_LOOT_TOAST = 63971,
 }
 
 -- items and item APIs. ITEMINFO[id] = { name, quality, texture } for "cached" items.

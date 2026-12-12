@@ -19,6 +19,22 @@ local function SetAnimScale(anim, fromScale, toScale, legacyFactor)
     end
 end
 
+-- the same for a scale that differs in x and y (the flip turns the die over its vertical axis)
+local function SetAnimScaleXY(anim, fromX, fromY, toX, toY, legacyX, legacyY)
+    if anim.SetScaleFrom and anim.SetScaleTo then
+        anim:SetScaleFrom(fromX, fromY)
+        anim:SetScaleTo(toX, toY)
+    elseif anim.SetScale then
+        anim:SetScale(legacyX, legacyY)
+    end
+end
+
+local TUMBLE_DEGREES = { 28, -52, 36, -12 } -- wobble: the sum is 0, the die ends where it began
+local TUMBLE_HOPS = { 12, -12, 7, -7 }
+local SPIN_BODY_TINT = { 0.45, 0.62, 0.86, 1.0 } -- neutral tint while a roll is running
+local SPIN_RING_TINT = { 0.38, 0.78, 0.98 }
+local INK_DARK = { 0.05, 0.06, 0.09 }
+
 -- Module-level reusable OnUpdate handler (zero closure allocation per roll)
 local function ScrambleOnUpdate(self, elapsed)
     if not self.scrambleActive then
@@ -159,6 +175,57 @@ function DiceWidget:Create(parent, size)
     end)
     box.glowAnim = glowAnim
 
+    -- Pre-allocated AnimationGroup 4 (roll "tumble"): the body wobbles and hops; 5 (roll "flip"): it turns over
+    -- twice; 6 (win "pulse"): the whole die swells three times. Durations are set per roll, nothing is created then.
+    local tumble = body:CreateAnimationGroup()
+    box.tumbleAnims = {}
+    for i = 1, 4 do
+        local rot = tumble:CreateAnimation("Rotation")
+        rot:SetDegrees(TUMBLE_DEGREES[i])
+        rot:SetDuration(0.2)
+        rot:SetSmoothing("IN_OUT")
+        rot:SetOrigin("CENTER", 0, 0)
+        rot:SetOrder(i)
+        local hop = tumble:CreateAnimation("Translation")
+        hop:SetOffset(0, TUMBLE_HOPS[i])
+        hop:SetDuration(0.2)
+        hop:SetSmoothing("IN_OUT")
+        hop:SetOrder(i)
+        box.tumbleAnims[#box.tumbleAnims + 1] = rot
+        box.tumbleAnims[#box.tumbleAnims + 1] = hop
+    end
+    box.tumbleBody = tumble
+
+    local flip = body:CreateAnimationGroup()
+    box.flipAnims = {}
+    for i = 1, 4 do
+        local closing = (i % 2 == 1)
+        local s = flip:CreateAnimation("Scale")
+        if closing then
+            SetAnimScaleXY(s, 1.0, 1.0, 0.08, 1.0, 0.08, 1.0)
+        else
+            SetAnimScaleXY(s, 0.08, 1.0, 1.0, 1.0, 12.5, 1.0)
+        end
+        s:SetDuration(0.2)
+        s:SetSmoothing(closing and "IN" or "OUT")
+        s:SetOrigin("CENTER", 0, 0)
+        s:SetOrder(i)
+        box.flipAnims[i] = s
+    end
+    box.flipBody = flip
+
+    local winPulse = box:CreateAnimationGroup()
+    for i = 1, 6 do
+        local up = (i % 2 == 1)
+        local s = winPulse:CreateAnimation("Scale")
+        if up then SetAnimScale(s, 1.0, 1.30, 1.30) else SetAnimScale(s, 1.30, 1.0, 0.769) end
+        s:SetDuration(0.16)
+        s:SetSmoothing(up and "OUT" or "IN")
+        s:SetOrigin("CENTER", 0, 0)
+        s:SetOrder(i)
+    end
+    box.winPulse = winPulse
+
     -- State for number scramble
     box.scrambleActive = false
     box.scrambleElapsed = 0
@@ -176,6 +243,47 @@ function DiceWidget:Create(parent, size)
         if self.spinRing and self.spinRing:IsPlaying() then self.spinRing:Stop() end
         if self.settleGroup and self.settleGroup:IsPlaying() then self.settleGroup:Stop() end
         if self.glowAnim and self.glowAnim:IsPlaying() then self.glowAnim:Stop() end
+        if self.tumbleBody and self.tumbleBody:IsPlaying() then self.tumbleBody:Stop() end
+        if self.flipBody and self.flipBody:IsPlaying() then self.flipBody:Stop() end
+        if self.winPulse and self.winPulse:IsPlaying() then self.winPulse:Stop() end
+    end
+
+    -- All three layers of the die go through here: the skin decides how the colour of the result is shown.
+    -- CLASSIC (the default) is the old look: body, ring and glow in the colour of the result.
+    function box:Tint(c, ringC, ringA, withGlow)
+        self.tintC, self.tintRing, self.tintRA, self.tintGlow = c, ringC, ringA, withGlow
+        local Look = Addon.Look
+        local skin = Look and Look:GetDiceSkin()
+        local r, g, b, a = c[1], c[2], c[3], c[4] or 1.0
+        local rc = ringC or c
+        if not skin or not skin.body then
+            body:SetVertexColor(r, g, b, a)
+            ring:SetVertexColor(rc[1], rc[2], rc[3], ringA)
+            if withGlow then glow:SetVertexColor(r, g, b, 1.0) end
+            if body.SetDesaturated then body:SetDesaturated(false) end
+            ring:SetBlendMode("BLEND")
+            numText:SetTextColor(1, 1, 1, 1)
+            return
+        end
+        local m, sb, sr = skin.mix, skin.body, skin.ring
+        local br, bg, bb = sb[1] * (1 - m) + r * m, sb[2] * (1 - m) + g * m, sb[3] * (1 - m) + b * m
+        local rm = m * 0.6
+        body:SetVertexColor(br, bg, bb, a)
+        ring:SetVertexColor(sr[1] * (1 - rm) + rc[1] * rm, sr[2] * (1 - rm) + rc[2] * rm, sr[3] * (1 - rm) + rc[3] * rm, ringA)
+        if withGlow then glow:SetVertexColor(r, g, b, 1.0) end
+        if body.SetDesaturated then body:SetDesaturated(skin.desat and true or false) end
+        ring:SetBlendMode(skin.ringAdd and "ADD" or "BLEND")
+        -- the number: white or dark, whichever reads better on this body
+        if Look.Contrast(1, 1, 1, br, bg, bb) >= Look.Contrast(INK_DARK[1], INK_DARK[2], INK_DARK[3], br, bg, bb) then
+            numText:SetTextColor(1, 1, 1, 1)
+        else
+            numText:SetTextColor(INK_DARK[1], INK_DARK[2], INK_DARK[3], 1)
+        end
+    end
+
+    -- the skin was changed: the die shows its last colours again, in the new skin
+    function box:ReapplySkin()
+        if self.tintC then self:Tint(self.tintC, self.tintRing, self.tintRA, self.tintGlow) end
     end
 
     local function SetNumberDisplay(textStr)
@@ -194,9 +302,7 @@ function DiceWidget:Create(parent, size)
 
     local function ApplyStatic(self, valueText, colorTbl, glowAlpha)
         local c = colorTbl or { 0.28, 0.42, 0.62, 1.0 }
-        self.body:SetVertexColor(c[1], c[2], c[3], c[4] or 1.0)
-        self.ring:SetVertexColor(c[1], c[2], c[3], 0.85)
-        self.glow:SetVertexColor(c[1], c[2], c[3], 1.0)
+        self:Tint(c, c, 0.85, true)
         self.targetGlowAlpha = glowAlpha or 0
         self.glow:SetAlpha(self.targetGlowAlpha)
         self.SetNumberDisplay(valueText)
@@ -211,7 +317,8 @@ function DiceWidget:Create(parent, size)
         end
         self.pending = nil
         -- the settle bounce and glow flare that follow a roll are part of it: leave them running
-        if not ((self.settleGroup and self.settleGroup:IsPlaying()) or (self.glowAnim and self.glowAnim:IsPlaying())) then
+        if not ((self.settleGroup and self.settleGroup:IsPlaying()) or (self.glowAnim and self.glowAnim:IsPlaying())
+            or (self.winPulse and self.winPulse:IsPlaying())) then
             self:StopAll()
         end
         ApplyStatic(self, valueText, colorTbl, glowAlpha)
@@ -234,13 +341,12 @@ function DiceWidget:Create(parent, size)
 
     function box:FinishRoll(fromScramble)
         local c = self.finalColor or Addon.ROLL_COLORS.WIN
-        self.body:SetVertexColor(c[1], c[2], c[3], c[4] or 1.0)
-        self.ring:SetVertexColor(c[1], c[2], c[3], 0.95)
-        self.glow:SetVertexColor(c[1], c[2], c[3], 1.0)
+        self:Tint(c, c, 0.95, true)
         self.SetNumberDisplay(self.finalValue)
 
         local cfg = Addon:GetConfig()
-        local motion = not cfg.reducedMotion
+        -- roll animation "off": the number is there, nothing moves (reduced motion: the same, for every mode)
+        local motion = not cfg.reducedMotion and self.rollMode ~= "OFF"
         if motion and cfg.showGlowEffects and (self.targetGlowAlpha or 0) > 0 then
             self.glow:SetAlpha(self.targetGlowAlpha)
             self.glowAnim:Play()
@@ -277,11 +383,13 @@ function DiceWidget:Create(parent, size)
         self.targetGlowAlpha = glowAlpha or 0.45
 
         -- Neutral spin tint while rolling
-        self.body:SetVertexColor(0.45, 0.62, 0.86, 1.0)
-        self.ring:SetVertexColor(0.38, 0.78, 0.98, 0.90)
+        self:Tint(SPIN_BODY_TINT, SPIN_RING_TINT, 0.90, false)
         self.glow:SetAlpha(0)
 
-        if dur <= 0.20 or not cfg.showDieSpin or cfg.reducedMotion then
+        -- "short" is only the pop at the end, "off" not even that (a roll animation that is not known counts as spin)
+        local mode = Addon.Look and Addon.Look:GetRollAnim() or "SPIN"
+        self.rollMode = mode
+        if dur <= 0.20 or not cfg.showDieSpin or cfg.reducedMotion or mode == "OFF" or mode == "SHORT" then
             self:FinishRoll()
             return
         end
@@ -291,9 +399,18 @@ function DiceWidget:Create(parent, size)
             dur = dur + 0.3
         end
 
-        self.rotBody:SetDuration(dur * 0.92)
+        local bodyDur = dur * 0.92
+        if mode == "TUMBLE" then
+            for _, a in ipairs(self.tumbleAnims) do a:SetDuration(bodyDur / 4) end
+            self.tumbleBody:Play()
+        elseif mode == "FLIP" then
+            for _, a in ipairs(self.flipAnims) do a:SetDuration(bodyDur / 4) end
+            self.flipBody:Play()
+        else
+            self.rotBody:SetDuration(bodyDur)
+            self.spinBody:Play()
+        end
         self.rotRing:SetDuration(dur)
-        self.spinBody:Play()
         self.spinRing:Play()
 
         self.scrambleActive = true

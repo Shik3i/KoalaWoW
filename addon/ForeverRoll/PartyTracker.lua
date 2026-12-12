@@ -498,7 +498,8 @@ local function StyleBadge(badge, cfg, stats)
 
     local theme = Addon:GetTheme()
     if badge.SetBackdropColor then
-        badge:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.92)
+        local bgc = theme.badgeBg or theme.bg -- a light card theme keeps the small counter dark (its text is light)
+        badge:SetBackdropColor(bgc[1], bgc[2], bgc[3], cfg.alpha or 0.92)
         badge:SetBackdropBorderColor(theme.border[1], theme.border[2], theme.border[3], 0.90)
     end
 end

@@ -360,6 +360,9 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
     if isMyWin and not session.winSoundPlayed then
         session.winSoundPlayed = true
         Addon:PlayRollSound("WIN", true)
+    elseif not isMyWin and session.winner and not session.winSoundPlayed and Addon:GetConfig().winEffectOthers then
+        session.winSoundPlayed = true -- 6b: the option "also for the wins of others" has the tone as well (default: only yours)
+        Addon:PlayRollSound("WIN", false)
     end
 
     -- The card comes first: an error in history or badges must not leave it showing a pending roll.
@@ -1215,7 +1218,9 @@ function RollEngine:DuelRoll(dr)
 end
 
 -- Solo Simulators for testing layout, animations & history
-function RollEngine:SimulateItemRoll()
+-- forceWin (the look preview): the player's roll beats the others'. Nothing is ever rolled for real here:
+-- no RandomRoll, no chat, no history entry (isSimulated).
+function RollEngine:SimulateItemRoll(forceWin)
     self.simCounter = self.simCounter + 1
     local simID = 900000 + self.simCounter
     local sampleItems = {
@@ -1247,8 +1252,8 @@ function RollEngine:SimulateItemRoll()
         localRolled = false,
         settled = false,
         participants = {
-            { name = "Tharok", classFile = "WARRIOR", rollType = "NEED", rollValue = math.random(40, 88), isWinner = false },
-            { name = "Lyra", classFile = "PRIEST", rollType = "GREED", rollValue = math.random(20, 95), isWinner = false },
+            { name = "Tharok", classFile = "WARRIOR", rollType = "NEED", rollValue = forceWin and math.random(30, 70) or math.random(40, 88), isWinner = false },
+            { name = "Lyra", classFile = "PRIEST", rollType = "GREED", rollValue = forceWin and math.random(20, 65) or math.random(20, 95), isWinner = false },
             { name = "Kaelen", classFile = "MAGE", rollType = "PASS", rollValue = nil, isWinner = false },
         },
     }
@@ -1268,7 +1273,7 @@ function RollEngine:SimulateItemRoll()
                     name = me,
                     classFile = myClass or "PALADIN",
                     rollType = "NEED",
-                    rollValue = math.random(75, 100),
+                    rollValue = forceWin and math.random(80, 99) or math.random(75, 100),
                     isWinner = false,
                 })
                 session.localRolled = true
@@ -1281,6 +1286,7 @@ function RollEngine:SimulateItemRoll()
             end
         end)
     end
+    return session
 end
 
 function RollEngine:SimulateCustomRoll()

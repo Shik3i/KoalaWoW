@@ -43,6 +43,32 @@ Addon.THEMES = {
         winBg = { 0.06, 0.24, 0.16, 0.96 },
         winBorder = { 0.24, 0.92, 0.58, 0.98 },
     },
+    -- 6b: complete templates. LIGHT has dark text (the card texts are made readable on it, see RollStageUI) and a
+    -- background that is never thinner than minAlpha; MINIMAL is see-through (alphaMul on the opacity slider).
+    -- accentHex stays bright (chat is dark), inkHex is the one for text on the light card.
+    LIGHT = {
+        bg = { 0.93, 0.94, 0.96, 0.96 },
+        border = { 0.50, 0.56, 0.66, 0.95 },
+        accent = { 0.22, 0.74, 0.97, 1.0 },
+        accentHex = "38bdf8",
+        inkHex = "0369a1",
+        winBg = { 0.78, 0.93, 0.84, 0.97 },
+        winBorder = { 0.10, 0.60, 0.34, 0.98 },
+        loseBg = { 0.97, 0.84, 0.85, 0.97 },
+        loseBorder = { 0.75, 0.20, 0.22, 0.97 },
+        badgeBg = { 0.06, 0.08, 0.12, 0.94 },
+        light = true,
+        minAlpha = 0.75,
+    },
+    MINIMAL = {
+        bg = { 0.0, 0.0, 0.0, 0.94 },
+        border = { 0.40, 0.45, 0.52, 0.60 },
+        accent = { 0.22, 0.74, 0.97, 1.0 },
+        accentHex = "38bdf8",
+        winBg = { 0.02, 0.16, 0.09, 0.95 },
+        winBorder = { 0.16, 0.78, 0.48, 0.80 },
+        alphaMul = 0.50,
+    },
 }
 
 Addon.ROLL_COLORS = {
@@ -101,7 +127,12 @@ local DEFAULT_CONFIG = {
     soundChannel = "SFX", -- SFX | Master
 
     -- Appearance & Animation
-    theme = "MIDNIGHT",
+    theme = "MIDNIGHT",       -- MIDNIGHT | CLASSIC_GOLD | ARCANE | EMERALD | LIGHT | MINIMAL | CLASS | CUSTOM
+    cardBorder = "TOOLTIP",   -- 6b: TOOLTIP | THIN | NONE
+    diceSkin = "CLASSIC",     -- 6b: CLASSIC | GOLD | OBSIDIAN | ICE | FIRE | CLASS | NEON
+    rollAnimation = "SPIN",   -- 6b: SPIN | TUMBLE | FLIP | SHORT | OFF
+    winAnimation = "GLOW",    -- 6b: GLOW | PULSE | CONFETTI | SHIMMER | OFF
+    winEffectOthers = false,  -- 6b: the win animation and tone for the wins of others as well (default: only yours)
     scale = 1.0,
     alpha = 0.94,
     cardWidth = 360,
@@ -227,6 +258,7 @@ function Addon:ApplyConfigEverywhere()
         self.RollStageUI:UpdateMinimapButton()
         if self.RollStageUI.RefreshLocale then self.RollStageUI:RefreshLocale() end
         if self.RollStageUI.ApplyMotionSetting then self.RollStageUI:ApplyMotionSetting() end
+        if self.RollStageUI.ApplyLook then self.RollStageUI:ApplyLook() end
     end
     if self.PartyTracker then self.PartyTracker:RefreshAll() end
     if self.ConfigUI and self.ConfigUI.Refresh then
@@ -496,24 +528,38 @@ function Addon:ClampAccent(r, g, b)
     return r, g, b
 end
 
-local customTheme, customKey
+-- a dark card in an accent colour: the custom theme and (6b) the class colour theme
+local accentThemes = {}
+local function BuildAccentTheme(slot, r, g, b)
+    r, g, b = Addon:ClampAccent(r, g, b)
+    local key = string.format("%.3f/%.3f/%.3f", r, g, b)
+    local entry = accentThemes[slot]
+    if not entry or entry.key ~= key then
+        local base = Addon.THEMES.MIDNIGHT
+        entry = {
+            key = key,
+            theme = {
+                bg = base.bg,
+                border = { r * 0.55, g * 0.55, b * 0.55, 0.92 },
+                accent = { r, g, b, 1.0 },
+                accentHex = string.format("%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)),
+                winBg = { r * 0.18, g * 0.18, b * 0.18, 0.96 },
+                winBorder = { r, g, b, 0.98 },
+            },
+        }
+        accentThemes[slot] = entry
+    end
+    return entry.theme
+end
 local function BuildCustomTheme(cfg)
     local c = type(cfg.customAccent) == "table" and cfg.customAccent or {}
-    local r, g, b = Addon:ClampAccent(c[1], c[2], c[3])
-    local key = string.format("%.3f/%.3f/%.3f", r, g, b)
-    if customKey ~= key then
-        local base = Addon.THEMES.MIDNIGHT
-        customKey = key
-        customTheme = {
-            bg = base.bg,
-            border = { r * 0.55, g * 0.55, b * 0.55, 0.92 },
-            accent = { r, g, b, 1.0 },
-            accentHex = string.format("%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)),
-            winBg = { r * 0.18, g * 0.18, b * 0.18, 0.96 },
-            winBorder = { r, g, b, 0.98 },
-        }
-    end
-    return customTheme
+    return BuildAccentTheme("CUSTOM", c[1], c[2], c[3])
+end
+-- 6b: the accent is the class colour of the player; without a class (or colour) the default theme
+local function BuildClassTheme()
+    local r, g, b = Addon:GetPlayerClassRGB()
+    if not r then return Addon.THEMES.MIDNIGHT end
+    return BuildAccentTheme("CLASS", r, g, b)
 end
 
 local cbThemes = setmetatable({}, { __mode = "k" }) -- weak: dragging the color picker makes many custom themes
@@ -522,6 +568,8 @@ function Addon:GetTheme()
     local theme
     if cfg.theme == "CUSTOM" then
         theme = BuildCustomTheme(cfg)
+    elseif cfg.theme == "CLASS" then
+        theme = BuildClassTheme()
     else
         theme = self.THEMES[cfg.theme] or self.THEMES.MIDNIGHT
     end
@@ -678,7 +726,9 @@ local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NE
 local lastSoundAt, lastSoundPrio = -100, 0
 
 -- E8: sounds the player can pick per event (all SOUNDKIT keys exist on both clients)
-Addon.SOUND_CHOICES = { "DEFAULT", "EPIC", "ACHIEVEMENT", "QUEST_DONE", "QUEST_OPEN", "TOAST", "READY", "ALARM", "TICK", "RAID", "OFF" }
+-- 6b: COIN, BOSS and LEGENDARY (SOUNDKIT.LOOT_WINDOW_COIN_SOUND, UI_RAID_BOSS_DEFEATED, UI_LEGENDARY_LOOT_TOAST: in the
+-- SoundKitConstants.lua of Forever (Mainline) and Era (Vanilla))
+Addon.SOUND_CHOICES = { "DEFAULT", "EPIC", "ACHIEVEMENT", "QUEST_DONE", "QUEST_OPEN", "TOAST", "READY", "ALARM", "TICK", "RAID", "COIN", "BOSS", "LEGENDARY", "OFF" }
 
 local function SoundByChoice(choice)
     local sk = SOUNDKIT
@@ -692,6 +742,9 @@ local function SoundByChoice(choice)
     elseif choice == "ALARM" then return sk.ALARM_CLOCK_WARNING_2
     elseif choice == "TICK" then return sk.IG_MAINMENU_OPTION_CHECKBOX_ON
     elseif choice == "RAID" then return sk.RAID_WARNING
+    elseif choice == "COIN" then return sk.LOOT_WINDOW_COIN_SOUND
+    elseif choice == "BOSS" then return sk.UI_RAID_BOSS_DEFEATED
+    elseif choice == "LEGENDARY" then return sk.UI_LEGENDARY_LOOT_TOAST
     end
     return nil
 end

@@ -172,7 +172,7 @@ matrix("D7: choices with three or more options open a menu; two options still sw
     local m = ADDON.ChoiceMenu
     CK("menu open", m:IsShown(), true)
     local n = 0 for _, b in ipairs(m.frame.buttons) do if b:IsShown() then n = n + 1 end end
-    CK("one entry per theme", n, 5)
+    CK("one entry per theme", n, 8) -- 6b: light, minimal and class colour came to the five of before
     m.frame.buttons[2]._s.OnClick(m.frame.buttons[2])
     CK("picked", cfg.theme, "CLASSIC_GOLD")
     CK("menu closed", m:IsShown(), false)

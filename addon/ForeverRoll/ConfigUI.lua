@@ -432,7 +432,7 @@ function ConfigUI:RefreshPreview()
     end
     pv.title:SetText(Addon:L("CFG_PREVIEW_ITEM"))
     pv.title:SetTextColor(0.64, 0.21, 0.93, 1)
-    pv.line:SetText("|cff" .. theme.accentHex .. Addon:L("CFG_PREVIEW_WIN", 87) .. "|r")
+    pv.line:SetText("|cff" .. (theme.inkHex or theme.accentHex) .. Addon:L("CFG_PREVIEW_WIN", 87) .. "|r")
     if Addon.ApplyFont then
         Addon:ApplyFont(pv.title)
         Addon:ApplyFont(pv.line)
@@ -498,6 +498,10 @@ function ConfigUI:Initialize()
     local applyStage = function()
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
     end
+    -- 6b: skin, animations and border: what is running ends, the dice and cards take the new look at once
+    local applyLook = function()
+        if Addon.RollStageUI then Addon.RollStageUI:ApplyLook() end
+    end
     local refreshParty = function()
         if Addon.PartyTracker then Addon.PartyTracker:RefreshAll() end
     end
@@ -560,7 +564,7 @@ function ConfigUI:Initialize()
     -- TAB 2: Appearance
     local p2 = self.panels[2]
     AddHeader(p2, 0, 0, "SEC_STYLE")
-    AddCycleButton(p2, 0, -24, 245, "CFG_THEME", "theme", { "MIDNIGHT", "CLASSIC_GOLD", "ARCANE", "EMERALD", "CUSTOM" }, function(v)
+    AddCycleButton(p2, 0, -24, 245, "CFG_THEME", "theme", { "MIDNIGHT", "CLASSIC_GOLD", "ARCANE", "EMERALD", "LIGHT", "MINIMAL", "CLASS", "CUSTOM" }, function(v)
         return Addon:L("THEME_" .. tostring(v))
     end, applyStage)
     AddCycleButton(p2, 260, -24, 245, "CFG_GROW_DIR", "growDirection", { "DOWN", "UP" }, function(v)
@@ -580,6 +584,9 @@ function ConfigUI:Initialize()
     AddCheckbox(p2, 0, -288, "CFG_GLOW", "showGlowEffects")
     AddCheckbox(p2, 260, -264, "CFG_CLASS_COLORS", "showClassColors", nil, applyStage)
     AddCheckbox(p2, 260, -288, "CFG_PARTICIPANTS", "showParticipantList", nil, applyStage)
+    AddCycleButton(p2, 0, -322, 245, "CFG_BORDER", "cardBorder", Addon.Look.BORDERS, function(v)
+        return Addon:L("BORDER_" .. Addon.Look.Norm(Addon.Look.BORDERS, v, "TOOLTIP"))
+    end, applyLook)
 
     -- TAB 3: Position & Tests
     local p3 = self.panels[3]
@@ -754,6 +761,19 @@ function ConfigUI:Initialize()
         if not Addon:PickAccent() then Addon:Print(Addon:L("MSG_NO_PICKER")) end
     end)
     AddCheckbox(p6, 0, -112, "CFG_COLORBLIND", "colorblind", "CFG_COLORBLIND_TT", function() Addon:ApplyColorMode() end)
+    AddActionButton(p6, 0, -336, 300, "BTN_LOOK_PREVIEW", function()
+        if Addon.RollStageUI then Addon.RollStageUI:ShowLookPreview() end
+    end)
+    AddCycleButton(p6, 300, -240, 300, "CFG_DICE_SKIN", "diceSkin", Addon.Look.DICE_SKINS, function(v)
+        return Addon:L("DICESKIN_" .. Addon.Look.Norm(Addon.Look.DICE_SKINS, v, "CLASSIC"))
+    end, applyLook)
+    AddCycleButton(p6, 300, -268, 300, "CFG_ROLL_ANIM", "rollAnimation", Addon.Look.ROLL_ANIMS, function(v)
+        return Addon:L("ROLLANIM_" .. Addon.Look.Norm(Addon.Look.ROLL_ANIMS, v, "SPIN"))
+    end, applyLook)
+    AddCycleButton(p6, 300, -296, 300, "CFG_WIN_ANIM", "winAnimation", Addon.Look.WIN_ANIMS, function(v)
+        return Addon:L("WINANIM_" .. Addon.Look.Norm(Addon.Look.WIN_ANIMS, v, "GLOW"))
+    end, applyLook)
+    AddCheckbox(p6, 300, -324, "CFG_WIN_OTHERS", "winEffectOthers", "CFG_WIN_OTHERS_TT")
 
     AddHeader(p6, 0, -190, "SEC_CONTEXT")
     for i, ctx in ipairs({ "WORLD", "DUNGEON", "RAID" }) do
@@ -783,6 +803,7 @@ function ConfigUI:Initialize()
         partyCounterOffsetX = "showPartyCounters", partyCounterOffsetY = "showPartyCounters",
         deathrollTimeoutSec = "showDeathrolls", deathrollMinMax = "showDeathrolls", customRollWindow = "showCustomRolls",
         animDuration = "!reducedMotion", showDieSpin = "!reducedMotion",
+        rollAnimation = "!reducedMotion", winAnimation = "!reducedMotion",
     }
     for _, ctrl in ipairs(self.controls) do
         ctrl.dep = DEPS[ctrl.key]

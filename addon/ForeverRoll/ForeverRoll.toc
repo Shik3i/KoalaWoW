@@ -11,6 +11,7 @@
 Locales.lua
 Compat.lua
 Core.lua
+Look.lua
 Migration.lua
 Integration.lua
 History.lua
@@ -32,6 +33,7 @@ RaidRoll.lua
 MasterLoot.lua
 Tournament.lua
 DiceWidget.lua
+WinFx.lua
 RollStageUI.lua
 ChoiceMenu.lua
 HistoryUI.lua
