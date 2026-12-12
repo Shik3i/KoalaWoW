@@ -30,7 +30,9 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
    - Counts the money and items you pick up: passively per session (from login) and with a stopwatch (start, pause, reset) that takes your money and bags as they are at Start.
    - Each item is worth its vendor price or its auction price (Auctionator, TSM or Auctioneer, when installed), whichever is higher; soulbound items only at the vendor price.
    - Vendor, trade, mail, bank and auction windows do not count, so selling a picked-up item never counts twice.
-   - Loot money and quest money are counted apart; a profession window does not count either (crafted items were not picked up).
+   - Loot money and quest money are counted apart, junk (grey items) is one part of its own; a profession window does not count either (crafted items were not picked up).
+   - A finished stopwatch run goes into a history with its main zone; the history tab ranks the zones by gold per hour and lists the recent runs.
+   - An optional goal (`/goldclock goal 100g`) with a progress bar and the time left at the current rate; an optional idle pause (`/goldclock idle`, off by default) leaves out time after 5 minutes without a pickup.
    - Slim draggable window with gold per hour, time and total; the details add a donut chart (loot money, quest money, the most valuable items) and a table with the value of one piece and the total per item (`/goldclock`, `/gclock`). Own saved variable `GoldClockDB`; no link to the other addons.
 
 ---

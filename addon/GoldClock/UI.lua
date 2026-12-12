@@ -1,30 +1,34 @@
 local _, GC = ...
 
--- The window: a slim, flat panel. Tabs for session and stopwatch, gold per hour, time and total, three flat buttons.
--- The details add a donut chart (loot money, quest money, the most valuable items) with a legend, and a table of
--- what was picked up with the value of one piece and the total, so that many cheap items can be seen to beat one
--- expensive item.
+-- The window: a slim, flat panel. Tabs for session, stopwatch and history; gold per hour, time and total; three flat
+-- buttons; an optional goal bar. The details add a donut chart (loot money, quest money, junk, the most valuable
+-- items) with a legend, and a table of what was picked up with the value of one piece and the total, so that many
+-- cheap items can be seen to beat one expensive item. The history lists the best zones and the recent runs.
 -- Moved by dragging, shown and hidden by /goldclock.
 local UI = {}
 GC.UI = UI
 
 local floor, cos, sin, pi, format = math.floor, math.cos, math.sin, math.pi, string.format
 local WIDTH, ROW, MAX_ROWS = 280, 14, 12
-local TOP_HEIGHT = 92
+local HEAD = 92
+local GOAL_H = 22
 local CHART_HEIGHT = 104
 local EACH_W, TOTAL_W = 64, 72
 local LEFT_W = WIDTH - 20 - EACH_W - TOTAL_W - 8
 local NOTE_HEIGHT = 26
 local WHITE = "Interface\\Buttons\\WHITE8x8"
+local BEST_ZONES, RECENT_RUNS = 5, 8
 
 local ACCENT = { 1, 0.82, 0.30 }
--- loot money, quest money, then the items by value, the rest in grey
+-- loot money, quest money, junk, then the items by value, the rest in grey
 local LOOT_COLOR = { 1.00, 0.82, 0.30 }
 local QUEST_COLOR = { 0.98, 0.57, 0.24 }
+local JUNK_COLOR = { 0.62, 0.62, 0.62 }
 local ITEM_COLORS = { { 0.20, 0.83, 0.60 }, { 0.38, 0.65, 0.98 }, { 0.65, 0.55, 0.98 }, { 0.96, 0.45, 0.71 } }
-local AUCTION_HEX = "|cff7dd3fc"
-local REST = { 0.58, 0.64, 0.72 }
+local REST = { 0.45, 0.52, 0.62 }
 local EMPTY = { 0.20, 0.22, 0.27 }
+local AUCTION_HEX = "|cff7dd3fc"
+local GREY = "|cff94a3b8"
 local LEGEND_ITEMS = 4 -- items of their own in the chart; the others are "rest"
 
 -- the donut: rings of small squares, each coloured by the segment its angle falls into
@@ -45,7 +49,9 @@ local function Tooltip(owner, ...)
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
     for i = 1, select("#", ...) do
         local line = select(i, ...)
-        if i == 1 then GameTooltip:SetText(line, ACCENT[1], ACCENT[2], ACCENT[3]) else GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true) end
+        if line == nil then
+            -- skipped
+        elseif i == 1 then GameTooltip:SetText(line, ACCENT[1], ACCENT[2], ACCENT[3]) else GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true) end
     end
     GameTooltip:Show()
 end
@@ -73,6 +79,7 @@ local function FlatButton(parent, width, height, onClick, tooltip)
     b:SetSize(width, height)
     b.bg = Solid(b, "BACKGROUND", 1, 1, 1, 0.06)
     b.bg:SetAllPoints(b)
+    b.idleAlpha = 0.06
     b:SetNormalFontObject("GameFontHighlightSmall")
     b:SetHighlightFontObject("GameFontNormalSmall")
     b:SetScript("OnClick", onClick)
@@ -81,15 +88,27 @@ local function FlatButton(parent, width, height, onClick, tooltip)
         if tooltip then Tooltip(self, tooltip()) end
     end)
     b:SetScript("OnLeave", function(self)
-        self.bg:SetColorTexture(1, 1, 1, 0.06)
+        self.bg:SetColorTexture(1, 1, 1, self.idleAlpha)
         HideTooltip()
     end)
     return b
 end
 
+local function Usable(b, on)
+    if on then b:Enable() b:SetAlpha(1) else b:Disable() b:SetAlpha(0.35) end
+    b.usable = on
+end
+
 function UI:Which()
     return GC.db.view == "WATCH" and "watch" or "session"
 end
+
+function UI:IsHistory()
+    return GC.db.view == "HISTORY"
+end
+
+local TAB_TEXT = { SESSION = "TAB_SESSION", WATCH = "TAB_WATCH", HISTORY = "TAB_HISTORY" }
+local TAB_TT = { SESSION = "TT_SESSION", WATCH = "TT_WATCH" }
 
 local function BuildTab(parent, view, x)
     local tab = FlatButton(parent, 74, 18, function()
@@ -97,28 +116,24 @@ local function BuildTab(parent, view, x)
         UI.resetArmed = nil
         UI:Refresh()
     end, function()
-        return view == "WATCH" and GC:L("TAB_WATCH") or GC:L("TAB_SESSION"),
-            view == "WATCH" and GC:L("TT_WATCH") or GC:L("TT_SESSION"), GC:L("TT_DRAG")
+        return GC:L(TAB_TEXT[view]), TAB_TT[view] and GC:L(TAB_TT[view]) or nil, GC:L("TT_DRAG")
     end)
     tab:SetPoint("TOPLEFT", x, -6)
+    tab.idleAlpha = 0
     tab.bg:SetColorTexture(1, 1, 1, 0)
-    tab:SetScript("OnLeave", function(self)
-        self.bg:SetColorTexture(1, 1, 1, 0)
-        HideTooltip()
-    end)
     tab.line = Solid(tab, "OVERLAY", ACCENT[1], ACCENT[2], ACCENT[3], 1)
     tab.line:SetHeight(2)
     tab.line:SetPoint("BOTTOMLEFT", 6, 0)
     tab.line:SetPoint("BOTTOMRIGHT", -6, 0)
-    tab:SetText(view == "WATCH" and GC:L("TAB_WATCH") or GC:L("TAB_SESSION"))
+    tab:SetText(GC:L(TAB_TEXT[view]))
     tab.view = view
     return tab
 end
 
-function UI:BuildChart(f)
-    local chart = CreateFrame("Frame", nil, f)
+function UI:BuildChart(body)
+    local chart = CreateFrame("Frame", nil, body)
     chart:SetSize(CHART_R * 2 + DOT, CHART_R * 2 + DOT)
-    chart:SetPoint("TOPLEFT", 8, -(TOP_HEIGHT + 2))
+    chart:SetPoint("TOPLEFT", body, "TOPLEFT", 8, -2)
     self.chart = chart
     self.dots = {}
     for _, ring in ipairs(RINGS) do
@@ -143,16 +158,16 @@ function UI:BuildChart(f)
     self.center:SetWidth(34)
 
     self.legendRows = {}
-    for i = 1, LEGEND_ITEMS + 3 do
-        local y = -(TOP_HEIGHT + 4 + (i - 1) * ROW)
-        local sw = Solid(f, "ARTWORK", 1, 1, 1, 1)
+    for i = 1, LEGEND_ITEMS + 4 do
+        local y = -(4 + (i - 1) * ROW)
+        local sw = Solid(chart, "ARTWORK", 1, 1, 1, 1)
         sw:SetSize(8, 8)
-        sw:SetPoint("TOPLEFT", CHART_R * 2 + 22, y - 3)
-        local label = Text(f, "GameFontHighlightSmall")
-        label:SetPoint("TOPLEFT", CHART_R * 2 + 34, y)
+        sw:SetPoint("TOPLEFT", body, "TOPLEFT", CHART_R * 2 + 22, y - 3)
+        local label = Text(chart, "GameFontHighlightSmall")
+        label:SetPoint("TOPLEFT", body, "TOPLEFT", CHART_R * 2 + 34, y)
         label:SetWidth(WIDTH - CHART_R * 2 - 78)
-        local pct = Text(f, "GameFontHighlightSmall", "RIGHT")
-        pct:SetPoint("TOPRIGHT", -10, y)
+        local pct = Text(chart, "GameFontHighlightSmall", "RIGHT")
+        pct:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, y)
         pct:SetWidth(36)
         self.legendRows[i] = { swatch = sw, label = label, pct = pct }
     end
@@ -162,7 +177,7 @@ function UI:Build()
     if self.frame then return self.frame end
     local f = CreateFrame("Frame", "GoldClockFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     self.frame = f
-    f:SetSize(WIDTH, TOP_HEIGHT)
+    f:SetSize(WIDTH, HEAD)
     f:SetFrameStrata("MEDIUM")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -184,11 +199,13 @@ function UI:Build()
 
     self.tabSession = BuildTab(f, "SESSION", 6)
     self.tabWatch = BuildTab(f, "WATCH", 82)
+    self.tabHistory = BuildTab(f, "HISTORY", 158)
+    self.tabs = { self.tabSession, self.tabWatch, self.tabHistory }
 
     local close = FlatButton(f, 18, 18, function() UI:SetShown(false) end)
     close:SetPoint("TOPRIGHT", -6, -6)
+    close.idleAlpha = 0
     close.bg:SetColorTexture(1, 1, 1, 0)
-    close:SetScript("OnLeave", function(self) self.bg:SetColorTexture(1, 1, 1, 0) end)
     close:SetText("x")
     self.closeBtn = close
 
@@ -213,24 +230,37 @@ function UI:Build()
     self.detailsBtn = FlatButton(f, bw, 18, function() UI:ToggleDetails() end)
     self.detailsBtn:SetPoint("LEFT", self.resetBtn, "RIGHT", 4, 0)
 
-    self:BuildChart(f)
+    -- the goal: a line and a thin bar under the buttons
+    self.goalText = Text(f, "GameFontHighlightSmall")
+    self.goalText:SetPoint("TOPLEFT", 10, -(HEAD - 2))
+    self.goalText:SetWidth(WIDTH - 20)
+    self.goalBg = Solid(f, "ARTWORK", 1, 1, 1, 0.08)
+    self.goalBg:SetSize(WIDTH - 20, 4)
+    self.goalBg:SetPoint("TOPLEFT", 10, -(HEAD + 12))
+    self.goalBar = Solid(f, "OVERLAY", ACCENT[1], ACCENT[2], ACCENT[3], 0.9)
+    self.goalBar:SetSize(1, 4)
+    self.goalBar:SetPoint("TOPLEFT", self.goalBg, "TOPLEFT", 0, 0)
+
+    -- everything below the head hangs on the body, which moves down when the goal is shown
+    local body = CreateFrame("Frame", nil, f)
+    body:SetSize(WIDTH, 10)
+    body:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -HEAD)
+    self.body = body
+    self:BuildChart(body)
 
     -- the table: what | each | total
     self.rows = {}
     for i = 1, MAX_ROWS + 4 do
-        local y = -(TOP_HEIGHT + CHART_HEIGHT + (i - 1) * ROW)
-        local left = Text(f, "GameFontHighlightSmall")
-        left:SetPoint("TOPLEFT", 10, y)
+        local left = Text(body, "GameFontHighlightSmall")
         left:SetWidth(LEFT_W)
-        local each = Text(f, "GameFontHighlightSmall", "RIGHT")
-        each:SetPoint("TOPRIGHT", -(10 + TOTAL_W + 4), y)
+        local each = Text(body, "GameFontHighlightSmall", "RIGHT")
         each:SetWidth(EACH_W)
-        local total = Text(f, "GameFontHighlightSmall", "RIGHT")
-        total:SetPoint("TOPRIGHT", -10, y)
+        local total = Text(body, "GameFontHighlightSmall", "RIGHT")
         total:SetWidth(TOTAL_W)
         self.rows[i] = { left = left, each = each, total = total }
     end
-    self.note = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    self:PlaceRows(CHART_HEIGHT)
+    self.note = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     self.note:SetJustifyH("LEFT")
     self.note:SetWidth(WIDTH - 20)
 
@@ -244,6 +274,21 @@ function UI:Build()
         end
     end)
     return f
+end
+
+-- the rows start below the chart, or at the top of the body when there is none (the history)
+function UI:PlaceRows(top)
+    if self.rowsTop == top then return end
+    self.rowsTop = top
+    for i, row in ipairs(self.rows) do
+        local y = -(top + (i - 1) * ROW)
+        row.left:ClearAllPoints()
+        row.left:SetPoint("TOPLEFT", self.body, "TOPLEFT", 10, y)
+        row.each:ClearAllPoints()
+        row.each:SetPoint("TOPRIGHT", self.body, "TOPRIGHT", -(10 + TOTAL_W + 4), y)
+        row.total:ClearAllPoints()
+        row.total:SetPoint("TOPRIGHT", self.body, "TOPRIGHT", -10, y)
+    end
 end
 
 function UI:Init()
@@ -271,24 +316,18 @@ function UI:SetShown(on)
     end
 end
 
-function UI:ToggleView()
-    GC.db.view = GC.db.view == "WATCH" and "SESSION" or "WATCH"
-    self.resetArmed = nil
-    self:Refresh()
-end
-
 function UI:ToggleDetails()
     GC.db.expanded = not GC.db.expanded
     self:Refresh()
 end
 
 function UI:OnStart()
-    if self:Which() ~= "watch" then return end
+    if GC.db.view ~= "WATCH" then return end
     local t = GC:Tracker("watch")
     if t and t.since then GC:PauseWatch() else GC:StartWatch() end
 end
 
--- resetting throws numbers away: the first click asks, the second within three seconds does it
+-- throwing numbers away: the first click asks, the second within three seconds does it
 function UI:OnReset()
     if not self.resetArmed or Now() > self.resetArmed then
         self.resetArmed = Now() + 3
@@ -296,9 +335,16 @@ function UI:OnReset()
         return false
     end
     self.resetArmed = nil
-    if self:Which() == "watch" then
-        GC:ResetWatch()
-        GC:Print(GC:L("RESET_DONE"))
+    if self:IsHistory() then
+        GC:ClearHistory()
+        GC:Print(GC:L("HIST_CLEARED"))
+    elseif self:Which() == "watch" then
+        local e = GC:ResetWatch()
+        if e then
+            GC:Print(GC:L("RUN_SAVED", GC:Money(e.total), GC:Duration(e.secs), GC:Money(e.perHour), e.zone))
+        else
+            GC:Print(GC:L("RUN_TOO_SHORT"))
+        end
     else
         GC:ResetSession()
         GC:Print(GC:L("SESSION_RESET_DONE"))
@@ -306,11 +352,12 @@ function UI:OnReset()
     return true
 end
 
--- the parts of the chart: money, the most valuable items, the rest; shares in whole percent that add up to 100
+-- the parts of the chart: money, junk, the most valuable items, the rest; whole percent that add up to 100
 function UI:Segments(r)
     local parts = {}
     if r.lootMoney > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_LOOT"), value = r.lootMoney, color = LOOT_COLOR } end
     if r.questMoney > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_QUEST"), value = r.questMoney, color = QUEST_COLOR } end
+    if r.junkValue > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_JUNK"), value = r.junkValue, color = JUNK_COLOR, junk = true } end
     local rest, restCount, items = 0, 0, 0
     for _, e in ipairs(r.items) do
         if e.value > 0 then
@@ -387,79 +434,155 @@ function UI:RequestRefresh()
     self.dirty = true
 end
 
-function UI:Refresh()
-    local f = self.frame
-    if not f or not GC.db or not f:IsShown() then return end
-    self.dirty = nil
-    self.refreshes = (self.refreshes or 0) + 1
-    local which = self:Which()
-    local r = GC:Result(which)
-    self.result = r
-    for _, tab in ipairs({ self.tabSession, self.tabWatch }) do
-        local active = tab.view == GC.db.view or (tab.view == "SESSION" and GC.db.view ~= "WATCH")
+-- the table of a session or stopwatch: { what, each, total }; a line with only "what" spans the whole width
+function UI:ResultLines(r)
+    local lines = {}
+    if r.money == 0 and #r.items == 0 and #r.junk == 0 then
+        lines[#lines + 1] = { GREY .. GC:L("NOTHING") .. "|r" }
+        return lines, false
+    end
+    lines[#lines + 1] = { GREY .. GC:L("COL_ITEM") .. "|r", GREY .. GC:L("COL_EACH") .. "|r", GREY .. GC:L("COL_TOTAL") .. "|r", header = true }
+    if r.lootMoney > 0 or r.questMoney == 0 then
+        lines[#lines + 1] = { Hex(LOOT_COLOR) .. GC:L("LEGEND_LOOT") .. "|r", "", GC:Money(r.lootMoney), money = "LOOT" }
+    end
+    if r.questMoney > 0 then
+        lines[#lines + 1] = { Hex(QUEST_COLOR) .. GC:L("LEGEND_QUEST") .. "|r", "", GC:Money(r.questMoney), money = "QUEST" }
+    end
+    if r.junkCount > 0 then
+        lines[#lines + 1] = { Hex(JUNK_COLOR) .. GC:L("JUNK", r.junkCount) .. "|r", "", GC:Money(r.junkValue), junk = true }
+    end
+    local shown = 0
+    for _, e in ipairs(r.items) do
+        if #lines >= MAX_ROWS then break end
+        shown = shown + 1
+        local icon = e.icon and ("|T" .. tostring(e.icon) .. ":12:12:0:0:64:64:5:59:5:59|t ") or ""
+        local auction = e.source == "AUCTION"
+        local each = e.unit and ((auction and AUCTION_HEX or "") .. GC:Money(e.unit) .. (auction and "|r" or "")) or "|cff64748b-|r"
+        lines[#lines + 1] = { icon .. GC:L("ITEM_LINE", e.link or e.name, e.count), each, e.unit and GC:Money(e.value) or "|cff64748b-|r", item = e }
+    end
+    if shown < #r.items then
+        lines[#lines + 1] = { GREY .. GC:L("MORE", #r.items - shown) .. "|r" }
+    end
+    if r.noValue > 0 then
+        lines[#lines + 1] = { GREY .. GC:L("NO_VALUE", r.noValue) .. "|r" }
+    end
+    return lines, #r.items > 0
+end
+
+function UI:HistoryLines()
+    local lines = {}
+    local zones = GC:BestZones(BEST_ZONES)
+    if #zones == 0 then
+        lines[1] = { GREY .. GC:L("HIST_EMPTY") .. "|r" }
+        return lines
+    end
+    lines[#lines + 1] = { GREY .. GC:L("HIST_BEST") .. "|r", GREY .. GC:L("HIST_RUNS") .. "|r", GREY .. GC:L("HIST_AVG") .. "|r", header = true }
+    for _, z in ipairs(zones) do
+        lines[#lines + 1] = { z.zone, tostring(z.runs), Hex(ACCENT) .. GC:Money(z.perHour) .. "|r", zone = z }
+    end
+    lines[#lines + 1] = { GREY .. GC:L("HIST_RECENT") .. "|r", GREY .. GC:L("HIST_TIME") .. "|r", GREY .. "/ h|r", header = true }
+    for _, e in ipairs(GC:RecentRuns(RECENT_RUNS)) do
+        local when = date and date(GC:L("DATE_FMT"), e.at) or ""
+        lines[#lines + 1] = { GREY .. when .. "|r  " .. tostring(e.zone), GC:Duration(e.secs), GC:Money(e.perHour), run = e }
+    end
+    return lines
+end
+
+function UI:RenderHead(r, which, history)
+    for _, tab in ipairs(self.tabs) do
+        local active = tab.view == GC.db.view or (tab.view == "SESSION" and not TAB_TEXT[GC.db.view])
         if active then tab.line:Show() else tab.line:Hide() end
-        tab:SetText((active and Hex(ACCENT) or "|cff94a3b8") .. (tab.view == "WATCH" and GC:L("TAB_WATCH") or GC:L("TAB_SESSION")) .. "|r")
+        tab:SetText((active and Hex(ACCENT) or GREY) .. GC:L(TAB_TEXT[tab.view]) .. "|r")
+    end
+    local armed = self.resetArmed and Now() <= self.resetArmed
+    if not armed then self.resetArmed = nil end
+    if history then
+        local zones = GC:BestZones(1)
+        local best = zones[1]
+        self.rate:SetText(best and (Hex(ACCENT) .. GC:L("PER_HOUR", GC:Money(best.perHour)) .. "|r  " .. GREY .. best.zone .. "|r") or (GREY .. "-|r"))
+        local n, total, secs = 0, 0, 0
+        for _, e in ipairs(GC.db.history) do
+            n, total, secs = n + 1, total + (tonumber(e.total) or 0), secs + (tonumber(e.secs) or 0)
+        end
+        self.sub:SetText(GC:L("HIST_SUB", n, GC:Money(total), GC:Duration(secs)))
+        Usable(self.startBtn, false)
+        self.startBtn:SetText(GC:L("BTN_START"))
+        Usable(self.resetBtn, n > 0)
+        self.resetBtn:SetText(armed and ("|cfff87171" .. GC:L("BTN_RESET_SURE") .. "|r") or GC:L("BTN_CLEAR"))
+        Usable(self.detailsBtn, false)
+        self.detailsBtn:SetText(GC:L("BTN_DETAILS"))
+        return
     end
     -- below a minute a rate says nothing
     self.rate:SetText(Hex(ACCENT) .. GC:L("PER_HOUR", r.elapsed >= 60 and GC:Money(r.perHour) or "-") .. "|r")
     local sub = GC:L("TIME_TOTAL", GC:Duration(r.elapsed), GC:Money(r.total))
     local t = GC:Tracker(which)
-    if which == "watch" and t and not t.since then sub = sub .. "  |cff94a3b8" .. GC:L("PAUSED") .. "|r" end
+    if which == "watch" and t and not t.since then sub = sub .. "  " .. GREY .. GC:L("PAUSED") .. "|r" end
+    if t and GC:IsIdle(t) then sub = sub .. "  " .. GREY .. GC:L("IDLE") .. "|r" end
     if GC:IsBusy() then sub = sub .. "  |cfff59e0b" .. GC:L("BUSY_SHORT") .. "|r" end
     self.sub:SetText(sub)
-
-    if which == "watch" then
-        self.startBtn:Enable()
-        self.startBtn:SetText((t and t.since) and GC:L("BTN_PAUSE") or GC:L("BTN_START"))
-        self.startBtn:SetAlpha(1)
-    else
-        self.startBtn:Disable()
-        self.startBtn:SetText(GC:L("BTN_START"))
-        self.startBtn:SetAlpha(0.35)
-    end
-    self.startBtn.enabled = which == "watch"
-    local armed = self.resetArmed and Now() <= self.resetArmed
-    if not armed then self.resetArmed = nil end
-    self.resetBtn:SetText(armed and ("|cfff87171" .. GC:L("BTN_RESET_SURE") .. "|r") or GC:L("BTN_RESET"))
+    Usable(self.startBtn, which == "watch")
+    self.startBtn:SetText((which == "watch" and t and t.since) and GC:L("BTN_PAUSE") or GC:L("BTN_START"))
+    Usable(self.resetBtn, true)
+    local label = which == "watch" and GC:L("BTN_FINISH") or GC:L("BTN_RESET")
+    self.resetBtn:SetText(armed and ("|cfff87171" .. GC:L("BTN_RESET_SURE") .. "|r") or label)
+    Usable(self.detailsBtn, true)
     self.detailsBtn:SetText(GC.db.expanded and GC:L("BTN_LESS") or GC:L("BTN_DETAILS"))
+end
 
-    local expanded = GC.db.expanded and true or false
+-- the goal line and bar; returns the height they take
+function UI:RenderGoal(r, history)
+    local share, left, reached = nil, nil, nil
+    if not history then share, left, reached = GC:GoalProgress(r) end
+    if not share then
+        self.goalText:Hide() self.goalBg:Hide() self.goalBar:Hide()
+        self.goalShare = nil
+        return 0
+    end
+    local text
+    if reached then
+        text = "|cff34d399" .. GC:L("GOAL_DONE", GC:Money(GC.db.goal)) .. "|r"
+    else
+        text = GC:L("GOAL_LINE", GC:Money(GC.db.goal), floor(share * 100))
+        if left then text = text .. GREY .. GC:L("GOAL_LEFT", GC:Duration(left)) .. "|r" end
+    end
+    self.goalText:SetText(text)
+    self.goalBar:SetWidth(math.max(1, floor((WIDTH - 20) * share + 0.5)))
+    self.goalShare = share
+    self.goalText:Show() self.goalBg:Show() self.goalBar:Show()
+    return GOAL_H
+end
+
+function UI:Refresh()
+    local f = self.frame
+    if not f or not GC.db or not f:IsShown() then return end
+    self.dirty = nil
+    self.refreshes = (self.refreshes or 0) + 1
+    local history = self:IsHistory()
+    local which = self:Which()
+    local r = GC:Result(which)
+    self.result = r
+    self:RenderHead(r, which, history)
+    local top = HEAD + self:RenderGoal(r, history)
+    if self.bodyTop ~= top then
+        self.bodyTop = top
+        self.body:ClearAllPoints()
+        self.body:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -top)
+    end
+
+    local expanded = (GC.db.expanded and not history) and true or false
     self:RenderChart(r, expanded)
 
-    -- the table: { what, each, total }; a line with only "what" spans the whole width
-    local lines = {}
-    local note = false
-    if expanded then
-        if r.money == 0 and #r.items == 0 then
-            lines[#lines + 1] = { "|cff94a3b8" .. GC:L("NOTHING") .. "|r" }
-        else
-            local grey = "|cff94a3b8"
-            lines[#lines + 1] = { grey .. GC:L("COL_ITEM") .. "|r", grey .. GC:L("COL_EACH") .. "|r", grey .. GC:L("COL_TOTAL") .. "|r", header = true }
-            if r.lootMoney > 0 or r.questMoney == 0 then
-                lines[#lines + 1] = { Hex(LOOT_COLOR) .. GC:L("LEGEND_LOOT") .. "|r", "", GC:Money(r.lootMoney), money = "LOOT" }
-            end
-            if r.questMoney > 0 then
-                lines[#lines + 1] = { Hex(QUEST_COLOR) .. GC:L("LEGEND_QUEST") .. "|r", "", GC:Money(r.questMoney), money = "QUEST" }
-            end
-            local shown = 0
-            for _, e in ipairs(r.items) do
-                if #lines >= MAX_ROWS then break end
-                shown = shown + 1
-                local icon = e.icon and ("|T" .. tostring(e.icon) .. ":12:12:0:0:64:64:5:59:5:59|t ") or ""
-                local each = e.unit and ((e.source == "AUCTION" and AUCTION_HEX or "") .. GC:Money(e.unit) .. (e.source == "AUCTION" and "|r" or "")) or "|cff64748b-|r"
-                lines[#lines + 1] = { icon .. GC:L("ITEM_LINE", e.link or e.name, e.count), each, e.unit and GC:Money(e.value) or "|cff64748b-|r", item = e }
-            end
-            if shown < #r.items then
-                lines[#lines + 1] = { "|cff94a3b8" .. GC:L("MORE", #r.items - shown) .. "|r" }
-            end
-            if r.noValue > 0 then
-                lines[#lines + 1] = { "|cff94a3b8" .. GC:L("NO_VALUE", r.noValue) .. "|r" }
-            end
-            note = #r.items > 0
-        end
-        if GC:IsBusy() then
-            lines[#lines + 1] = { "|cfff59e0b" .. GC:L("BUSY") .. "|r" }
-        end
+    local lines, note = {}, false
+    if history then
+        self:PlaceRows(2)
+        lines = self:HistoryLines()
+    elseif expanded then
+        self:PlaceRows(CHART_HEIGHT)
+        lines, note = self:ResultLines(r)
+    end
+    if not history and GC:IsBusy() and expanded then
+        lines[#lines + 1] = { "|cfff59e0b" .. GC:L("BUSY") .. "|r" }
     end
     for i, row in ipairs(self.rows) do
         local l = lines[i]
@@ -478,11 +601,15 @@ function UI:Refresh()
         end
     end
     self.lines = lines
-    local height = TOP_HEIGHT
-    if expanded then height = TOP_HEIGHT + CHART_HEIGHT + #lines * ROW + 6 end
+    local height = top
+    if history then
+        height = top + 2 + #lines * ROW + 6
+    elseif expanded then
+        height = top + CHART_HEIGHT + #lines * ROW + 6
+    end
     if note then
         self.note:ClearAllPoints()
-        self.note:SetPoint("TOPLEFT", 10, -height)
+        self.note:SetPoint("TOPLEFT", self.body, "TOPLEFT", 10, -(height - top))
         self.note:SetText(GC:L("SRC_NOTE"))
         self.note:Show()
         height = height + NOTE_HEIGHT
@@ -498,7 +625,9 @@ end
 local function Slash(msg)
     if not GC.db or not GC.started then return end
     UI:Build()
-    local cmd = string.lower((tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+    local raw = (tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+    local cmd, arg = raw:match("^(%S*)%s*(.-)$")
+    cmd = string.lower(cmd or "")
     if cmd == "" then
         UI:SetShown(not GC.db.shown)
     elseif cmd == "show" then
@@ -512,21 +641,40 @@ local function Slash(msg)
     elseif cmd == "pause" or cmd == "stop" then
         GC:PauseWatch()
     elseif cmd == "reset" then
-        if UI:Which() == "watch" then
-            GC:ResetWatch()
-            GC:Print(GC:L("RESET_DONE"))
+        if UI:Which() == "watch" and not UI:IsHistory() then
+            local e = GC:ResetWatch()
+            GC:Print(e and GC:L("RUN_SAVED", GC:Money(e.total), GC:Duration(e.secs), GC:Money(e.perHour), e.zone) or GC:L("RUN_TOO_SHORT"))
         else
             GC:ResetSession()
             GC:Print(GC:L("SESSION_RESET_DONE"))
         end
     elseif cmd == "details" then
         UI:ToggleDetails()
-    elseif cmd == "session" then
-        GC.db.view = "SESSION"
-        UI:Refresh()
-    elseif cmd == "watch" then
-        GC.db.view = "WATCH"
-        UI:Refresh()
+    elseif cmd == "session" or cmd == "watch" or cmd == "history" then
+        GC.db.view = cmd == "watch" and "WATCH" or cmd == "history" and "HISTORY" or "SESSION"
+        UI:SetShown(true)
+    elseif cmd == "goal" then
+        local low = string.lower(arg or "")
+        if low == "off" or low == "aus" or low == "0" then
+            GC:SetGoal(nil)
+            GC:Print(GC:L("GOAL_OFF"))
+        else
+            local copper = GC.ParseMoney(arg)
+            if copper then
+                GC:SetGoal(copper)
+                GC:Print(GC:L("GOAL_SET", GC:Money(copper)))
+            else
+                GC:Print(GC:L("GOAL_USAGE"))
+            end
+        end
+    elseif cmd == "idle" then
+        local low = string.lower(arg or "")
+        local on
+        if low == "on" or low == "an" then on = true
+        elseif low == "off" or low == "aus" then on = false
+        else on = not GC.db.idlePause end
+        GC:SetIdlePause(on)
+        GC:Print(on and GC:L("IDLE_ON") or GC:L("IDLE_OFF"))
     elseif cmd == "lock" then
         GC.db.locked = true
         GC:Print(GC:L("LOCKED"))

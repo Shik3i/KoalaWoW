@@ -10,6 +10,8 @@ local type, tonumber, pairs, ipairs, pcall, floor, format = type, tonumber, pair
 local tsort = table.sort
 
 local RELOAD_SECONDS = 300 -- a login this soon after the last save continues the session (a /reload)
+local IDLE_SECONDS = 300 -- optional idle pause: after this long without a pickup the stopwatch stands still
+local HISTORY_MAX = 200
 local PRICE_SECONDS = 60
 local MAX_COPPER = 100000 * 10000
 
@@ -66,7 +68,7 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- saved data
 -- ---------------------------------------------------------------------------------------------------------------------
-local DEFAULTS = { shown = true, locked = false, expanded = false, view = "SESSION" }
+local DEFAULTS = { shown = true, locked = false, expanded = false, view = "SESSION", idlePause = false }
 
 function GC:CharKey()
     local name, realm = UnitName and UnitName("player")
@@ -84,15 +86,25 @@ function GC:InitDB()
         if db[k] == nil then db[k] = v end
     end
     if type(db.chars) ~= "table" then db.chars = {} end
+    if type(db.history) ~= "table" then db.history = {} end
+    if db.goal ~= nil and (type(db.goal) ~= "number" or db.goal <= 0) then db.goal = nil end
     local key = self:CharKey()
     if type(db.chars[key]) ~= "table" then db.chars[key] = {} end
     self.db, self.char = db, db.chars[key]
 end
 
+local function ZoneName()
+    local z = (GetRealZoneText and Safe(GetRealZoneText())) or (GetZoneText and Safe(GetZoneText()))
+    if type(z) ~= "string" or z == "" then z = "?" end
+    return z
+end
+GC.ZoneName = ZoneName
+
 local function NewTracker(running, counts, now)
     local base = {}
     for id, n in pairs(counts or {}) do base[id] = n end
-    return { elapsed = 0, since = running and now or nil, money = 0, questMoney = 0, base = base }
+    return { elapsed = 0, since = running and now or nil, money = 0, questMoney = 0, base = base, startedAt = now,
+        lastPick = now, idle = 0, gainSum = 0, zones = {}, zone = ZoneName(), zoneMark = 0 }
 end
 
 local function ValidTracker(t)
@@ -229,11 +241,87 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- trackers
 -- ---------------------------------------------------------------------------------------------------------------------
-function GC:Elapsed(t)
+-- the clock time a tracker ran
+function GC:RawElapsed(t)
     if not t then return 0 end
     local e = t.elapsed
     if t.since then e = e + math.max(0, self:Now() - t.since) end
     return e
+end
+
+-- the optional idle pause (stopwatch only): time after IDLE_SECONDS without a pickup does not count, until the
+-- next pickup. Nothing is held still: the next pickup counts as usual.
+function GC:IdleOn(t)
+    return self.db and self.db.idlePause and t ~= nil and t == self:Tracker("watch") or false
+end
+
+function GC:IdleNow(t)
+    if not self:IdleOn(t) or not t.since or type(t.lastPick) ~= "number" then return 0 end
+    return math.max(0, self:Now() - t.lastPick - IDLE_SECONDS)
+end
+
+function GC:IsIdle(t)
+    return self:IdleNow(t) > 0
+end
+
+-- the time that counts: idle time once left out stays out, also after the option is switched off
+function GC:Elapsed(t)
+    if not t then return 0 end
+    local e = self:RawElapsed(t) - (tonumber(t.idle) or 0) - self:IdleNow(t)
+    return math.max(0, e)
+end
+
+-- a pickup: money or an item more than before
+function GC:Picked(t)
+    if not t or not t.since then return end
+    local now = self:Now()
+    if self:IdleOn(t) and type(t.lastPick) == "number" then
+        t.idle = (tonumber(t.idle) or 0) + math.max(0, now - t.lastPick - IDLE_SECONDS)
+    end
+    t.lastPick = now
+end
+
+function GC:SetIdlePause(on)
+    local t = self:Tracker("watch")
+    if t and t.since then
+        if on then
+            t.lastPick = self:Now()
+        else
+            t.idle = (tonumber(t.idle) or 0) + self:IdleNow(t) -- the idle time so far stays out
+        end
+    end
+    self.db.idlePause = on and true or false
+    if self.UI then self.UI:Refresh() end
+end
+
+local function GainSum(t, counts)
+    local sum = 0
+    for id, n in pairs(counts) do
+        local d = n - (t.base[id] or 0)
+        if d > 0 then sum = sum + d end
+    end
+    return sum
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- zones of a stopwatch run: its active time is booked on the zone it was spent in
+-- ---------------------------------------------------------------------------------------------------------------------
+function GC:MarkZone(t)
+    if not t then return end
+    if type(t.zones) ~= "table" then t.zones = {} end
+    local e = self:Elapsed(t)
+    local d = e - (tonumber(t.zoneMark) or 0)
+    local z = type(t.zone) == "string" and t.zone or ZoneName()
+    if d > 0 then t.zones[z] = (t.zones[z] or 0) + d end
+    t.zone, t.zoneMark = ZoneName(), e
+end
+
+local function MainZone(t)
+    local best, secs = nil, -1
+    for z, s in pairs(type(t.zones) == "table" and t.zones or {}) do
+        if s > secs or (s == secs and z < best) then best, secs = z, s end
+    end
+    return best or ZoneName()
 end
 
 function GC:StartWatch()
@@ -244,6 +332,8 @@ function GC:StartWatch()
             self.char.watch = NewTracker(true, self:ScanBags(), self:Now())
         else
             t.since = self:Now()
+            t.lastPick = t.since -- a pause is no idle time
+            t.zone = ZoneName()
         end
     end)
     return true
@@ -253,15 +343,122 @@ function GC:PauseWatch()
     local t = self:Tracker("watch")
     if not t or not t.since then return false end
     self:Change(function()
-        t.elapsed = self:Elapsed(t)
+        self:MarkZone(t)
+        t.idle = (tonumber(t.idle) or 0) + self:IdleNow(t)
+        t.elapsed = self:RawElapsed(t)
         t.since = nil
     end)
     return true
 end
 
+-- ends the stopwatch run; a run of at least a minute with something picked up goes into the history
 function GC:ResetWatch()
+    local t = self:Tracker("watch")
+    local entry
+    if t then
+        self:MarkZone(t)
+        local r = self:Result("watch")
+        if r.elapsed >= 60 and r.total > 0 then
+            local name = self:CharKey():match("^(.-)%-[^%-]*$") or self:CharKey()
+            entry = { at = tonumber(t.startedAt) or self:Now(), char = name, zone = MainZone(t), secs = floor(r.elapsed),
+                total = r.total, perHour = r.perHour, loot = r.lootMoney, quest = r.questMoney, items = r.itemValue,
+                junk = r.junkValue }
+            local h = self.db.history
+            h[#h + 1] = entry
+            while #h > HISTORY_MAX do table.remove(h, 1) end
+        end
+    end
     self.char.watch = nil
     if self.UI then self.UI:Refresh() end
+    return entry
+end
+
+function GC:ClearHistory()
+    self.db.history = {}
+    if self.UI then self.UI:Refresh() end
+end
+
+-- the zones by their average gold per hour over all runs there (a run counts for its main zone)
+function GC:BestZones(n)
+    local by, list = {}, {}
+    for _, e in ipairs(self.db.history) do
+        if type(e) == "table" and type(e.zone) == "string" and tonumber(e.secs) and tonumber(e.total) then
+            local z = by[e.zone]
+            if not z then
+                z = { zone = e.zone, runs = 0, secs = 0, total = 0, best = 0 }
+                by[e.zone] = z
+                list[#list + 1] = z
+            end
+            z.runs, z.secs, z.total = z.runs + 1, z.secs + e.secs, z.total + e.total
+            z.best = math.max(z.best, tonumber(e.perHour) or 0)
+        end
+    end
+    for _, z in ipairs(list) do z.perHour = z.secs > 0 and floor(z.total * 3600 / z.secs + 0.5) or 0 end
+    tsort(list, function(a, b)
+        if a.perHour ~= b.perHour then return a.perHour > b.perHour end
+        return a.zone < b.zone
+    end)
+    while n and #list > n do table.remove(list) end
+    return list
+end
+
+function GC:RecentRuns(n)
+    local out, h = {}, self.db.history
+    for i = #h, math.max(1, #h - (n or #h) + 1), -1 do out[#out + 1] = h[i] end
+    return out
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- a goal: "100g", "50g 20s", "1000" (whole gold); nil when nothing readable
+-- ---------------------------------------------------------------------------------------------------------------------
+function GC.ParseMoney(text)
+    text = string.lower(tostring(text or "")):gsub(",", ".")
+    local total, any = 0, false
+    for num, unit in text:gmatch("(%d+%.?%d*)%s*([gsck]?)") do
+        local v = tonumber(num)
+        if v then
+            any = true
+            if unit == "s" then total = total + v * 100
+            elseif unit == "c" or unit == "k" then total = total + v
+            else total = total + v * 10000 end -- "g" or a plain number: gold
+        end
+    end
+    if not any or total <= 0 or total > MAX_COPPER then return nil end
+    return floor(total + 0.5)
+end
+
+-- says once per run when the goal of the shown session or stopwatch is reached
+function GC:CheckGoal()
+    local goal = self.db and self.db.goal
+    if not goal then return false end
+    local which = self.db.view == "WATCH" and "watch" or "session"
+    local t = self:Tracker(which)
+    if not t or t.goalHit == goal then return false end
+    if self:Result(which).total >= goal then
+        t.goalHit = goal
+        self:Print(self:L("GOAL_DONE", self:Money(goal)))
+        return true
+    end
+    return false
+end
+
+function GC:SetGoal(copper)
+    self.db.goal = copper
+    for _, w in ipairs(self.TRACKERS) do
+        local t = self:Tracker(w)
+        if t then t.goalHit = nil end
+    end
+    if self.UI then self.UI:Refresh() end
+end
+
+-- progress towards the goal: share 0..1, seconds left at the current rate (nil when unknown), reached
+function GC:GoalProgress(r)
+    local goal = self.db.goal
+    if not goal then return nil end
+    local share = math.min(1, r.total / goal)
+    local left
+    if r.total < goal and r.perHour > 0 then left = floor((goal - r.total) * 3600 / r.perHour + 0.5) end
+    return share, left, r.total >= goal
 end
 
 function GC:ResetSession()
@@ -304,8 +501,10 @@ function GC:OnMoney()
         if t and t.since then
             t.money = t.money + delta
             if self:IsQuestMoney() then t.questMoney = (tonumber(t.questMoney) or 0) + delta end
+            self:Picked(t)
         end
     end
+    self:CheckGoal()
     if self.UI then self.UI:RequestRefresh() end
 end
 
@@ -407,8 +606,8 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 function GC:Result(which)
     local t = self:Tracker(which)
-    local r = { money = 0, lootMoney = 0, questMoney = 0, items = {}, itemValue = 0, noValue = 0, total = 0, elapsed = 0,
-        perHour = 0, running = false }
+    local r = { money = 0, lootMoney = 0, questMoney = 0, items = {}, itemValue = 0, junk = {}, junkValue = 0,
+        junkCount = 0, noValue = 0, total = 0, elapsed = 0, perHour = 0, running = false }
     if not t then return r end
     r.money, r.elapsed, r.running = t.money, self:Elapsed(t), t.since ~= nil
     r.questMoney = math.min(r.money, tonumber(t.questMoney) or 0)
@@ -425,15 +624,25 @@ function GC:Result(which)
             local name, link, quality, icon = ItemInfo(id)
             local e = { id = id, count = d, unit = unit, value = (unit or 0) * d, source = source,
                 name = name or ("item:" .. id), link = link, quality = quality, icon = icon }
-            r.items[#r.items + 1] = e
-            if unit then r.itemValue = r.itemValue + e.value else r.noValue = r.noValue + 1 end
+            if quality == 0 then
+                -- junk (grey items): only worth their vendor price, shown together
+                r.junk[#r.junk + 1] = e
+                r.junkValue, r.junkCount = r.junkValue + e.value, r.junkCount + d
+            else
+                r.items[#r.items + 1] = e
+                if unit then r.itemValue = r.itemValue + e.value else r.noValue = r.noValue + 1 end
+            end
         end
     end
     tsort(r.items, function(a, b)
         if a.value ~= b.value then return a.value > b.value end
         return a.id < b.id
     end)
-    r.total = r.money + r.itemValue
+    tsort(r.junk, function(a, b)
+        if a.value ~= b.value then return a.value > b.value end
+        return a.id < b.id
+    end)
+    r.total = r.money + r.itemValue + r.junkValue
     if r.elapsed >= 60 then r.perHour = floor(r.total * 3600 / r.elapsed + 0.5) end
     return r
 end
@@ -444,6 +653,7 @@ function GC:Report(which)
     local title = which == "session" and self:L("TITLE_SESSION") or self:L("TITLE_WATCH")
     self:Print(self:L("REPORT_HEAD", title, self:Money(r.total), self:Duration(r.elapsed), self:Money(r.perHour)))
     self:Print(self:L("REPORT_MONEY", self:Money(r.lootMoney), self:Money(r.questMoney)))
+    if r.junkCount > 0 then self:Print(self:L("REPORT_JUNK", r.junkCount, self:Money(r.junkValue))) end
     for i, e in ipairs(r.items) do
         if i > 20 then
             self:Print(self:L("MORE", #r.items - 20))
@@ -482,7 +692,9 @@ function GC:OnEnterWorld()
         local stop = saved or now
         w.elapsed = w.elapsed + math.max(0, stop - w.since)
         w.since = now
+        if type(w.lastPick) == "number" then w.lastPick = w.lastPick + math.max(0, now - stop) end
     end
+    if w then w.zone = ZoneName() end
     for _, which in ipairs(self.TRACKERS) do
         local t = c[which]
         if t and t.since then t.hold = nil end
@@ -501,10 +713,12 @@ end
 function GC:Save()
     if not self.char then return end
     local now = self:Now()
+    local w = self.char.watch
+    if w and w.since then self:MarkZone(w) end
     for _, which in ipairs(self.TRACKERS) do
         local t = self.char[which]
         if t and t.since then
-            t.elapsed = self:Elapsed(t)
+            t.elapsed = self:RawElapsed(t)
             t.since = now
         end
     end
@@ -513,6 +727,15 @@ end
 
 function GC:OnBags()
     local counts = self:ScanBags()
+    for _, w in ipairs(self.TRACKERS) do
+        local t = self:Tracker(w)
+        if t and not self:IsFrozen(t) then
+            local g = GainSum(t, counts)
+            if g > (tonumber(t.gainSum) or 0) then self:Picked(t) end
+            t.gainSum = g
+        end
+    end
+    self:CheckGoal()
     if self.baseAtFirstBags then
         local t = self.char.session
         if next(counts) ~= nil and t and self:Now() - self.baseAtFirstBags <= 60 then
@@ -546,7 +769,7 @@ local ev = CreateFrame("Frame")
 GC.eventFrame = ev
 local QUEST_EVENTS = { QUEST_COMPLETE = true, QUEST_FINISHED = true, QUEST_TURNED_IN = true }
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
-    "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN" }) do
+    "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN", "ZONE_CHANGED_NEW_AREA" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 for e in pairs(BUSY_ON) do pcall(ev.RegisterEvent, ev, e) end
@@ -560,6 +783,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_ENTERING_WORLD" then
         if GC.started then
             GC:ClearBusy() -- a loading screen closes every window, even when its closing event got lost
+            GC:MarkZone(GC:Tracker("watch"))
         else
             GC:OnEnterWorld()
         end
@@ -571,6 +795,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         GC:OnBags()
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         GC:OnItemInfo(arg1)
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        local t = GC:Tracker("watch")
+        if t and t.since then GC:MarkZone(t) end
     elseif QUEST_EVENTS[event] then
         GC:OnQuest(event)
     elseif event == "PLAYER_LOGOUT" then

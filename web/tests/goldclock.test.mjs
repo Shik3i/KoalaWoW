@@ -65,6 +65,9 @@ const PRE = `
   function ItemOf(r, id) for _, e in ipairs(r.items) do if e.id == id then return e end end end
   function Slash(m) SlashCmdList.GOLDCLOCK(m) end
   function F() return GoldClockFrame end
+  ZONE = "Westfall"
+  GetRealZoneText = function() return ZONE end
+  function Printed(key, ...) local want = GC:L(key, ...) for _, p in ipairs(PRINTS) do if p:find(want, 1, true) then return true end end return false end
 `;
 
 gmatrix("GoldClock/1: the session counts money and new items from login on, each at the higher of vendor and auction price", (env) => {
@@ -499,6 +502,161 @@ gmatrix("GoldClock/14: quest money and loot money are told apart; the table rank
     -- the session report names both kinds of money
     PRINTS = {}
     GC:Report("session")
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/15: junk (grey items) is its own part: one line, one slice, never among the items", (env, { locale }) => {
+  env.run(`
+    Enter()
+    PRICES[3300] = { "Broken Fang", 0, 25 } PRICES[3301] = { "Torn Pelt", 0, 40 }
+    Put(0, 1, 3300, 6) Put(0, 2, 3301, 2) Put(0, 3, 7909, 1) Earn(100)
+    AH[3300] = 999999                       -- an auction price for junk is never higher than worth it: still counted at most
+    local r = R()
+    CK("junk pieces", r.junkCount, 8)
+    CK("not among the items", ItemOf(r, 3300), nil)
+    CK("junk value", r.junkValue, 6 * 999999 + 80)
+    CK("in the total", r.total, r.money + r.itemValue + r.junkValue)
+    AH[3300] = nil GC:InvalidatePrices()
+    r = R()
+    CK("junk at vendor", r.junkValue, 150 + 80)
+    GC.UI.detailsBtn._s.OnClick(GC.UI.detailsBtn)
+    GC.UI:Refresh()
+    local slice, line
+    for _, p in ipairs(GC.UI.segments) do if p.junk then slice = p end end
+    for _, l in ipairs(GC.UI.lines) do if l.junk then line = l end end
+    CK("one slice", slice ~= nil and slice.label, ${JSON.stringify(locale === "deDE" ? "Plunder" : "Junk")})
+    CK("one line", line ~= nil and line[3], GC:Money(230))
+    CK("its count", line[1]:find("(8)", 1, true) ~= nil, true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/16: the idle pause is off by default; switched on, time after 5 minutes without a pickup does not count", (env) => {
+  env.run(`
+    Enter()
+    CK("off by default", GoldClockDB.idlePause, false)
+    GC:StartWatch()
+    Advance(900)
+    CK("off: all time counts", R("watch").elapsed, 900)
+    GC:ResetWatch()
+    Slash("idle")
+    CK("switched on", GoldClockDB.idlePause, true)
+    CK("said so", Printed("IDLE_ON"), true)
+    GC:StartWatch()
+    Earn(100) Advance(600)
+    CK("after 10 minutes without a pickup only 5 count", R("watch").elapsed, 300)
+    CK("idle", GC:IsIdle(GC:Tracker("watch")), true)
+    Slash("watch")
+    CK("shown as idle", GC.UI.sub:GetText():find(GC:L("IDLE"), 1, true) ~= nil, true)
+    Put(0, 1, 7909, 1)                         -- the next pickup: the clock goes on, the pickup counts
+    CK("the pickup counts", ItemOf(R("watch"), 7909).count, 1)
+    CK("still 5 minutes", R("watch").elapsed, 300)
+    Advance(60)
+    CK("runs again", R("watch").elapsed, 360)
+    -- a pause is no idle time
+    GC:PauseWatch() Advance(3600) GC:StartWatch() Advance(10)
+    CK("pause not idle", R("watch").elapsed, 370)
+    -- the session is never affected
+    CK("session counts all", R().elapsed, 900 + 600 + 60 + 3600 + 10)
+    -- switching off keeps what was idle out (the 10 seconds after the restart belong to the 5 minutes)
+    Advance(600)
+    CK("idle again", R("watch").elapsed, 370 + 290)
+    Slash("idle off")
+    CK("off", GoldClockDB.idlePause, false)
+    CK("idle time stays out", R("watch").elapsed, 660)
+    Advance(30)
+    CK("and counts everything again", R("watch").elapsed, 690)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/17: a goal shows its share and the time left, says once when it is reached, and goes away", (env) => {
+  env.run(`
+    Enter()
+    CK("parse 100g", GC.ParseMoney("100g"), 1000000)
+    CK("parse 50g 20s", GC.ParseMoney("50g 20s"), 502000)
+    CK("parse plain gold", GC.ParseMoney("12"), 120000)
+    CK("parse 2,5g", GC.ParseMoney("2,5g"), 25000)
+    CK("parse nonsense", GC.ParseMoney("abc"), nil)
+    CK("no goal: no bar", GC.UI.goalShare, nil)
+    Slash("goal 1g")
+    CK("set", GoldClockDB.goal, 10000)
+    CK("said so", Printed("GOAL_SET", GC:Money(10000)), true)
+    Earn(2500) Advance(1800)                     -- 25s in half an hour: 50s per hour
+    GC.UI:Refresh()
+    CK("share", GC.UI.goalShare, 0.25)
+    CK("time left at this rate", GC.UI.goalText:GetText():find(GC:Duration(5400), 1, true) ~= nil, true)
+    CK("the body moves down", GC.UI.bodyTop > 92, true)
+    PRINTS = {}
+    Earn(7500)
+    CK("reached: said", Printed("GOAL_DONE", GC:Money(10000)), true)
+    PRINTS = {}
+    Earn(100)
+    CK("said only once", Printed("GOAL_DONE", GC:Money(10000)), false)
+    Slash("goal nonsense")
+    CK("usage", Printed("GOAL_USAGE"), true)
+    Slash("goal off")
+    CK("removed", GoldClockDB.goal, nil)
+    GC.UI:Refresh()
+    CK("no bar", GC.UI.goalShare, nil)
+    CK("body back", GC.UI.bodyTop, 92)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/18: a finished stopwatch run goes into the history with its main zone; best zones by gold per hour", (env, { locale }) => {
+  env.run(`
+    Enter()
+    local UI = GC.UI
+    -- run 1: 10 minutes in Westfall, 20 in Duskwood
+    GC:StartWatch()
+    Earn(3000) Advance(600)
+    ZONE = "Duskwood" Fire("ZONE_CHANGED_NEW_AREA")
+    Earn(9000) Advance(1200)
+    Slash("watch")
+    CK("finish asks first", UI:OnReset(), false)
+    CK("then finishes", UI:OnReset(), true)
+    local h = GoldClockDB.history
+    CK("one run", #h, 1)
+    CK("main zone", h[1].zone, "Duskwood")
+    CK("time", h[1].secs, 1800)
+    CK("total", h[1].total, 12000)
+    CK("per hour", h[1].perHour, 24000)
+    CK("said so", Printed("RUN_SAVED", GC:Money(12000), GC:Duration(1800), GC:Money(24000), "Duskwood"), true)
+    CK("stopwatch empty again", R("watch").total, 0)
+    -- run 2: an hour in Westfall, little gold
+    ZONE = "Westfall" Fire("ZONE_CHANGED_NEW_AREA")
+    GC:StartWatch() Earn(6000) Advance(3600) GC:ResetWatch()
+    -- a run under a minute or without a pickup is not kept
+    GC:StartWatch() Earn(500) Advance(30) GC:ResetWatch()
+    GC:StartWatch() Advance(900) GC:ResetWatch()
+    CK("two runs kept", #GoldClockDB.history, 2)
+    local best = GC:BestZones()
+    CK("best zone first", best[1].zone, "Duskwood")
+    CK("its rate", best[1].perHour, 24000)
+    CK("then", best[2].zone, "Westfall")
+    -- the history tab
+    UI.tabHistory._s.OnClick(UI.tabHistory)
+    CK("history view", GoldClockDB.view, "HISTORY")
+    CK("no chart", UI.chart:IsShown(), false)
+    CK("start off", UI.startBtn.usable, false)
+    CK("best zone in the head", UI.rate:GetText():find("Duskwood", 1, true) ~= nil, true)
+    local zones, runs = 0, 0
+    for _, l in ipairs(UI.lines) do if l.zone then zones = zones + 1 end if l.run then runs = runs + 1 end end
+    CK("zones listed", zones, 2)
+    CK("runs listed", runs, 2)
+    CK("newest run first", UI.lines[#UI.lines].run.zone, "Duskwood")
+    -- clearing asks first
+    CK("clear asks", UI:OnReset(), false)
+    CK("clear", UI:OnReset(), true)
+    CK("empty", #GoldClockDB.history, 0)
+    UI:Refresh()
+    CK("empty text", UI.lines[1][1]:find(GC:L("HIST_EMPTY"), 1, true) ~= nil, true)
+    -- the history keeps at most 200 runs
+    for i = 1, 205 do GoldClockDB.history[i] = { at = i, zone = "Z" .. (i % 3), secs = 600, total = i, perHour = i * 6 } end
+    GC:StartWatch() Earn(100) Advance(120) GC:ResetWatch()
+    CK("capped", #GoldClockDB.history, 200)
   `);
   noFails(env);
 });
