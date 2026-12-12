@@ -619,6 +619,38 @@ matrix("6a/7: solo session: kept after leaving the group, survives /reload and r
 // ---------------------------------------------------------------------------------------------------
 // 8: finding the own frame
 // ---------------------------------------------------------------------------------------------------
+matrix("6a/8: secret alpha, size and position of foreign frames (Forever) are never compared; such a frame can still carry the badge", (env) => {
+  env.run(`${PRE}
+    PF = MakeFrame("PlayerFrame", 190, 60)
+    PF:Hide()
+    FLARE = MakeFrame("FlareUnitPlayer", 220, 44, 400, -400)
+    FLARE.fuiUnit = "player"
+    FLARE.GetAlpha = function() return SECRET end
+    FLARE.GetWidth = function() return SECRET end
+    FLARE.GetLeft = function() return SECRET end
+    ClickCastFrames = { [FLARE] = true }
+  `);
+  env.login();
+  env.run(`
+    local ok, err = pcall(function() ADDON.PartyTracker.frameCache = {} ADDON.PartyTracker:RefreshAll() end)
+    CK("no error", ok and "ok" or tostring(err), "ok")
+    CK("the frame of unknown size carries the badge", BadgeOn(FLARE), true)
+    -- a frame of known size wins against one of unknown size
+    SIZED = MakeFrame("FlareUnitPlayer2", 200, 40, 400, -500)
+    SIZED.fuiUnit = "player"
+    ClickCastFrames[SIZED] = true
+    ok, err = pcall(function() ADDON.PartyTracker.frameCache = {} ADDON.PartyTracker:RefreshAll() end)
+    CK("no error with both", ok and "ok" or tostring(err), "ok")
+    CK("the known size wins", BadgeOn(SIZED), true)
+    -- a secret visibility: not usable
+    SIZED.IsVisible = function() return SECRET end
+    ok, err = pcall(function() ADDON.PartyTracker.frameCache = {} ADDON.PartyTracker:RefreshAll() end)
+    CK("no error with a secret visibility", ok and "ok" or tostring(err), "ok")
+    CK("back to the other frame", BadgeOn(FLARE), true)
+  `);
+  noFails(env);
+});
+
 matrix("6a/8: a replacement UI: the badge hangs on the widest click-cast frame of the player; hidden or faded Blizzard frame is skipped", (env) => {
   env.run(`${PRE}
     PF = MakeFrame("PlayerFrame", 190, 60)

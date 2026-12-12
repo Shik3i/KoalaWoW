@@ -328,7 +328,14 @@ GetBuildInfo = function() return FOREVER and "1.60.1" or "1.15.9", "12345", "Dec
 LOADED_ADDONS = {}
 C_AddOns = { IsAddOnLoaded = function(n) return LOADED_ADDONS[n] or false end }
 
-SECRET = setmetatable({}, { __tostring = function() return "<secret>" end })
+-- like the client: a secret value may be passed on, but comparing, calculating or concatenating it is an error
+local function SecretError() error("attempt to use a secret value, while execution tainted by 'ForeverRoll'", 2) end
+SECRET = setmetatable({}, {
+  __tostring = function() return "<secret>" end,
+  __lt = SecretError, __le = SecretError, __add = SecretError, __sub = SecretError, __mul = SecretError,
+  __div = SecretError, __mod = SecretError, __pow = SecretError, __unm = SecretError, __idiv = SecretError,
+  __concat = SecretError, __len = SecretError,
+})
 canaccessvalue = function(v) return v ~= SECRET end
 
 SOUNDS = {}

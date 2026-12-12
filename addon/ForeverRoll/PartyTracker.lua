@@ -53,22 +53,32 @@ end
 
 local SearchUnitFrame
 
+-- A number read from a foreign frame. Forever hands out secret values there (the alpha of a unit frame out of range,
+-- for instance): those must never be compared or calculated with, so they count as unknown.
+local function Num(ok, v)
+    v = ok and SafeRead(v) or nil
+    return type(v) == "number" and v or nil
+end
+
 -- A frame is usable when it is shown, not faded out (some UI replacements hide the Blizzard frames by alpha), has a
--- body worth hanging a badge on and lies on the screen.
+-- body worth hanging a badge on and lies on the screen. What cannot be read is not held against the frame, except
+-- its visibility.
 local function UsableFrame(f)
     if type(f) ~= "table" or not f.IsVisible then return false end
     local ok, vis = pcall(f.IsVisible, f)
-    if not ok or not vis then return false end
+    if not ok or SafeRead(vis) ~= true then return false end
     if f.GetAlpha then
-        local okA, a = pcall(f.GetAlpha, f)
-        if okA and type(a) == "number" and a <= 0.05 then return false end
+        local a = Num(pcall(f.GetAlpha, f))
+        if a and a <= 0.05 then return false end
     end
     if f.GetLeft and f.GetRight and f.GetTop and f.GetBottom and f.GetEffectiveScale and UIParent and UIParent.GetWidth then
-        local ok2, l, r, t, b = pcall(function() return f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom() end)
-        if ok2 and type(l) == "number" and type(r) == "number" and type(t) == "number" and type(b) == "number" then
-            local es = f:GetEffectiveScale() or 1
-            local ues = UIParent:GetEffectiveScale() or 1
-            local sw, sh = UIParent:GetWidth() * ues, UIParent:GetHeight() * ues
+        local l, r = Num(pcall(f.GetLeft, f)), Num(pcall(f.GetRight, f))
+        local t, b = Num(pcall(f.GetTop, f)), Num(pcall(f.GetBottom, f))
+        local es = Num(pcall(f.GetEffectiveScale, f))
+        local ues = Num(pcall(UIParent.GetEffectiveScale, UIParent))
+        local uw, uh = Num(pcall(UIParent.GetWidth, UIParent)), Num(pcall(UIParent.GetHeight, UIParent))
+        if l and r and t and b and es and ues and uw and uh then
+            local sw, sh = uw * ues, uh * ues
             if r * es <= 0 or l * es >= sw or t * es <= 0 or b * es >= sh then return false end
         end
     end
@@ -105,11 +115,11 @@ local function SearchClickCast(unit)
                 if ok then fUnit = SafeRead(attr) end
             end
             if fUnit == unit then
-                local okW, w = pcall(f.GetWidth, f)
-                local okH, h = pcall(f.GetHeight, f)
-                local fw = (okW and w) or 0
-                local fh = (okH and h) or 0
-                if fw >= 30 and fh >= 14 and fw > bestWidth then
+                local fw, fh = Num(pcall(f.GetWidth, f)), Num(pcall(f.GetHeight, f))
+                if not fw or not fh then
+                    -- size unknown: only when no frame of a known size fits
+                    bestFrame = bestFrame or f
+                elseif fw >= 30 and fh >= 14 and fw > bestWidth then
                     bestWidth = fw
                     bestFrame = f
                 end
