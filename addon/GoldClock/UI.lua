@@ -1,23 +1,28 @@
 local _, GC = ...
 
 -- The window: a slim, flat panel. Tabs for session and stopwatch, gold per hour, time and total, three flat buttons.
--- The details add a donut chart (money against the most valuable items) with a legend and the list of items.
+-- The details add a donut chart (loot money, quest money, the most valuable items) with a legend, and a table of
+-- what was picked up with the value of one piece and the total, so that many cheap items can be seen to beat one
+-- expensive item.
 -- Moved by dragging, shown and hidden by /goldclock.
 local UI = {}
 GC.UI = UI
 
 local floor, cos, sin, pi, format = math.floor, math.cos, math.sin, math.pi, string.format
-local WIDTH, ROW, MAX_ROWS = 236, 14, 10
+local WIDTH, ROW, MAX_ROWS = 280, 14, 12
 local TOP_HEIGHT = 92
-local CHART_HEIGHT = 92
+local CHART_HEIGHT = 104
+local EACH_W, TOTAL_W = 64, 72
+local LEFT_W = WIDTH - 20 - EACH_W - TOTAL_W - 8
+local NOTE_HEIGHT = 26
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 
 local ACCENT = { 1, 0.82, 0.30 }
--- money first, then the items by value, the rest in grey
-local COLORS = {
-    { 1.00, 0.82, 0.30 }, { 0.20, 0.83, 0.60 }, { 0.38, 0.65, 0.98 }, { 0.65, 0.55, 0.98 },
-    { 0.96, 0.45, 0.71 }, { 0.98, 0.57, 0.24 },
-}
+-- loot money, quest money, then the items by value, the rest in grey
+local LOOT_COLOR = { 1.00, 0.82, 0.30 }
+local QUEST_COLOR = { 0.98, 0.57, 0.24 }
+local ITEM_COLORS = { { 0.20, 0.83, 0.60 }, { 0.38, 0.65, 0.98 }, { 0.65, 0.55, 0.98 }, { 0.96, 0.45, 0.71 } }
+local AUCTION_HEX = "|cff7dd3fc"
 local REST = { 0.58, 0.64, 0.72 }
 local EMPTY = { 0.20, 0.22, 0.27 }
 local LEGEND_ITEMS = 4 -- items of their own in the chart; the others are "rest"
@@ -126,16 +131,19 @@ function UI:BuildChart(f)
             dot:SetSize(DOT, DOT)
             dot:SetPoint("CENTER", chart, "CENTER", floor(cos(angle) * radius + 0.5), floor(sin(angle) * radius + 0.5))
             dot:SetColorTexture(EMPTY[1], EMPTY[2], EMPTY[3], 1)
+            dot.c = EMPTY
             dot.pos = pos
             self.dots[#self.dots + 1] = dot
         end
     end
+    chart:Hide()
+    self.chartShown = false
     self.center = Text(chart, "GameFontHighlightSmall", "CENTER")
     self.center:SetPoint("CENTER", chart, "CENTER", 0, 0)
     self.center:SetWidth(34)
 
     self.legendRows = {}
-    for i = 1, LEGEND_ITEMS + 2 do
+    for i = 1, LEGEND_ITEMS + 3 do
         local y = -(TOP_HEIGHT + 4 + (i - 1) * ROW)
         local sw = Solid(f, "ARTWORK", 1, 1, 1, 1)
         sw:SetSize(8, 8)
@@ -207,22 +215,30 @@ function UI:Build()
 
     self:BuildChart(f)
 
+    -- the table: what | each | total
     self.rows = {}
-    for i = 1, MAX_ROWS + 3 do
+    for i = 1, MAX_ROWS + 4 do
         local y = -(TOP_HEIGHT + CHART_HEIGHT + (i - 1) * ROW)
         local left = Text(f, "GameFontHighlightSmall")
         left:SetPoint("TOPLEFT", 10, y)
-        left:SetWidth(WIDTH - 112)
-        local right = Text(f, "GameFontHighlightSmall", "RIGHT")
-        right:SetPoint("TOPRIGHT", -10, y)
-        right:SetWidth(98)
-        self.rows[i] = { left = left, right = right }
+        left:SetWidth(LEFT_W)
+        local each = Text(f, "GameFontHighlightSmall", "RIGHT")
+        each:SetPoint("TOPRIGHT", -(10 + TOTAL_W + 4), y)
+        each:SetWidth(EACH_W)
+        local total = Text(f, "GameFontHighlightSmall", "RIGHT")
+        total:SetPoint("TOPRIGHT", -10, y)
+        total:SetWidth(TOTAL_W)
+        self.rows[i] = { left = left, each = each, total = total }
     end
+    self.note = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    self.note:SetJustifyH("LEFT")
+    self.note:SetWidth(WIDTH - 20)
 
+    -- one redraw per second for the clock, and at most one per frame for the events (a bag update, money, item data)
     local acc = 0
     f:SetScript("OnUpdate", function(_, elapsed)
         acc = acc + (elapsed or 0)
-        if acc >= 1 then
+        if acc >= 1 or UI.dirty then
             acc = 0
             UI:Refresh()
         end
@@ -290,27 +306,23 @@ function UI:OnReset()
     return true
 end
 
-local function SourceText(source)
-    if source == "AUCTION" then return GC:L("SRC_AUCTION") end
-    if source == "VENDOR" then return GC:L("SRC_VENDOR") end
-    return "-"
-end
-
 -- the parts of the chart: money, the most valuable items, the rest; shares in whole percent that add up to 100
 function UI:Segments(r)
     local parts = {}
-    if r.money > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_MONEY"), value = r.money } end
-    local rest, restCount = 0, 0
+    if r.lootMoney > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_LOOT"), value = r.lootMoney, color = LOOT_COLOR } end
+    if r.questMoney > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_QUEST"), value = r.questMoney, color = QUEST_COLOR } end
+    local rest, restCount, items = 0, 0, 0
     for _, e in ipairs(r.items) do
         if e.value > 0 then
-            if #parts < LEGEND_ITEMS + (r.money > 0 and 1 or 0) then
-                parts[#parts + 1] = { label = e.name, value = e.value, id = e.id }
+            if items < LEGEND_ITEMS then
+                items = items + 1
+                parts[#parts + 1] = { label = e.name, value = e.value, id = e.id, color = ITEM_COLORS[items] }
             else
                 rest, restCount = rest + e.value, restCount + 1
             end
         end
     end
-    if rest > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_REST", restCount), value = rest, rest = true } end
+    if rest > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_REST", restCount), value = rest, rest = true, color = REST } end
     local total = 0
     for _, p in ipairs(parts) do total = total + p.value end
     if total <= 0 then return {}, 0 end
@@ -327,8 +339,7 @@ function UI:Segments(r)
     table.sort(order, function(a, b) return a.frac > b.frac end)
     for i = 1, 100 - sum do order[i].pct = order[i].pct + 1 end
     local c = 0
-    for i, p in ipairs(parts) do
-        p.color = p.rest and REST or COLORS[(r.money > 0 and i or i + 1)] or REST
+    for _, p in ipairs(parts) do
         p.from = c
         c = c + p.share
         p.to = c
@@ -338,6 +349,8 @@ function UI:Segments(r)
 end
 
 function UI:RenderChart(r, visible)
+    if not visible and not self.chartShown then return end -- closed and already empty: nothing to draw
+    self.chartShown = visible
     local parts = visible and self:Segments(r) or {}
     self.segments = parts
     if visible then self.chart:Show() else self.chart:Hide() end
@@ -347,8 +360,9 @@ function UI:RenderChart(r, visible)
             if dot.pos < p.to then seg = i break end
         end
         local c = seg and parts[seg].color or EMPTY
-        if dot.seg ~= seg or dot.seg == nil then
+        if dot.c ~= c then
             dot:SetColorTexture(c[1], c[2], c[3], 1)
+            dot.c = c
         end
         dot.seg = seg or 0
     end
@@ -368,9 +382,16 @@ function UI:RenderChart(r, visible)
     end
 end
 
+-- events only mark the window; the next frame draws it once, however many events came
+function UI:RequestRefresh()
+    self.dirty = true
+end
+
 function UI:Refresh()
     local f = self.frame
     if not f or not GC.db or not f:IsShown() then return end
+    self.dirty = nil
+    self.refreshes = (self.refreshes or 0) + 1
     local which = self:Which()
     local r = GC:Result(which)
     self.result = r
@@ -379,7 +400,8 @@ function UI:Refresh()
         if active then tab.line:Show() else tab.line:Hide() end
         tab:SetText((active and Hex(ACCENT) or "|cff94a3b8") .. (tab.view == "WATCH" and GC:L("TAB_WATCH") or GC:L("TAB_SESSION")) .. "|r")
     end
-    self.rate:SetText(Hex(ACCENT) .. GC:L("PER_HOUR", GC:Money(r.perHour)) .. "|r")
+    -- below a minute a rate says nothing
+    self.rate:SetText(Hex(ACCENT) .. GC:L("PER_HOUR", r.elapsed >= 60 and GC:Money(r.perHour) or "-") .. "|r")
     local sub = GC:L("TIME_TOTAL", GC:Duration(r.elapsed), GC:Money(r.total))
     local t = GC:Tracker(which)
     if which == "watch" and t and not t.since then sub = sub .. "  |cff94a3b8" .. GC:L("PAUSED") .. "|r" end
@@ -404,48 +426,69 @@ function UI:Refresh()
     local expanded = GC.db.expanded and true or false
     self:RenderChart(r, expanded)
 
+    -- the table: { what, each, total }; a line with only "what" spans the whole width
     local lines = {}
+    local note = false
     if expanded then
         if r.money == 0 and #r.items == 0 then
-            lines[#lines + 1] = { "|cff94a3b8" .. GC:L("NOTHING") .. "|r", "" }
+            lines[#lines + 1] = { "|cff94a3b8" .. GC:L("NOTHING") .. "|r" }
         else
-            lines[#lines + 1] = { Hex(COLORS[1]) .. GC:L("RAW_MONEY") .. "|r", GC:Money(r.money) }
+            local grey = "|cff94a3b8"
+            lines[#lines + 1] = { grey .. GC:L("COL_ITEM") .. "|r", grey .. GC:L("COL_EACH") .. "|r", grey .. GC:L("COL_TOTAL") .. "|r", header = true }
+            if r.lootMoney > 0 or r.questMoney == 0 then
+                lines[#lines + 1] = { Hex(LOOT_COLOR) .. GC:L("LEGEND_LOOT") .. "|r", "", GC:Money(r.lootMoney), money = "LOOT" }
+            end
+            if r.questMoney > 0 then
+                lines[#lines + 1] = { Hex(QUEST_COLOR) .. GC:L("LEGEND_QUEST") .. "|r", "", GC:Money(r.questMoney), money = "QUEST" }
+            end
             local shown = 0
             for _, e in ipairs(r.items) do
                 if #lines >= MAX_ROWS then break end
                 shown = shown + 1
                 local icon = e.icon and ("|T" .. tostring(e.icon) .. ":12:12:0:0:64:64:5:59:5:59|t ") or ""
-                local right = e.unit and (GC:Money(e.value) .. " |cff64748b" .. SourceText(e.source) .. "|r") or "|cff64748b-|r"
-                lines[#lines + 1] = { icon .. GC:L("ITEM_LINE", e.link or e.name, e.count), right }
+                local each = e.unit and ((e.source == "AUCTION" and AUCTION_HEX or "") .. GC:Money(e.unit) .. (e.source == "AUCTION" and "|r" or "")) or "|cff64748b-|r"
+                lines[#lines + 1] = { icon .. GC:L("ITEM_LINE", e.link or e.name, e.count), each, e.unit and GC:Money(e.value) or "|cff64748b-|r", item = e }
             end
             if shown < #r.items then
-                lines[#lines + 1] = { "|cff94a3b8" .. GC:L("MORE", #r.items - shown) .. "|r", "" }
+                lines[#lines + 1] = { "|cff94a3b8" .. GC:L("MORE", #r.items - shown) .. "|r" }
             end
             if r.noValue > 0 then
-                lines[#lines + 1] = { "|cff94a3b8" .. GC:L("NO_VALUE", r.noValue) .. "|r", "" }
+                lines[#lines + 1] = { "|cff94a3b8" .. GC:L("NO_VALUE", r.noValue) .. "|r" }
             end
+            note = #r.items > 0
         end
         if GC:IsBusy() then
-            lines[#lines + 1] = { "|cfff59e0b" .. GC:L("BUSY") .. "|r", "" }
+            lines[#lines + 1] = { "|cfff59e0b" .. GC:L("BUSY") .. "|r" }
         end
     end
     for i, row in ipairs(self.rows) do
         local l = lines[i]
         if l then
+            local wide = l[2] == nil and l[3] == nil
+            row.left:SetWidth(wide and (WIDTH - 20) or LEFT_W)
             row.left:SetText(l[1])
-            row.right:SetText(l[2])
-            row.left:Show()
-            row.right:Show()
+            row.each:SetText(l[2] or "")
+            row.total:SetText(l[3] or "")
+            row.left:Show() row.each:Show() row.total:Show()
         else
             row.left:SetText("")
-            row.right:SetText("")
-            row.left:Hide()
-            row.right:Hide()
+            row.each:SetText("")
+            row.total:SetText("")
+            row.left:Hide() row.each:Hide() row.total:Hide()
         end
     end
     self.lines = lines
     local height = TOP_HEIGHT
     if expanded then height = TOP_HEIGHT + CHART_HEIGHT + #lines * ROW + 6 end
+    if note then
+        self.note:ClearAllPoints()
+        self.note:SetPoint("TOPLEFT", 10, -height)
+        self.note:SetText(GC:L("SRC_NOTE"))
+        self.note:Show()
+        height = height + NOTE_HEIGHT
+    else
+        self.note:Hide()
+    end
     f:SetHeight(height)
 end
 

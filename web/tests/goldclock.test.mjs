@@ -35,7 +35,7 @@ function gmatrix(name, fn) {
 // bags: BAGS[bag][slot] = { itemID, count, bound }; items: name, quality, vendor price
 const PRE = `
   GC = ADDON
-  BAGS = { [0] = {}, [1] = {} }
+  BAGS = { [0] = {}, [1] = { [16] = { 6948, 1 } } } -- a character always carries its Hearthstone
   C_Container = {
     GetContainerNumSlots = function(b) return BAGS[b] and 16 or 0 end,
     GetContainerItemInfo = function(b, s)
@@ -269,11 +269,19 @@ gmatrix("GoldClock/6: the window shows rate, time, a donut chart with legend and
     CK("chart", UI.chart:IsShown(), true)
     CK("details", #UI.lines > 3, true)
     CK("at most the rows there are", #UI.lines <= #UI.rows, true)
-    CK("first line: the money", UI.rows[1].right:GetText(), GC:Money(12345))
+    CK("first line: the column heads", UI.lines[1].header, true)
+    CK("then the loot money", UI.rows[2].total:GetText(), GC:Money(12345))
+    -- an item line: what x count, the value of one, the total; many cheap ones before one dearer
+    local line
+    for _, l in ipairs(UI.lines) do if l.item and l.item.id == 20016 then line = l end end
+    CK("item line", line ~= nil, true)
+    CK("each", line[2], GC:Money(1600))
+    CK("total", line[3], GC:Money(1600))
+    CK("note on the price sources", UI.note:IsShown(), true)
     -- the chart: money, the four most valuable items, the rest; shares add up to 100
     local seg = UI.segments
     CK("six parts", #seg, 6)
-    CK("money first", seg[1].label, ${JSON.stringify(locale === "deDE" ? "Geld" : "Money")})
+    CK("loot money first", seg[1].label, ${JSON.stringify(locale === "deDE" ? "Beutegeld" : "Loot money")})
     CK("then the most valuable item", seg[2].label, "Thing 16")
     CK("the rest last", seg[6].rest, true)
     local sum = 0 for _, p in ipairs(seg) do sum = sum + p.pct end
@@ -333,6 +341,164 @@ gmatrix("GoldClock/7: secret or missing client values break nothing; nothing is 
     ok, err = pcall(Fire, "BAG_UPDATE_DELAYED")
     CK("no bag API", ok and "ok" or tostring(err), "ok")
     CK("nothing sent", #SENT_LINES, 0)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/9 (audit): item data of other items is ignored, prices are asked once a minute, events draw once per frame", (env) => {
+  env.run(`
+    Enter()
+    local asked = 0
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) asked = asked + 1 return AH[id] end } } }
+    for i = 1, 150 do PRICES[30000 + i] = { "Loot " .. i, 1, i } BAGS[0][(i % 16) + 1] = nil end
+    -- 150 different items picked up (more than the slots of the mock: put them in one go)
+    local n = 0
+    C_Container.GetContainerNumSlots = function(b) return b == 0 and 150 or 0 end
+    for i = 1, 150 do BAGS[0][i] = { 30000 + i, 1 } end
+    Fire("BAG_UPDATE_DELAYED")
+    GC.UI.detailsBtn._s.OnClick(GC.UI.detailsBtn)
+    asked = 0
+    for s = 1, 59 do Pass(1, 0.25) end
+    CK("prices asked once per item within a minute", asked <= 150, true)
+    -- an auction scan of another addon: thousands of answers for items we never asked for
+    Pass(1, 0.1)
+    for i = 1, 2000 do Fire("GET_ITEM_INFO_RECEIVED", 90000 + i, true) end
+    CK("foreign item data asks for no redraw", GC.UI.dirty, nil)
+    -- without events the clock is drawn once a second, not every frame
+    local before = GC.UI.refreshes
+    Pass(3, 0.05)
+    CK("once a second", GC.UI.refreshes - before <= 4, true)
+    -- a burst of bag and money events is drawn once
+    Pass(0.5, 0.5)
+    before = GC.UI.refreshes
+    for i = 1, 50 do Fire("BAG_UPDATE_DELAYED") Earn(1) end
+    CK("not drawn per event", GC.UI.refreshes, before)
+    Pass(0.1, 0.1)
+    CK("drawn once on the next frame", GC.UI.refreshes, before + 1)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/10 (audit): an item without data yet gets its price when the client answers for it", (env) => {
+  env.run(`
+    Enter()
+    local requested = 0
+    C_Item.RequestLoadItemDataByID = function() requested = requested + 1 end
+    local real = PRICES[7909] PRICES[7909] = nil
+    Put(0, 1, 7909, 2)
+    CK("no value yet", ItemOf(R(), 7909).unit, nil)
+    CK("asked once", requested, 1)
+    R() R()
+    CK("not asked again", requested, 1)
+    PRICES[7909] = real
+    CK("the answer counts", GC:OnItemInfo(7909), true)
+    CK("value now", ItemOf(R(), 7909).value, 200)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/11 (audit): a lost closing event ends with the next loading screen; secret money at closing breaks nothing", (env) => {
+  env.run(`
+    Enter()
+    Fire("MERCHANT_SHOW")
+    CK("busy", GC:IsBusy(), true)
+    -- the MERCHANT_CLOSED never comes; a loading screen follows
+    Fire("PLAYER_ENTERING_WORLD")
+    CK("not busy after loading", GC:IsBusy(), false)
+    Earn(500)
+    CK("counts again", R().money, 500)
+    Fire("TRADE_SHOW")
+    GetMoney = function() return SECRET end
+    local ok, err = pcall(Fire, "TRADE_CLOSED")
+    CK("secret money at closing", ok and "ok" or tostring(err), "ok")
+    local ok2, err2 = pcall(Fire, "PLAYER_MONEY")
+    CK("no compare with a secret", ok2 and "ok" or tostring(err2), "ok")
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/12 (audit): what is crafted is not picked up; a sold soulbound item keeps its vendor price", (env) => {
+  env.run(`
+    BAGS[0][1] = { 2589, 10 }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Put(0, 1, 2589, 4) Put(0, 2, 4306, 3)   -- linen made into something
+    Fire("TRADE_SKILL_CLOSE")
+    CK("crafting is not loot", R().total, 0)
+    AH[9999] = 999999
+    Put(0, 3, 9999, 1, true)                -- a soulbound ring from a boss
+    CK("bound at vendor", ItemOf(R(), 9999).value, 2000)
+    Fire("MERCHANT_SHOW") Put(0, 3, 9999, 0) Earn(2000) Fire("MERCHANT_CLOSED")
+    CK("sold: still the vendor price, no auction price", ItemOf(R(), 9999).value, 2000)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/13 (audit): bags the client hands out only after the login are not counted as picked up; the chart recolours", (env) => {
+  env.run(`
+    BAGS[0][1] = { 2589, 20 }
+    local ready = false
+    local real = C_Container.GetContainerItemInfo
+    C_Container.GetContainerItemInfo = function(b, s) if not ready then return nil end return real(b, s) end
+    Enter()
+    ready = true
+    Fire("BAG_UPDATE_DELAYED")
+    CK("the 20 linen were there before", R().total, 0)
+    -- the chart: items alone, then money comes in and takes the first colour
+    GC.UI.detailsBtn._s.OnClick(GC.UI.detailsBtn)
+    Put(0, 2, 7909, 1)
+    GC.UI:Refresh()
+    local first = GC.UI.dots[1].c
+    Earn(50000)
+    GC.UI:Refresh()
+    CK("money takes the top of the chart", GC.UI.segments[1].label == GC:L("LEGEND_LOOT"), true)
+    CK("the dot got the new colour", GC.UI.dots[1].c ~= first, true)
+    -- below a minute there is no rate
+    GC:ResetSession() Advance(30) GC.UI:Refresh()
+    CK("no rate below a minute", GC.UI.rate:GetText():find("-", 1, true) ~= nil, true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/14: quest money and loot money are told apart; the table ranks many cheap items above one dear one", (env, { locale }) => {
+  env.run(`
+    Enter()
+    Earn(300)                                   -- coins from a mob
+    Fire("QUEST_COMPLETE") Earn(5000) Fire("QUEST_FINISHED")
+    local r = R()
+    CK("quest money", r.questMoney, 5000)
+    CK("loot money", r.lootMoney, 300)
+    CK("both in the total", r.money, 5300)
+    -- the money of a turn-in may come a moment after the window closed
+    Fire("QUEST_COMPLETE") Fire("QUEST_FINISHED") Advance(0.5) Earn(700)
+    CK("late quest money", R().questMoney, 5700)
+    Fire("QUEST_TURNED_IN", 123, 100, 900) Earn(900)
+    CK("turn-in money", R().questMoney, 6600)
+    Advance(5) Earn(40)
+    CK("later coins are loot again", R().lootMoney, 340)
+    -- the chart and the table show both
+    GC.UI.detailsBtn._s.OnClick(GC.UI.detailsBtn)
+    GC.UI:Refresh()
+    CK("chart: loot", GC.UI.segments[1].label, GC:L("LEGEND_LOOT"))
+    CK("chart: quest", GC.UI.segments[2].label, GC:L("LEGEND_QUEST"))
+    local kinds = {}
+    for _, l in ipairs(GC.UI.lines) do if l.money then kinds[#kinds + 1] = l.money end end
+    CK("table: loot and quest money", table.concat(kinds, ","), "LOOT,QUEST")
+    -- 40 Linen Cloth at 13c beat one Aquamarine at 1s: ranked by the total, each piece shown beside it
+    Put(0, 1, 2589, 40) Put(0, 2, 7909, 1)
+    GC.UI:Refresh()
+    local items = {}
+    for _, l in ipairs(GC.UI.lines) do if l.item then items[#items + 1] = l end end
+    CK("linen first", items[1].item.id, 2589)
+    CK("linen each", items[1][2], GC:Money(13))
+    CK("linen total", items[1][3], GC:Money(520))
+    CK("aquamarine each", items[2][2], GC:Money(100))
+    -- an auction price is marked in its colour
+    AH[4306] = 9000 Put(0, 3, 4306, 1) GC.UI:Refresh()
+    for _, l in ipairs(GC.UI.lines) do if l.item and l.item.id == 4306 then CK("auction price coloured", l[2]:find("|cff7dd3fc", 1, true) ~= nil, true) end end
+    -- the session report names both kinds of money
+    PRINTS = {}
+    GC:Report("session")
   `);
   noFails(env);
 });

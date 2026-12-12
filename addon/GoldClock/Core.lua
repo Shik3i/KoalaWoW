@@ -92,7 +92,7 @@ end
 local function NewTracker(running, counts, now)
     local base = {}
     for id, n in pairs(counts or {}) do base[id] = n end
-    return { elapsed = 0, since = running and now or nil, money = 0, base = base }
+    return { elapsed = 0, since = running and now or nil, money = 0, questMoney = 0, base = base }
 end
 
 local function ValidTracker(t)
@@ -129,9 +129,13 @@ local function NumSlots(bag)
     return ok and tonumber(Safe(n)) or 0
 end
 
+-- items ever seen soulbound in this session: a picked-up bound item that left the bags keeps its vendor price
+GC.boundSeen = {}
+
 -- itemID -> count over the backpack and the bags (the reagent bag too where the client has one)
 function GC:ScanBags()
     local counts, bound = {}, {}
+    local seen = self.boundSeen
     local last = (tonumber(NUM_BAG_SLOTS) or 4) + (tonumber(NUM_REAGENTBAG_SLOTS) or 0)
     for bag = 0, last do
         for slot = 1, NumSlots(bag) do
@@ -141,6 +145,9 @@ function GC:ScanBags()
                 if bound[id] == nil or not isBound then bound[id] = isBound end
             end
         end
+    end
+    for id, b in pairs(bound) do
+        if b then seen[id] = true end
     end
     self.counts, self.bound = counts, bound
     return counts
@@ -192,14 +199,13 @@ function GC:Change(fn)
         if t then before[w] = self:IsFrozen(t) end
     end
     fn()
-    local counts
+    local counts = self:ScanBags()
     for _, w in ipairs(self.TRACKERS) do
         local t = self:Tracker(w)
         if t then
             local now = self:IsFrozen(t)
             local was = before[w]
             if was == nil then was = now end
-            counts = counts or self:ScanBags()
             if now and not was then
                 t.hold = Copy(counts)
             elseif was and not now then
@@ -217,7 +223,7 @@ function GC:SetBusy(kind, on)
     self:Change(function()
         self.busy[kind] = on or nil
     end)
-    if not on and GetMoney then self.lastMoney = GetMoney() end -- what changed meanwhile was not picked up
+    if not on and GetMoney then self.lastMoney = tonumber(Safe(GetMoney())) end -- what changed meanwhile was not picked up
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -264,6 +270,27 @@ function GC:ResetSession()
     if self.UI then self.UI:Refresh() end
 end
 
+-- money that comes with a quest reward: from the reward window until a moment after it closed or the quest was
+-- turned in (the client sends the money and these events in no fixed order)
+GC.quest = { open = false, untilT = 0 }
+
+local function Clock()
+    return GetTime and GetTime() or 0
+end
+
+function GC:IsQuestMoney()
+    return self.quest.open or Clock() <= self.quest.untilT
+end
+
+function GC:OnQuest(event)
+    if event == "QUEST_COMPLETE" then
+        self.quest.open = true
+    else -- QUEST_FINISHED, QUEST_TURNED_IN
+        if event == "QUEST_FINISHED" then self.quest.open = false end
+        self.quest.untilT = Clock() + 1
+    end
+end
+
 function GC:OnMoney()
     if not GetMoney then return end
     local now = tonumber(Safe(GetMoney()))
@@ -274,9 +301,12 @@ function GC:OnMoney()
     if delta <= 0 or self:IsBusy() then return end
     for _, w in ipairs(self.TRACKERS) do
         local t = self:Tracker(w)
-        if t and t.since then t.money = t.money + delta end
+        if t and t.since then
+            t.money = t.money + delta
+            if self:IsQuestMoney() then t.questMoney = (tonumber(t.questMoney) or 0) + delta end
+        end
     end
-    if self.UI then self.UI:Refresh() end
+    if self.UI then self.UI:RequestRefresh() end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -333,8 +363,12 @@ function GC:UnitValue(id, isBound)
     if hit and now - hit.at < PRICE_SECONDS then return hit.value, hit.source end
     local _, _, _, _, sell = ItemInfo(id)
     local vendor = Sane(sell)
-    if sell == nil and C_Item and C_Item.RequestLoadItemDataByID then
-        pcall(C_Item.RequestLoadItemDataByID, id) -- not cached yet: GET_ITEM_INFO_RECEIVED refreshes
+    if sell == nil then
+        -- not cached yet: GET_ITEM_INFO_RECEIVED for this item refreshes (other items' answers are ignored)
+        if not self.pendingInfo[id] and C_Item and C_Item.RequestLoadItemDataByID then
+            pcall(C_Item.RequestLoadItemDataByID, id)
+        end
+        self.pendingInfo[id] = true
     end
     local auction = not isBound and self:AuctionPrice(id) or nil
     local value, source
@@ -347,8 +381,25 @@ function GC:UnitValue(id, isBound)
     return value, source
 end
 
-function GC:InvalidatePrices()
-    priceCache = {}
+GC.pendingInfo = {}
+
+function GC:InvalidatePrices(id)
+    if id then
+        priceCache[id] = nil
+        priceCache[id .. "b"] = nil
+    else
+        priceCache = {}
+    end
+end
+
+-- an answer of the item cache: only one we asked for matters (an auction scan of another addon sends thousands)
+function GC:OnItemInfo(id)
+    id = tonumber(Safe(id))
+    if not id or not self.pendingInfo[id] then return false end
+    self.pendingInfo[id] = nil
+    self:InvalidatePrices(id)
+    if self.UI then self.UI:RequestRefresh() end
+    return true
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -356,18 +407,21 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 function GC:Result(which)
     local t = self:Tracker(which)
-    local r = { money = 0, items = {}, itemValue = 0, noValue = 0, total = 0, elapsed = 0, perHour = 0, running = false }
+    local r = { money = 0, lootMoney = 0, questMoney = 0, items = {}, itemValue = 0, noValue = 0, total = 0, elapsed = 0,
+        perHour = 0, running = false }
     if not t then return r end
     r.money, r.elapsed, r.running = t.money, self:Elapsed(t), t.since ~= nil
+    r.questMoney = math.min(r.money, tonumber(t.questMoney) or 0)
+    r.lootMoney = r.money - r.questMoney
     local counts = (self:IsFrozen(t) and type(t.hold) == "table") and t.hold or self:Counts()
-    local bound = self.bound or {}
+    local bound, seen = self.bound or {}, self.boundSeen
     local ids = {}
     for id in pairs(counts) do ids[id] = true end
     for id, b in pairs(t.base) do if b < 0 then ids[id] = true end end
     for id in pairs(ids) do
         local d = (counts[id] or 0) - (t.base[id] or 0)
         if d > 0 then
-            local unit, source = self:UnitValue(id, bound[id])
+            local unit, source = self:UnitValue(id, bound[id] or (bound[id] == nil and seen[id]) or false)
             local name, link, quality, icon = ItemInfo(id)
             local e = { id = id, count = d, unit = unit, value = (unit or 0) * d, source = source,
                 name = name or ("item:" .. id), link = link, quality = quality, icon = icon }
@@ -389,14 +443,14 @@ function GC:Report(which)
     local r = self:Result(which)
     local title = which == "session" and self:L("TITLE_SESSION") or self:L("TITLE_WATCH")
     self:Print(self:L("REPORT_HEAD", title, self:Money(r.total), self:Duration(r.elapsed), self:Money(r.perHour)))
-    self:Print(self:L("REPORT_MONEY", self:Money(r.money)))
+    self:Print(self:L("REPORT_MONEY", self:Money(r.lootMoney), self:Money(r.questMoney)))
     for i, e in ipairs(r.items) do
         if i > 20 then
             self:Print(self:L("MORE", #r.items - 20))
             break
         end
         local src = e.source == "AUCTION" and self:L("SRC_AUCTION") or e.source == "VENDOR" and self:L("SRC_VENDOR") or "-"
-        self:Print(self:L("REPORT_ITEM", e.link or e.name, e.count, self:Money(e.value), src))
+        self:Print(self:L("REPORT_ITEM", e.link or e.name, e.count, self:Money(e.value), e.unit and self:Money(e.unit) or "-", src))
     end
     return r
 end
@@ -414,6 +468,8 @@ function GC:OnEnterWorld()
     local reload = saved and now - saved >= 0 and now - saved <= RELOAD_SECONDS
     if not (reload and ValidTracker(c.session)) then
         c.session = NewTracker(true, counts, now)
+        -- empty bags at the login are bags the client has not handed out yet: the first bag update is the start
+        if next(counts) == nil then self.baseAtFirstBags = now end
     elseif c.session.since and saved then
         -- the seconds of the reload itself count; an old "since" is turned into elapsed time
         c.session.elapsed = c.session.elapsed + math.max(0, saved - c.session.since) + (now - saved)
@@ -455,19 +511,42 @@ function GC:Save()
     self.char.savedAt = now
 end
 
+function GC:OnBags()
+    local counts = self:ScanBags()
+    if self.baseAtFirstBags then
+        local t = self.char.session
+        if next(counts) ~= nil and t and self:Now() - self.baseAtFirstBags <= 60 then
+            t.base = Copy(counts)
+        end
+        if next(counts) ~= nil or self:Now() - self.baseAtFirstBags > 60 then self.baseAtFirstBags = nil end
+    end
+    if self.UI then self.UI:RequestRefresh() end
+end
+
+function GC:ClearBusy()
+    if not self:IsBusy() then return end
+    self:Change(function() self.busy = {} end)
+    if GetMoney then self.lastMoney = tonumber(Safe(GetMoney())) end
+end
+
+-- windows in which bags and money change without anything being picked up; a profession window too (what you
+-- craft was not picked up)
 local BUSY_ON = {
     MERCHANT_SHOW = "MERCHANT", TRADE_SHOW = "TRADE", MAIL_SHOW = "MAIL", BANKFRAME_OPENED = "BANK",
-    AUCTION_HOUSE_SHOW = "AUCTION", GUILDBANKFRAME_OPENED = "GUILDBANK",
+    AUCTION_HOUSE_SHOW = "AUCTION", GUILDBANKFRAME_OPENED = "GUILDBANK", TRADE_SKILL_SHOW = "PROFESSION",
+    CRAFT_SHOW = "CRAFT",
 }
 local BUSY_OFF = {
     MERCHANT_CLOSED = "MERCHANT", TRADE_CLOSED = "TRADE", MAIL_CLOSED = "MAIL", BANKFRAME_CLOSED = "BANK",
-    AUCTION_HOUSE_CLOSED = "AUCTION", GUILDBANKFRAME_CLOSED = "GUILDBANK",
+    AUCTION_HOUSE_CLOSED = "AUCTION", GUILDBANKFRAME_CLOSED = "GUILDBANK", TRADE_SKILL_CLOSE = "PROFESSION",
+    CRAFT_CLOSE = "CRAFT",
 }
 
 local ev = CreateFrame("Frame")
 GC.eventFrame = ev
+local QUEST_EVENTS = { QUEST_COMPLETE = true, QUEST_FINISHED = true, QUEST_TURNED_IN = true }
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
-    "GET_ITEM_INFO_RECEIVED" }) do
+    "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 for e in pairs(BUSY_ON) do pcall(ev.RegisterEvent, ev, e) end
@@ -479,17 +558,21 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif not GC.char then
         return
     elseif event == "PLAYER_ENTERING_WORLD" then
-        GC:OnEnterWorld()
+        if GC.started then
+            GC:ClearBusy() -- a loading screen closes every window, even when its closing event got lost
+        else
+            GC:OnEnterWorld()
+        end
     elseif not GC.started then
         return
     elseif event == "PLAYER_MONEY" then
         GC:OnMoney()
     elseif event == "BAG_UPDATE_DELAYED" then
-        GC:ScanBags()
-        if GC.UI then GC.UI:Refresh() end
+        GC:OnBags()
     elseif event == "GET_ITEM_INFO_RECEIVED" then
-        GC:InvalidatePrices()
-        if GC.UI then GC.UI:Refresh() end
+        GC:OnItemInfo(arg1)
+    elseif QUEST_EVENTS[event] then
+        GC:OnQuest(event)
     elseif event == "PLAYER_LOGOUT" then
         GC:Save()
     elseif BUSY_ON[event] then
