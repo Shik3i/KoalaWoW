@@ -415,22 +415,20 @@ matrix("C13/G7: price source copes with missing, old and faulty answers", (env) 
     CK("module exists", P ~= nil, true)
     CK("no addon: no price", P:GetPrice(1234), nil)
     CK("card text without a price", P:CardText(1234, 1, false), nil)
-    local function fresh(f) P:Invalidate() ForeverAHProfit_GetPrice = f end
-    fresh(function() return 123456, time() end)
+    local function fresh(f) P:Invalidate() Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) return f(id) end } } } end
+    fresh(function() return 123456 end)
     CK("price", P:GetPrice(1234), 123456)
     CK("format", P:Format(123456), "12g 34s")
     CK("card text", P:CardText(1234, 1, false):find("12g", 1, true) ~= nil, true)
     CK("bop has none", P:CardText(1234, 1, true), nil)
-    fresh(function() return 5000, time() - 5 * 86400 end)
-    CK("old price is marked", P:CardText(1235, 1, false):find("5", 1, true) ~= nil, true)
     fresh(function() error("boom") end) CK("error is swallowed", P:GetPrice(1236), nil)
     fresh(function() return "abc" end) CK("garbage string", P:GetPrice(1237), nil)
     fresh(function() return -5 end) CK("negative", P:GetPrice(1238), nil)
     fresh(function() return 0/0 end) CK("nan", P:GetPrice(1239), nil)
     fresh(function() return 1e300 end) CK("absurd", P:GetPrice(1240), nil)
     fresh(function() return nil end) CK("nil", P:GetPrice(1241), nil)
-    fresh(function() return 777 end) CK("old addon without timestamp", P:GetPrice(1242), 777)
-    ForeverAHProfit_GetPrice = nil
+    fresh(function() return 777 end) CK("small price", P:GetPrice(1242), 777)
+    Auctionator = nil
     ADDON:GetConfig().showItemPrice = false P:Invalidate()
     TSM_API = { GetCustomPriceValue = function() return 999 end }
     CK("switched off", P:GetPrice(1243), nil)

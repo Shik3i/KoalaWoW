@@ -58,7 +58,7 @@ function findLongBracketClose(src, startIdx, eqCount) {
  * Tokenizes a Lua SavedVariables string with strict validation.
  * @param {string} src
  */
-export function tokenizeLua(src) {
+function tokenizeLua(src) {
   const tokens = [];
   let i = 0;
   const len = src.length;
@@ -211,7 +211,7 @@ export function tokenizeLua(src) {
  * Recursive-descent parser for Lua values/tables.
  * @param {Array} tokens
  */
-export function parseLuaTokens(tokens) {
+function parseLuaTokens(tokens) {
   let pos = 0;
 
   const peek = () => tokens[pos];
@@ -340,12 +340,6 @@ export function parseSavedVariablesLua(luaText) {
   }
 
   const parsedGlobals = parseLuaTokens(tokens);
-  if (Object.hasOwn(parsedGlobals, 'ForeverRollDB') && !Object.hasOwn(parsedGlobals, 'ForeverAHProfitDB')) {
-    throw new Error(
-      'This is a ForeverRoll file (ForeverRollDB), not a ForeverAHProfitDB file. Open the Loot Cockpit (loot.html). / ' +
-        'Das ist eine ForeverRoll-Datei (ForeverRollDB), keine ForeverAHProfitDB-Datei. Bitte das Loot-Cockpit (loot.html) öffnen.',
-    );
-  }
   const db = parsedGlobals.ForeverAHProfitDB || parsedGlobals;
 
   if (

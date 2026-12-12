@@ -1,6 +1,5 @@
 // ForeverRoll: defects found while reviewing the UI package. Each test failed before its fix.
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import test from "node:test";
 import { matrix, ME } from "./helpers/matrix.mjs";
 
@@ -120,22 +119,12 @@ matrix("options: the pass-all switch has a default, the run value belongs to the
   env.login();
   env.run(`
     CK("default", ADDON:GetConfig().showPassAllButton, true)
-    ForeverAHProfit_GetPrice = function() return 10000, time() end
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function() return 10000 end } } }
     local function run(char, winner) return { char = char, items = { { itemID = 5, outcome = "WON", winner = winner, count = 1 } } } end
     local sum = ADDON.PriceSource:RunValue(run("Twink Wolf", "Twink Wolf")) CK("twink run", sum, 10000)
     sum = ADDON.PriceSource:RunValue(run("Twink Wolf", ${JSON.stringify(ME)})) CK("foreign win in a twink run", sum, 0)
   `);
   noFails(env);
-});
-
-test("ForeverAHProfit registers events that only one client knows through pcall", () => {
-  const dir = new URL("../../addon/ForeverAHProfit/", import.meta.url);
-  const known = ["era", "forever"].map((c) => new Set(JSON.parse(fs.readFileSync(new URL(`./fixtures/events.${c}.json`, import.meta.url), "utf8"))));
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".lua"))) {
-    for (const [, event] of fs.readFileSync(new URL(file, dir), "utf8").matchAll(/:RegisterEvent\("([A-Z_]+)"\)/g)) {
-      assert.ok(known.every((set) => set.has(event)), `${file}: ${event}`);
-    }
-  }
 });
 
 matrix("luck: shown from 20 rolls on, against the real chances", (env) => {

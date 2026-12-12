@@ -238,3 +238,14 @@ test('web static server serves index.html and ES modules with 200 OK', async () 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('ForeverAHProfit registers events that only one client knows through pcall', () => {
+  const known = ['era', 'forever'].map(
+    (c) => new Set(JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', `events.${c}.json`), 'utf8'))),
+  );
+  for (const file of fs.readdirSync(ADDON_DIR).filter((f) => f.endsWith('.lua'))) {
+    for (const [, event] of fs.readFileSync(path.join(ADDON_DIR, file), 'utf8').matchAll(/:RegisterEvent\("([A-Z_]+)"\)/g)) {
+      assert.ok(known.every((set) => set.has(event)), `${file}: ${event}`);
+    }
+  }
+});

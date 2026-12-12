@@ -6,8 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { matrix, withEnv, skip } from "./helpers/matrix.mjs";
-import { parseForeverRollLua } from "../js/lootParser.js";
-import { computeRivals, computeStats } from "../js/lootStats.js";
 
 const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 const ADDON_DIR = process.env.FR_ADDON_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "../../addon/ForeverRoll");
@@ -856,29 +854,29 @@ matrix("C9b/10: the history keeps the duels as Deathrolls and one compact tourna
   noFails(env);
 });
 
-matrix("C9b/10: the web parser and statistics read the history with a tournament entry and count nothing twice", (env) => {
+matrix("C9b/10: the statistics read the history with a tournament entry and count nothing twice", (env) => {
   env.login();
   env.run(`${PRE}
     G(4)
     Start(nil, true)
     PlayOut()
+    local function Sig()
+      local s = ADDON.History:GetStatsEx({ char = PNAME, days = 0 }).custom
+      local n = 0
+      for _, x in ipairs(ADDON.History:GetRivals(PNAME).list) do n = n + x.wins + x.losses end
+      return s.drWins .. "/" .. s.drLosses .. "/" .. s.rolls .. "/" .. n
+    end
+    local tours = 0
+    for _, c in ipairs(ForeverRollDB.customRolls) do if c.kind == "TOURNAMENT" then tours = tours + 1 end end
+    CK("one tournament entry", tours, 1)
+    local withIt = Sig()
+    for i = #ForeverRollDB.customRolls, 1, -1 do
+      if ForeverRollDB.customRolls[i].kind == "TOURNAMENT" then table.remove(ForeverRollDB.customRolls, i) end
+    end
+    ADDON.History:InvalidateRivals()
+    CK("the tournament entry changes no number", Sig(), withIt)
   `);
   noFails(env);
-  const dump = env.dumpSavedVariables();
-  const db = parseForeverRollLua(`ForeverRollDB = ${dump}`).db;
-  const tour = db.customRolls.filter((c) => c.kind === "TOURNAMENT");
-  assert.equal(tour.length, 1);
-  const me = env.eval("PNAME");
-  const withIt = computeStats(db, { char: me, now: env.eval("time()") }).custom;
-  const without = computeStats({ ...db, customRolls: db.customRolls.filter((c) => c.kind !== "TOURNAMENT") }, { char: me, now: env.eval("time()") }).custom;
-  assert.deepEqual(withIt, without, "the tournament entry changes no number");
-  const addon = env.eval(`ADDON.History:GetStatsEx({ char = ${JSON.stringify(me)}, days = 0 }).custom`);
-  assert.equal(withIt.drWins, addon.drWins);
-  assert.equal(withIt.drLosses, addon.drLosses);
-  assert.equal(withIt.rolls, addon.rolls);
-  const r = computeRivals(db, { char: me, now: env.eval("time()") });
-  const list = env.eval(`(function() local o = {} for i, x in ipairs(ADDON.History:GetRivals(${JSON.stringify(me)}).list) do o[i] = x.wins + x.losses end return o end)()`);
-  assert.equal((r.list ?? r.rivals ?? []).length, list.length);
 });
 
 // ---------------------------------------------------------------------------------------------------

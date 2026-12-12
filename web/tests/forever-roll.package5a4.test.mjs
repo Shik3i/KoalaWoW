@@ -1079,19 +1079,3 @@ matrix("C8/11: nothing of this goes into any chat: unlocks, toasts, the overview
   noFails(env);
 });
 
-test("C8/11: the new field in ForeverRollDB does not disturb the web parser (it reads the AH data base and ignores the rest)", { skip }, async () => {
-  const { parseSavedVariablesLua, DEMO_SAVED_VARIABLES_LUA } = await import("../js/luaParser.js");
-  const env = fresh({ client: "forever", locale: "enUS", sv: history() });
-  let dump;
-  try {
-    env.login();
-    dump = env.dumpSavedVariables();
-  } finally {
-    env.close();
-  }
-  assert.ok(dump.includes("achievements"), "the dump holds the new field");
-  const alone = parseSavedVariablesLua(DEMO_SAVED_VARIABLES_LUA);
-  const together = parseSavedVariablesLua(`${DEMO_SAVED_VARIABLES_LUA}\nForeverRollDB = ${dump}\n`);
-  assert.deepEqual(together, alone);
-  assert.throws(() => parseSavedVariablesLua(`ForeverRollDB = ${dump}`), /ForeverAHProfitDB/);
-});

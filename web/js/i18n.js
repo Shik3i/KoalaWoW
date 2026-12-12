@@ -14,7 +14,6 @@ export const LOCALES = {
     pillLocalPrivacy: '100% Local & Zero-Telemetry',
     pillIntegerEngine: 'Integer-Copper Engine',
     pillTosCompliant: 'Blizzard ToS Compliant',
-    navLootCockpit: 'Loot Cockpit (ForeverRoll) →',
 
     // Simulator Inputs
     simParamsTitle: 'Batch & Risk Parameters',
@@ -201,7 +200,6 @@ export const LOCALES = {
     pillLocalPrivacy: '100% Lokal & Ohne Telemetrie',
     pillIntegerEngine: 'Ganzzahl-Kupfer-Engine',
     pillTosCompliant: 'Blizzard ToS-konform',
-    navLootCockpit: 'Loot-Cockpit (ForeverRoll) →',
 
     // Simulator Inputs
     simParamsTitle: 'Batch- & Risikoparameter',

@@ -20,7 +20,6 @@ Aufwand: S bis ca. 1 Tag, M 2–4 Tage, L über 1 Woche.
   - Ins Fenster legt der Spieler selbst, das Addon legt nie etwas hinein.
   - *Im Spiel prüfen, ob der Client gebundene Beute überhaupt handeln lässt.*
 - [x] **M6 Aussehen-Presets und LibSharedMedia** *(erledigt: Vorlagen auf „Aussehen“, Kartentextur, Sounds je Ereignis)* (M): fertige Kombinationen „Klassisch“, „Kompakt“, „Minimal“ und „Bunt“. Dazu Texturen und Sounds aus LibSharedMedia, wenn es geladen ist.
-- [ ] **M7 Personen-Ansicht im Web-Cockpit** (M): die Auswertung aus `People.lua` in `web/js` nachbauen. Getestet wird mit denselben Daten wie beim Dry-Run (`web_dry`).
 - [x] **M8 Deathroll-Saisons** *(erledigt: Saison-Knopf in der Statistik, Monatsbilanz auf der Deathroll-Karte)* (S–M): Bilanz und Bestenliste je Monat, daneben „Allzeit“.
 - [ ] **M9 Daten-Archiv** (M):
   - Alte Runs werden zu Monatszusammenfassungen verdichtet.

@@ -7,8 +7,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { matrix, withEnv, skip } from "./helpers/matrix.mjs";
-import { parseForeverRollLua } from "../js/lootParser.js";
-import { computeStats, computeDrops } from "../js/lootStats.js";
 
 const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 const ADDON_DIR = process.env.FR_ADDON_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "../../addon/ForeverRoll");
@@ -442,7 +440,7 @@ matrix("C11/11: the list is in the roll tab (all, raid filter; not under /roll g
 // ---------------------------------------------------------------------------------------------------
 // 12: loot lines, drop table, statistics, achievements, web cockpit: nothing counted twice
 // ---------------------------------------------------------------------------------------------------
-matrix("C11/12: a master loot award is ONE loot line; the award entry changes no number of the drop table, the statistics or the cockpit", (env) => {
+matrix("C11/12: a master loot award is ONE loot line; the award entry changes no number of the drop table or the statistics", (env) => {
   env.login();
   env.run(`${PRE}
     Group(4) Setup() INST = { true, "party", "Todesminen", 36 } Fire("ZONE_CHANGED_NEW_AREA")
@@ -473,15 +471,6 @@ matrix("C11/12: a master loot award is ONE loot line; the award entry changes no
     Advance(30)
     CK("the achievements are the same with or without the award entry", AchSig(), ach0)
   `);
-  // the web cockpit (read only): the same file with and without the award entry gives the same numbers
-  const withAward = env.dumpSavedVariables();
-  env.run(`for i = #ForeverRollDB.customRolls, 1, -1 do if ForeverRollDB.customRolls[i].kind == "AWARD" then table.remove(ForeverRollDB.customRolls, i) end end`);
-  const without = env.dumpSavedVariables();
-  const a = parseForeverRollLua(`ForeverRollDB = ${withAward}`).db;
-  const b = parseForeverRollLua(`ForeverRollDB = ${without}`).db;
-  assert.equal(a.customRolls.filter((c) => c.kind === "AWARD").length, 1, "the cockpit reads the award entry as an entry");
-  assert.deepEqual(computeStats(a, { now: 2_000_000 }), computeStats(b, { now: 2_000_000 }));
-  assert.deepEqual(computeDrops(a, { now: 2_000_000 }), computeDrops(b, { now: 2_000_000 }));
   noFails(env);
 });
 

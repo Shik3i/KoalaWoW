@@ -5,7 +5,7 @@
 ## Notes-deDE: Animiertes d100-Roll-Overlay, kompletter Ersatz der Blizzard-Rollfenster, Deathroll-Tracker, Dungeon-Loot-Historie und umfangreiche Anpassung für WoW: Forever.
 ## Author: KoalaWoW Team
 ## Version: 1.0.0
-## OptionalDeps: ForeverAHProfit, Auctionator, TSM
+## OptionalDeps: Auctionator, TSM
 ## SavedVariables: ForeverRollDB
 
 Locales.lua

@@ -23,23 +23,6 @@ local function Sane(v)
     return floor(v + 0.5)
 end
 
--- ForeverAHProfit: public function ForeverAHProfit_GetPrice(itemID) -> copper, timestamp (both optional)
-local function FromForeverAHProfit(itemID)
-    local fn = _G["ForeverAHProfit_GetPrice"]
-    if type(fn) ~= "function" then return nil end
-    local ok, price, stamp = pcall(fn, itemID)
-    if not ok then return nil end
-    price = Sane(price)
-    if not price then return nil end
-    stamp = tonumber(stamp)
-    local age
-    if stamp and stamp > 0 and time then
-        age = time() - stamp
-        if age < 0 then age = nil end
-    end
-    return price, age
-end
-
 local function FromAuctionator(itemID)
     local api = _G["Auctionator"]
     local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
@@ -58,7 +41,6 @@ local function FromTSM(itemID)
 end
 
 local SOURCES = {
-    { "ForeverAHProfit", FromForeverAHProfit },
     { "Auctionator", FromAuctionator },
     { "TSM", FromTSM },
 }
