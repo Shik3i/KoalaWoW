@@ -59,7 +59,9 @@ const PRE = `
   MONEY = 100000
   GetMoney = function() return MONEY end
   function Put(bag, slot, id, n, bound) BAGS[bag][slot] = n and n > 0 and { id, n, bound } or nil Fire("BAG_UPDATE_DELAYED") end
-  function Earn(c) MONEY = MONEY + c Fire("PLAYER_MONEY") end
+  -- money picked up from a corpse or a chest (the loot window is open); Sell: money from anywhere else
+  function Earn(c) Fire("LOOT_OPENED") MONEY = MONEY + c Fire("PLAYER_MONEY") Fire("LOOT_CLOSED") end
+  function Sell(c) MONEY = MONEY + c Fire("PLAYER_MONEY") end
   function Enter() Fire("ADDON_LOADED", "GoldClock") Fire("PLAYER_ENTERING_WORLD") end
   function R(w) return GC:Result(w or "session") end
   function ItemOf(r, id) for _, e in ipairs(r.items) do if e.id == id then return e end end end
@@ -123,7 +125,7 @@ gmatrix("GoldClock/2: vendor, trade, mail, bank and auction windows do not count
       { "BANKFRAME_OPENED", "BANKFRAME_CLOSED" } }) do
       if KNOWN_EVENTS[w[1]] then
         Fire(w[1])
-        Put(0, 1, 2589, 0) Earn(65)             -- sold or handed over: the linen leaves, money comes in
+        Put(0, 1, 2589, 0) Sell(65)             -- sold or handed over: the linen leaves, money comes in
         Put(0, 3, 4306, 4)                      -- bought or received: silk comes in
         CK(w[1] .. ": nothing changes while open", R().total, before)
         Fire(w[2])
@@ -133,8 +135,10 @@ gmatrix("GoldClock/2: vendor, trade, mail, bank and auction windows do not count
       end
     end
     -- the picked-up Aquamarine sold at a vendor: its value stays counted once, the coins are not added
-    Fire("MERCHANT_SHOW") Put(0, 2, 7909, 0) Earn(100) Fire("MERCHANT_CLOSED")
+    Fire("MERCHANT_SHOW") Put(0, 2, 7909, 0) Sell(100) Fire("MERCHANT_CLOSED")
     CK("sold item counted once", R().total, before)
+    Advance(2)
+    CK("still once after the closing", R().total, before)
     -- afterwards picking up counts again
     Earn(250)
     CK("counts again", R().money, 250)
@@ -308,12 +312,12 @@ gmatrix("GoldClock/6: the window shows rate, time, a donut chart with legend and
     CK("each", line[2], GC:Money(1600))
     CK("total", line[3], GC:Money(1600))
     CK("note on the price sources", UI.note:IsShown(), true)
-    -- the chart: money, the four most valuable items, the rest; shares add up to 100
+    -- the chart: where the gold came from, by kind (loot money, items); the single items are in the table
     local seg = UI.segments
-    CK("six parts", #seg, 6)
+    CK("two kinds", #seg, 2)
     CK("loot money first", seg[1].label, ${JSON.stringify(locale === "deDE" ? "Beutegeld" : "Loot money")})
-    CK("then the most valuable item", seg[2].label, "Thing 16")
-    CK("the rest last", seg[6].rest, true)
+    CK("then the items", seg[2].label, ${JSON.stringify(locale === "deDE" ? "Gegenstände" : "Items")})
+    CK("their value", seg[2].value, R().itemValue)
     local sum = 0 for _, p in ipairs(seg) do sum = sum + p.pct end
     CK("shares add up to 100", sum, 100)
     CK("legend shows the share", UI.legendRows[1].pct:GetText(), seg[1].pct .. "%")
@@ -453,12 +457,12 @@ gmatrix("GoldClock/12 (audit): what is crafted is not picked up; a sold soulboun
     Enter()
     Fire("TRADE_SKILL_SHOW")
     Put(0, 1, 2589, 4) Put(0, 2, 4306, 3)   -- linen made into something
-    Fire("TRADE_SKILL_CLOSE")
+    Fire("TRADE_SKILL_CLOSE") Advance(2)
     CK("crafting is not loot", R().total, 0)
     AH[9999] = 999999
     Put(0, 3, 9999, 1, true)                -- a soulbound ring from a boss
     CK("bound at vendor", ItemOf(R(), 9999).value, 2000)
-    Fire("MERCHANT_SHOW") Put(0, 3, 9999, 0) Earn(2000) Fire("MERCHANT_CLOSED")
+    Fire("MERCHANT_SHOW") Put(0, 3, 9999, 0) Sell(2000) Fire("MERCHANT_CLOSED") Advance(2)
     CK("sold: still the vendor price, no auction price", ItemOf(R(), 9999).value, 2000)
   `);
   noFails(env);
@@ -926,4 +930,57 @@ test("GoldClock/8: own folder, own saved variable, no other addon of this reposi
   const keys = (lang) => [...loc.split(`L.${lang} = {`)[1].split("\n}")[0].matchAll(/^\s+([A-Z_]+) = /gm)].map((m) => m[1]).sort();
   assert.deepEqual(keys("deDE"), keys("enUS"));
   assert.ok(keys("enUS").length > 20);
+});
+
+gmatrix("GoldClock/22: money counts only when picked up; a sale never counts twice, even without vendor window events", (env) => {
+  env.run(`
+    Enter()
+    -- picked-up junk sold where the client sends no vendor window event: the coins are not added on top
+    Put(0, 2, 2589, 5)
+    local before = R().total
+    CK("linen counted", before, 65)
+    Sell(65)
+    CK("the coins of a sale are not counted", R().money, 0)
+    CK("status names it", (function() PRINTS = {} GC:Status() return Printed("REASON_OTHER") end)(), true)
+    -- money from a loot window counts, also when it arrives just after the window closed
+    Earn(500)
+    CK("loot money", R().money, 500)
+    Fire("LOOT_OPENED") Fire("LOOT_CLOSED") Advance(1) Sell(200)
+    CK("a moment after the loot window", R().money, 700)
+    Advance(5) Sell(300)
+    CK("long after: not loot", R().money, 700)
+    -- a loot line in the chat (a share of a group loot, auto loot): before or after the money
+    Sell(40) Fire("CHAT_MSG_MONEY", "Your share of the loot is 40 Copper.")
+    CK("money, then the chat line", R().money, 740)
+    Advance(5) Fire("CHAT_MSG_MONEY", "You loot 60 Copper.") Sell(60)
+    CK("the chat line, then the money", R().money, 800)
+    Advance(5) Sell(10) Advance(5) Fire("CHAT_MSG_MONEY", "You loot 1 Copper.")
+    CK("a chat line long after does not take old money", R().money, 800)
+    -- quest money
+    Advance(5) Fire("QUEST_COMPLETE") Sell(1000) Fire("QUEST_FINISHED")
+    CK("quest money", R().questMoney, 1000)
+    -- the newer windows (interaction manager): a vendor holds the items still, also a moment after closing
+    Advance(5)
+    if KNOWN_EVENTS.PLAYER_INTERACTION_MANAGER_FRAME_SHOW then
+      local merchant = (Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Merchant) or 5
+      local t0 = R().total
+      Fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", merchant)
+      CK("held still", GC:IsBusy(), true)
+      Sell(65)
+      Fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", merchant)
+      Put(0, 2, 2589, 0)                 -- the bags of the sale change only after the closing
+      CK("still held a moment", GC:IsBusy(), true)
+      Advance(2)
+      CK("free again", GC:IsBusy(), false)
+      CK("the sold linen stays counted once", R().total, t0)
+      Put(0, 3, 4306, 1)
+      CK("picking up counts again", R().total, t0 + 150)
+      -- reopened within the moment: it stays held
+      Fire("MERCHANT_SHOW") Fire("MERCHANT_CLOSED") Fire("MERCHANT_SHOW") Advance(2)
+      CK("reopened: held", GC:IsBusy(), true)
+      Fire("MERCHANT_CLOSED") Advance(2)
+      CK("closed: free", GC:IsBusy(), false)
+    end
+  `);
+  noFails(env);
 });

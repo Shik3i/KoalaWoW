@@ -25,12 +25,11 @@ local ACCENT = { 1, 0.82, 0.30 }
 local LOOT_COLOR = { 1.00, 0.82, 0.30 }
 local QUEST_COLOR = { 0.98, 0.57, 0.24 }
 local JUNK_COLOR = { 0.62, 0.62, 0.62 }
-local ITEM_COLORS = { { 0.20, 0.83, 0.60 }, { 0.38, 0.65, 0.98 }, { 0.65, 0.55, 0.98 }, { 0.96, 0.45, 0.71 } }
-local REST = { 0.45, 0.52, 0.62 }
+local ITEMS_COLOR = { 0.20, 0.83, 0.60 }
 local EMPTY = { 0.20, 0.22, 0.27 }
 local AUCTION_HEX = "|cff7dd3fc"
 local GREY = "|cff94a3b8"
-local LEGEND_ITEMS = 4 -- items of their own in the chart; the others are "rest"
+local LEGEND_ROWS = 4 -- the chart has four kinds: loot money, quest money, items, junk
 
 -- the donut: rings of small squares, each coloured by the segment its angle falls into
 local DOT = 5
@@ -178,7 +177,7 @@ function UI:BuildChart(body)
     self.center:SetWidth(34)
 
     self.legendRows = {}
-    for i = 1, LEGEND_ITEMS + 4 do
+    for i = 1, LEGEND_ROWS do
         local y = -(4 + (i - 1) * ROW)
         local sw = Solid(chart, "ARTWORK", 1, 1, 1, 1)
         sw:SetSize(8, 8)
@@ -578,19 +577,9 @@ function UI:Segments(r)
     local parts = {}
     if r.lootMoney > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_LOOT"), value = r.lootMoney, color = LOOT_COLOR } end
     if r.questMoney > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_QUEST"), value = r.questMoney, color = QUEST_COLOR } end
+    -- where the gold came from, by kind: the single items are in the table below
+    if r.itemValue > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_ITEMS"), value = r.itemValue, color = ITEMS_COLOR, items = true } end
     if r.junkValue > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_JUNK"), value = r.junkValue, color = JUNK_COLOR, junk = true } end
-    local rest, restCount, items = 0, 0, 0
-    for _, e in ipairs(r.items) do
-        if e.value > 0 then
-            if items < LEGEND_ITEMS then
-                items = items + 1
-                parts[#parts + 1] = { label = e.name, value = e.value, id = e.id, color = ITEM_COLORS[items] }
-            else
-                rest, restCount = rest + e.value, restCount + 1
-            end
-        end
-    end
-    if rest > 0 then parts[#parts + 1] = { label = GC:L("LEGEND_REST", restCount), value = rest, rest = true, color = REST } end
     local total = 0
     for _, p in ipairs(parts) do total = total + p.value end
     if total <= 0 then return {}, 0 end
@@ -984,6 +973,8 @@ local function Slash(msg)
         GC:Print(GC:L("UNLOCKED"))
     elseif cmd == "report" then
         GC:Report()
+    elseif cmd == "status" then
+        GC:Status()
     else
         GC:Print(GC:L("SLASH_HELP"))
     end

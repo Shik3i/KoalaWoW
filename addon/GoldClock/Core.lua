@@ -2,9 +2,12 @@ local addonName, GC = ...
 
 -- GoldClock: what you pick up, in money and items, per session and with a stopwatch.
 -- Model: a tracker remembers your bags when it starts (base). An item counts as picked up when you have more of it
--- than at the start; money counts when it rises. Vendor, trade, mail, bank and auction windows do not count: while
--- one is open (and while a tracker is paused) the tracker holds still, and what changed meanwhile is taken into its
--- base afterwards. Selling a picked-up item therefore never counts twice. Nothing is ever done for the player.
+-- than at the start. Money counts only where it was picked up: while a loot window is open (and a moment after), with
+-- a loot line in the chat ("You loot ...", "Your share of the loot ...") and at a quest. Money from a vendor, the mail,
+-- a trade or the auction house never counts, whatever window events the client sends. Vendor, trade, mail, bank and
+-- auction windows also hold the items still (while one is open, a moment after it closed, and while a tracker is
+-- paused): what changed meanwhile is taken into the base. Selling a picked-up item therefore never counts twice.
+-- Nothing is ever done for the player.
 
 local type, tonumber, pairs, ipairs, pcall, floor, format = type, tonumber, pairs, ipairs, pcall, math.floor, string.format
 local tsort = table.sort
@@ -14,6 +17,9 @@ local IDLE_SECONDS = 300 -- optional idle pause: after this long without a picku
 local HISTORY_MAX = 200
 local PRICE_SECONDS = 60
 local MAX_COPPER = 100000 * 10000
+local LOOT_GRACE = 2     -- the money of a loot may arrive just after the loot window closed
+local CHAT_GRACE = 1.5   -- a loot line in the chat and its money arrive in either order
+local CLOSE_GRACE = 1.5  -- the bags of a sale may change just after the vendor window closed
 
 GC.TRACKERS = { "session", "watch", "instance" }
 GC.VIEW_TRACKER = { SESSION = "session", WATCH = "watch", INSTANCE = "instance" }
@@ -579,6 +585,7 @@ end
 -- money that comes with a quest reward: from the reward window until a moment after it closed or the quest was
 -- turned in (the client sends the money and these events in no fixed order)
 GC.quest = { open = false, untilT = 0 }
+GC.loot = { open = false, untilT = 0 }
 
 local function Clock()
     return GetTime and GetTime() or 0
@@ -597,6 +604,34 @@ function GC:OnQuest(event)
     end
 end
 
+function GC:IsLootMoney()
+    return self.loot.open or Clock() <= self.loot.untilT
+end
+
+function GC:OnLoot(event)
+    if event == "LOOT_OPENED" or event == "LOOT_READY" then
+        self.loot.open = true
+    elseif event == "LOOT_CLOSED" then
+        self.loot.open = false
+        self.loot.untilT = Clock() + LOOT_GRACE
+    end
+end
+
+function GC:Credit(delta, quest)
+    for _, w in ipairs(self.TRACKERS) do
+        local t = self:Tracker(w)
+        if t and t.since then
+            t.money = t.money + delta
+            if quest then t.questMoney = (tonumber(t.questMoney) or 0) + delta end
+            self:Picked(t)
+        end
+    end
+    self:CheckGoal()
+    if self.UI then self.UI:RequestRefresh() end
+end
+
+-- a rise of money counts only when it was picked up (loot, quest); anything else (a vendor, the mail, a trade, the
+-- auction house, a refund) is left out. A rise without a reason waits a moment for a loot line in the chat.
 function GC:OnMoney()
     if not GetMoney then return end
     local now = tonumber(Safe(GetMoney()))
@@ -604,17 +639,30 @@ function GC:OnMoney()
     self.lastMoney = now
     if not now or type(before) ~= "number" then return end
     local delta = now - before
-    if delta <= 0 or self:IsBusy() then return end
-    for _, w in ipairs(self.TRACKERS) do
-        local t = self:Tracker(w)
-        if t and t.since then
-            t.money = t.money + delta
-            if self:IsQuestMoney() then t.questMoney = (tonumber(t.questMoney) or 0) + delta end
-            self:Picked(t)
-        end
+    self.lastDelta = delta
+    if delta <= 0 then return end
+    if self:IsQuestMoney() then
+        self.lastReason = "QUEST"
+        self:Credit(delta, true)
+    elseif self:IsLootMoney() then
+        self.lastReason = "LOOT"
+        self:Credit(delta, false)
+    else
+        self.lastReason = "OTHER"
+        self.pending = { delta = delta, t = Clock() }
     end
-    self:CheckGoal()
-    if self.UI then self.UI:RequestRefresh() end
+end
+
+-- "You loot 5 Silver" / "Your share of the loot is ...": the money that came just before is loot, the money that comes
+-- just after too
+function GC:OnLootLine()
+    local p = self.pending
+    self.pending = nil
+    if p and Clock() - p.t <= CHAT_GRACE and not self:IsBusy() then
+        self.lastReason = "LOOT"
+        self:Credit(p.delta, false)
+    end
+    self.loot.untilT = math.max(self.loot.untilT, Clock() + CHAT_GRACE)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -866,6 +914,44 @@ function GC:ClearBusy()
     if GetMoney then self.lastMoney = tonumber(Safe(GetMoney())) end
 end
 
+-- a window closed: the items hold still a moment longer, the bags of a sale often change only after the closing
+function GC:CloseBusy(kind)
+    if not self.busy[kind] then return end
+    if not (C_Timer and C_Timer.After) then return self:SetBusy(kind, false) end
+    local token = {}
+    self.busy[kind] = token
+    C_Timer.After(CLOSE_GRACE, function()
+        if self.busy[kind] == token then self:SetBusy(kind, false) end
+    end)
+end
+
+-- the newer clients open the windows through the interaction manager (the old events may be missing there)
+local PIM_KIND = { [1] = "TRADE", [5] = "MERCHANT", [8] = "BANK", [10] = "GUILDBANK", [17] = "MAIL", [21] = "AUCTION" }
+local function PimKind(kind)
+    local E = Enum and Enum.PlayerInteractionType
+    if type(E) == "table" then
+        local map = { TradePartner = "TRADE", Merchant = "MERCHANT", Banker = "BANK", GuildBanker = "GUILDBANK",
+            MailInfo = "MAIL", Auctioneer = "AUCTION" }
+        for name, k in pairs(map) do
+            if E[name] ~= nil and E[name] == kind then return k end
+        end
+        return nil
+    end
+    return PIM_KIND[kind]
+end
+GC.PimKind = PimKind
+
+-- /goldclock status: what holds the items still and what the last money was taken for
+function GC:Status()
+    local open = {}
+    for k in pairs(self.busy) do open[#open + 1] = k end
+    tsort(open)
+    self:Print(self:L("STATUS_BUSY", #open > 0 and table.concat(open, ", ") or self:L("STATUS_NONE")))
+    if self.lastDelta then
+        self:Print(self:L("STATUS_MONEY", self:Money(math.abs(self.lastDelta)), self:L("REASON_" .. (self.lastReason or "OTHER"))))
+    end
+end
+
 -- windows in which bags and money change without anything being picked up; a profession window too (what you
 -- craft was not picked up)
 local BUSY_ON = {
@@ -882,9 +968,12 @@ local BUSY_OFF = {
 local ev = CreateFrame("Frame")
 GC.eventFrame = ev
 local QUEST_EVENTS = { QUEST_COMPLETE = true, QUEST_FINISHED = true, QUEST_TURNED_IN = true }
+local LOOT_EVENTS = { LOOT_OPENED = true, LOOT_READY = true, LOOT_CLOSED = true }
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
     "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN", "ZONE_CHANGED_NEW_AREA",
-    "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "CHAT_MSG_SYSTEM" }) do
+    "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "CHAT_MSG_SYSTEM", "LOOT_OPENED",
+    "LOOT_READY", "LOOT_CLOSED", "CHAT_MSG_MONEY", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+    "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 for e in pairs(BUSY_ON) do pcall(ev.RegisterEvent, ev, e) end
@@ -925,11 +1014,21 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         GC:OnSystemMessage(arg1)
     elseif QUEST_EVENTS[event] then
         GC:OnQuest(event)
+    elseif LOOT_EVENTS[event] then
+        GC:OnLoot(event)
+    elseif event == "CHAT_MSG_MONEY" then
+        GC:OnLootLine()
+    elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+        local k = PimKind(arg1)
+        if k then GC:SetBusy(k, true) end
+    elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+        local k = PimKind(arg1)
+        if k then GC:CloseBusy(k) end
     elseif event == "PLAYER_LOGOUT" then
         GC:Save()
     elseif BUSY_ON[event] then
         GC:SetBusy(BUSY_ON[event], true)
     elseif BUSY_OFF[event] then
-        GC:SetBusy(BUSY_OFF[event], false)
+        GC:CloseBusy(BUSY_OFF[event])
     end
 end)

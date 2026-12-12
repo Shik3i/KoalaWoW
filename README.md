@@ -30,14 +30,14 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
 5. **`/addon/GoldClock` — Gold per Hour (DE/EN)**
    - Counts the money and items you pick up: passively per session (from login) and with a stopwatch (start, pause, reset) that takes your money and bags as they are at Start.
    - Each item is worth its vendor price or its auction price (Auctionator, TSM or Auctioneer, when installed), whichever is higher; soulbound items only at the vendor price.
-   - Vendor, trade, mail, bank and auction windows do not count, so selling a picked-up item never counts twice.
+   - Money counts only where it was picked up: from a loot window, with a loot line in the chat, or at a quest. Money from a vendor, the mail, a trade or the auction house never counts, also when the client sends no window event. Vendor, trade, mail, bank and auction windows (also through the interaction manager of newer clients) hold the items still, and a moment after closing: selling a picked-up item never counts twice. `/goldclock status` says what holds the items and how the last money was counted.
    - Loot money and quest money are counted apart, junk (grey items) is one part of its own; a profession window does not count either (crafted items were not picked up).
    - Settings behind the gear next to the close button (or `/goldclock settings`): money as coin symbols, letters or coloured letters, silver and copper shown or hidden, idle pause, lock.
    - The grip at the bottom right sizes the window: the width reflows everything, the height is the most the details and the history take (they grow and shrink with their content up to it); right click on the grip for the default size.
    - An instance tab: a run starts by itself in a dungeon or raid, stands still outside and begins anew with a new instance (another map, the reset message, or a new instance number in the GUID of its creatures); the last run goes into the history.
    - A finished stopwatch run goes into a history with its main zone; the history tab ranks the zones by gold per hour and lists the recent runs.
    - An optional goal (`/goldclock goal 100g`) with a progress bar and the time left at the current rate; an optional idle pause (`/goldclock idle`, off by default) leaves out time after 5 minutes without a pickup.
-   - Slim draggable window with gold per hour, time and total; the details add a donut chart (loot money, quest money, the most valuable items) and a table with the value of one piece and the total per item (`/goldclock`, `/gclock`). Own saved variable `GoldClockDB`; no link to the other addons.
+   - Slim draggable window with gold per hour, time and total; the details add a donut chart of where the gold came from (loot money, quest money, items, junk) and a table with the value of one piece and the total per item (`/goldclock`, `/gclock`). Own saved variable `GoldClockDB`; no link to the other addons.
 
 ---
 
