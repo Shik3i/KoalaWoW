@@ -4,18 +4,19 @@ local _, GC = ...
 -- buttons; an optional goal bar. The details add a donut chart (loot money, quest money, junk, the most valuable
 -- items) with a legend, and a table of what was picked up with the value of one piece and the total, so that many
 -- cheap items can be seen to beat one expensive item. The history lists the best zones and the recent runs.
--- Moved by dragging, shown and hidden by /goldclock.
+-- Moved by dragging, sized by the grip at the bottom right: the width reflows everything, the height is the most the
+-- details and the history may take (they grow and shrink with their content up to it). Shown and hidden by /goldclock.
 local UI = {}
 GC.UI = UI
 
 local floor, cos, sin, pi, format = math.floor, math.cos, math.sin, math.pi, string.format
 local WIDTH, ROW, MAX_ROWS = 280, 14, 12
-local HEAD = 92
+local MIN_W, MAX_W, MAX_H = 230, 520, 900
+local HEAD, HEAD_SHORT = 92, 72 -- with and without the status line
 local GOAL_H = 22
 local CHART_HEIGHT = 104
-local EACH_W, TOTAL_W = 64, 72
-local LEFT_W = WIDTH - 20 - EACH_W - TOTAL_W - 8
 local NOTE_HEIGHT = 26
+UI.MIN_W, UI.MAX_W, UI.MAX_H, UI.DEFAULT_W = MIN_W, MAX_W, MAX_H, WIDTH
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local BEST_ZONES, RECENT_RUNS = 5, 8
 
@@ -99,6 +100,25 @@ local function Usable(b, on)
     b.usable = on
 end
 
+-- only the buttons that do something are shown; they share the line
+function UI:PlaceButtons(list)
+    local key = #list .. ":" .. self.width .. ":" .. self.head
+    for _, b in ipairs(list) do key = key .. (b == self.startBtn and "s" or b == self.resetBtn and "r" or "d") end
+    if self.buttonsKey == key then return end
+    self.buttonsKey = key
+    local all = { self.startBtn, self.resetBtn, self.detailsBtn }
+    for _, b in ipairs(all) do b:Hide() b.usable = false end
+    local n = #list
+    local bw = floor((self.width - 12 - 4 * (n - 1)) / n)
+    for i, b in ipairs(list) do
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", self.frame, "TOPLEFT", 6 + (i - 1) * (bw + 4), -(self.head - 24))
+        b:SetWidth(bw)
+        Usable(b, true)
+        b:Show()
+    end
+end
+
 function UI:Which()
     return GC.db.view == "WATCH" and "watch" or "session"
 end
@@ -110,15 +130,15 @@ end
 local TAB_TEXT = { SESSION = "TAB_SESSION", WATCH = "TAB_WATCH", HISTORY = "TAB_HISTORY" }
 local TAB_TT = { SESSION = "TT_SESSION", WATCH = "TT_WATCH" }
 
-local function BuildTab(parent, view, x)
+local function BuildTab(parent, view)
     local tab = FlatButton(parent, 74, 18, function()
         GC.db.view = view
+        UI.settingsOpen = nil
         UI.resetArmed = nil
         UI:Refresh()
     end, function()
         return GC:L(TAB_TEXT[view]), TAB_TT[view] and GC:L(TAB_TT[view]) or nil, GC:L("TT_DRAG")
     end)
-    tab:SetPoint("TOPLEFT", x, -6)
     tab.idleAlpha = 0
     tab.bg:SetColorTexture(1, 1, 1, 0)
     tab.line = Solid(tab, "OVERLAY", ACCENT[1], ACCENT[2], ACCENT[3], 1)
@@ -165,7 +185,6 @@ function UI:BuildChart(body)
         sw:SetPoint("TOPLEFT", body, "TOPLEFT", CHART_R * 2 + 22, y - 3)
         local label = Text(chart, "GameFontHighlightSmall")
         label:SetPoint("TOPLEFT", body, "TOPLEFT", CHART_R * 2 + 34, y)
-        label:SetWidth(WIDTH - CHART_R * 2 - 78)
         local pct = Text(chart, "GameFontHighlightSmall", "RIGHT")
         pct:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, y)
         pct:SetWidth(36)
@@ -177,7 +196,8 @@ function UI:Build()
     if self.frame then return self.frame end
     local f = CreateFrame("Frame", "GoldClockFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     self.frame = f
-    f:SetSize(WIDTH, HEAD)
+    f:SetSize(self:Width(), HEAD)
+    f:SetResizable(true)
     f:SetFrameStrata("MEDIUM")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -196,10 +216,11 @@ function UI:Build()
         local point, _, relPoint, x, y = frame:GetPoint(1)
         GC.db.point = { point or "CENTER", relPoint or "CENTER", floor((x or 0) + 0.5), floor((y or 0) + 0.5) }
     end)
+    f:SetScript("OnHide", function() UI:StopSizing() end)
 
-    self.tabSession = BuildTab(f, "SESSION", 6)
-    self.tabWatch = BuildTab(f, "WATCH", 82)
-    self.tabHistory = BuildTab(f, "HISTORY", 158)
+    self.tabSession = BuildTab(f, "SESSION")
+    self.tabWatch = BuildTab(f, "WATCH")
+    self.tabHistory = BuildTab(f, "HISTORY")
     self.tabs = { self.tabSession, self.tabWatch, self.tabHistory }
 
     local close = FlatButton(f, 18, 18, function() UI:SetShown(false) end)
@@ -209,6 +230,18 @@ function UI:Build()
     close:SetText("x")
     self.closeBtn = close
 
+    local gear = FlatButton(f, 18, 18, function() UI:ToggleSettings() end)
+    gear:SetPoint("RIGHT", close, "LEFT", -2, 0)
+    gear.idleAlpha = 0
+    gear.bg:SetColorTexture(1, 1, 1, 0)
+    gear.icon = gear:CreateTexture(nil, "ARTWORK")
+    gear.icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    gear.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    gear.icon:SetSize(12, 12)
+    gear.icon:SetPoint("CENTER", gear, "CENTER", 0, 0)
+    gear.icon:SetDesaturated(true)
+    self.gearBtn = gear
+
     local sep = Solid(f, "ARTWORK", 1, 1, 1, 0.08)
     sep:SetHeight(1)
     sep:SetPoint("TOPLEFT", 6, -26)
@@ -216,53 +249,54 @@ function UI:Build()
 
     self.rate = Text(f, "GameFontNormalLarge")
     self.rate:SetPoint("TOPLEFT", 10, -32)
-    self.rate:SetWidth(WIDTH - 20)
 
     self.sub = Text(f, "GameFontDisableSmall")
     self.sub:SetPoint("TOPLEFT", 10, -52)
-    self.sub:SetWidth(WIDTH - 20)
 
-    local bw = floor((WIDTH - 12 - 8) / 3)
-    self.startBtn = FlatButton(f, bw, 18, function() UI:OnStart() end)
-    self.startBtn:SetPoint("TOPLEFT", 6, -68)
-    self.resetBtn = FlatButton(f, bw, 18, function() UI:OnReset() end)
-    self.resetBtn:SetPoint("LEFT", self.startBtn, "RIGHT", 4, 0)
-    self.detailsBtn = FlatButton(f, bw, 18, function() UI:ToggleDetails() end)
-    self.detailsBtn:SetPoint("LEFT", self.resetBtn, "RIGHT", 4, 0)
+    self.startBtn = FlatButton(f, 80, 18, function() UI:OnStart() end)
+    self.resetBtn = FlatButton(f, 80, 18, function() UI:OnReset() end)
+    self.detailsBtn = FlatButton(f, 80, 18, function() UI:ToggleDetails() end)
+    self.head = HEAD
 
     -- the goal: a line and a thin bar under the buttons
     self.goalText = Text(f, "GameFontHighlightSmall")
-    self.goalText:SetPoint("TOPLEFT", 10, -(HEAD - 2))
-    self.goalText:SetWidth(WIDTH - 20)
     self.goalBg = Solid(f, "ARTWORK", 1, 1, 1, 0.08)
-    self.goalBg:SetSize(WIDTH - 20, 4)
-    self.goalBg:SetPoint("TOPLEFT", 10, -(HEAD + 12))
+    self.goalBg:SetHeight(4)
     self.goalBar = Solid(f, "OVERLAY", ACCENT[1], ACCENT[2], ACCENT[3], 0.9)
     self.goalBar:SetSize(1, 4)
     self.goalBar:SetPoint("TOPLEFT", self.goalBg, "TOPLEFT", 0, 0)
 
     -- everything below the head hangs on the body, which moves down when the goal is shown
     local body = CreateFrame("Frame", nil, f)
-    body:SetSize(WIDTH, 10)
+    body:SetSize(self:Width(), 10)
     body:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -HEAD)
     self.body = body
     self:BuildChart(body)
 
-    -- the table: what | each | total
+    -- the table: what | each | total; rows are made when first needed
     self.rows = {}
-    for i = 1, MAX_ROWS + 4 do
-        local left = Text(body, "GameFontHighlightSmall")
-        left:SetWidth(LEFT_W)
-        local each = Text(body, "GameFontHighlightSmall", "RIGHT")
-        each:SetWidth(EACH_W)
-        local total = Text(body, "GameFontHighlightSmall", "RIGHT")
-        total:SetWidth(TOTAL_W)
-        self.rows[i] = { left = left, each = each, total = total }
-    end
-    self:PlaceRows(CHART_HEIGHT)
+    self:EnsureRows(MAX_ROWS + 4)
     self.note = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     self.note:SetJustifyH("LEFT")
-    self.note:SetWidth(WIDTH - 20)
+
+    -- the grip: drag to size, right click for the default size
+    local grip = CreateFrame("Button", nil, f)
+    grip:SetSize(14, 14)
+    grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetFrameLevel((f.GetFrameLevel and f:GetFrameLevel() or 1) + 5)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:RegisterForClicks("RightButtonUp")
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button == "LeftButton" and not GC.db.locked then UI:StartSizing() end
+    end)
+    grip:SetScript("OnMouseUp", function() UI:StopSizing() end)
+    grip:SetScript("OnClick", function() UI:ResetSize() end)
+    self.grip = grip
+    f:SetScript("OnSizeChanged", function(_, w) UI:OnSized(w) end)
+    self:Layout(self:Width())
+    self:PlaceRows(CHART_HEIGHT)
 
     -- one redraw per second for the clock, and at most one per frame for the events (a bag update, money, item data)
     local acc = 0
@@ -276,19 +310,126 @@ function UI:Build()
     return f
 end
 
+function UI:EnsureRows(n)
+    for i = #self.rows + 1, n do
+        local left = Text(self.body, "GameFontHighlightSmall")
+        local each = Text(self.body, "GameFontHighlightSmall", "RIGHT")
+        local total = Text(self.body, "GameFontHighlightSmall", "RIGHT")
+        left:Hide() each:Hide() total:Hide()
+        self.rows[i] = { left = left, each = each, total = total }
+        self.rowsW = nil -- placed on the next PlaceRows
+    end
+end
+
 -- the rows start below the chart, or at the top of the body when there is none (the history)
 function UI:PlaceRows(top)
-    if self.rowsTop == top then return end
-    self.rowsTop = top
+    if self.rowsTop == top and self.rowsW == self.width then return end
+    self.rowsTop, self.rowsW = top, self.width
     for i, row in ipairs(self.rows) do
         local y = -(top + (i - 1) * ROW)
         row.left:ClearAllPoints()
         row.left:SetPoint("TOPLEFT", self.body, "TOPLEFT", 10, y)
         row.each:ClearAllPoints()
-        row.each:SetPoint("TOPRIGHT", self.body, "TOPRIGHT", -(10 + TOTAL_W + 4), y)
+        row.each:SetPoint("TOPRIGHT", self.body, "TOPRIGHT", -(10 + self.totalW + 4), y)
+        row.each:SetWidth(self.eachW)
         row.total:ClearAllPoints()
         row.total:SetPoint("TOPRIGHT", self.body, "TOPRIGHT", -10, y)
+        row.total:SetWidth(self.totalW)
     end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- size
+-- ---------------------------------------------------------------------------------------------------------------------
+local function Clamp(v, lo, hi)
+    v = tonumber(v)
+    if not v then return nil end
+    return math.max(lo, math.min(hi, floor(v + 0.5)))
+end
+
+function UI:Width()
+    return Clamp(GC.db and GC.db.width, MIN_W, MAX_W) or WIDTH
+end
+
+-- everything that depends on the width
+function UI:Layout(w)
+    w = Clamp(w, MIN_W, MAX_W) or WIDTH
+    if self.width == w then return end
+    self.width = w
+    local inner = w - 20
+    self.eachW = floor(w * 0.23)
+    self.totalW = floor(w * 0.26)
+    self.leftW = inner - self.eachW - self.totalW - 8
+    self.inner = inner
+    -- three tabs and the close button share the top line
+    local tw = math.min(74, floor((w - 56) / 3))
+    for i, tab in ipairs(self.tabs) do
+        tab:SetWidth(tw)
+        tab:ClearAllPoints()
+        tab:SetPoint("TOPLEFT", 6 + (i - 1) * (tw + 2), -6)
+    end
+    self.rate:SetWidth(inner)
+    self.sub:SetWidth(inner)
+    self.buttonsKey = nil -- placed on the next refresh
+    self.goalText:SetWidth(inner)
+    self.goalBg:SetWidth(inner)
+    if self.goalShare then self.goalBar:SetWidth(math.max(1, floor(inner * self.goalShare + 0.5))) end
+    self.body:SetWidth(w)
+    for _, row in ipairs(self.legendRows) do row.label:SetWidth(w - CHART_R * 2 - 78) end
+    self.note:SetWidth(inner)
+    if self.setButtons then
+        for _, b in ipairs(self.setButtons) do b:SetWidth(inner) end
+        self.setExample:SetWidth(inner)
+        self.setHint:SetWidth(inner)
+    end
+    if self.rowsTop then self:PlaceRows(self.rowsTop) end
+end
+
+-- the details and the history may be sized in height too; the head alone only in width
+function UI:SetBounds(minH, maxH)
+    local f = self.frame
+    if self.boundsMin == minH and self.boundsMax == maxH then return end
+    self.boundsMin, self.boundsMax = minH, maxH
+    if f.SetResizeBounds then
+        f:SetResizeBounds(MIN_W, minH, MAX_W, maxH)
+    else
+        if f.SetMinResize then f:SetMinResize(MIN_W, minH) end
+        if f.SetMaxResize then f:SetMaxResize(MAX_W, maxH) end
+    end
+end
+
+function UI:StartSizing()
+    self.sizing = true
+    self.frame:StartSizing("BOTTOMRIGHT")
+end
+
+function UI:OnSized(w)
+    self:Layout(w)
+    if self.sizing then self:Refresh() end
+end
+
+local function SavePoint(frame)
+    local point, _, relPoint, x, y = frame:GetPoint(1)
+    GC.db.point = { point or "CENTER", relPoint or "CENTER", floor((x or 0) + 0.5), floor((y or 0) + 0.5) }
+end
+
+function UI:StopSizing()
+    if not self.sizing then return end
+    local f = self.frame
+    f:StopMovingOrSizing()
+    self.sizing = nil
+    GC.db.width = Clamp(f:GetWidth(), MIN_W, MAX_W)
+    if self.tall then GC.db.height = Clamp(f:GetHeight(), self.boundsMin or 60, MAX_H) end
+    SavePoint(f)
+    self:Layout(GC.db.width)
+    self:Refresh()
+end
+
+function UI:ResetSize()
+    GC.db.width, GC.db.height = nil, nil
+    self.frame:SetWidth(WIDTH)
+    self:Layout(WIDTH)
+    self:Refresh()
 end
 
 function UI:Init()
@@ -316,7 +457,79 @@ function UI:SetShown(on)
     end
 end
 
+-- ---------------------------------------------------------------------------------------------------------------------
+-- settings: one flat button per setting, a click switches it on to the next value
+-- ---------------------------------------------------------------------------------------------------------------------
+local SET_BUTTON_H, SET_GAP = 18, 3
+local SETTINGS_HEIGHT = 5 * (SET_BUTTON_H + SET_GAP) + 2 * ROW + 10
+
+function UI:ToggleSettings()
+    self.settingsOpen = not self.settingsOpen or nil
+    self.resetArmed = nil
+    self:Refresh()
+end
+
+function UI:CycleCoins()
+    local list, cur = GC.COIN_STYLES, GC.db.coins
+    local nxt = list[1]
+    for i, s in ipairs(list) do
+        if s == cur then nxt = list[i % #list + 1] end
+    end
+    GC.db.coins = nxt
+    self:Refresh()
+end
+
+function UI:BuildSettings()
+    if self.settingsFrame then return end
+    local s = CreateFrame("Frame", nil, self.body)
+    s:SetPoint("TOPLEFT", self.body, "TOPLEFT", 0, 0)
+    s:SetSize(self.width, SETTINGS_HEIGHT)
+    self.settingsFrame = s
+    local actions = {
+        function() UI:CycleCoins() end,
+        function() GC.db.showSilver = not GC.db.showSilver UI:Refresh() end,
+        function() GC.db.showCopper = not GC.db.showCopper UI:Refresh() end,
+        function() GC:SetIdlePause(not GC.db.idlePause) end,
+        function() GC.db.locked = not GC.db.locked UI:Refresh() end,
+    }
+    self.setButtons = {}
+    for i, fn in ipairs(actions) do
+        local b = FlatButton(s, self.inner, SET_BUTTON_H, fn)
+        b:SetPoint("TOPLEFT", s, "TOPLEFT", 10, -(4 + (i - 1) * (SET_BUTTON_H + SET_GAP)))
+        self.setButtons[i] = b
+    end
+    local y = -(4 + #actions * (SET_BUTTON_H + SET_GAP) + 2)
+    self.setExample = Text(s, "GameFontHighlightSmall")
+    self.setExample:SetPoint("TOPLEFT", s, "TOPLEFT", 10, y)
+    self.setExample:SetWidth(self.inner)
+    self.setHint = Text(s, "GameFontDisableSmall")
+    self.setHint:SetPoint("TOPLEFT", s, "TOPLEFT", 10, y - ROW)
+    self.setHint:SetWidth(self.inner)
+end
+
+function UI:RenderSettings(open)
+    if not open then
+        if self.settingsFrame then self.settingsFrame:Hide() end
+        return 0
+    end
+    self:BuildSettings()
+    local db, b = GC.db, self.setButtons
+    local function Line(key, value) return GC:L(key) .. ":  " .. Hex(ACCENT) .. value .. "|r" end
+    b[1]:SetText(Line("SET_COINS", GC:L("COINS_" .. (db.coins or "COLOR"))))
+    b[2]:SetText(Line("SET_SILVER", GC:L(db.showSilver ~= false and "SET_SHOWN" or "SET_HIDDEN")))
+    local copperOn = db.showSilver ~= false and db.showCopper ~= false
+    b[3]:SetText(Line("SET_COPPER", GC:L(copperOn and "SET_SHOWN" or "SET_HIDDEN")))
+    Usable(b[3], db.showSilver ~= false) -- without silver there is no copper either
+    b[4]:SetText(Line("SET_IDLE", GC:L(db.idlePause and "SET_ON" or "SET_OFF")))
+    b[5]:SetText(Line("SET_LOCK", GC:L(db.locked and "SET_ON" or "SET_OFF")))
+    self.setExample:SetText(GC:L("SET_EXAMPLE", GC:Money(1234567) .. "   " .. GC:Money(4567) .. "   " .. GC:Money(89)))
+    self.setHint:SetText(GC:L("SET_GOAL_HINT"))
+    self.settingsFrame:Show()
+    return SETTINGS_HEIGHT
+end
+
 function UI:ToggleDetails()
+    self.settingsOpen = nil
     GC.db.expanded = not GC.db.expanded
     self:Refresh()
 end
@@ -434,8 +647,10 @@ function UI:RequestRefresh()
     self.dirty = true
 end
 
--- the table of a session or stopwatch: { what, each, total }; a line with only "what" spans the whole width
-function UI:ResultLines(r)
+-- the table of a session or stopwatch: { what, each, total }; a line with only "what" spans the whole width.
+-- At most cap lines before "+N more".
+function UI:ResultLines(r, cap)
+    cap = cap or MAX_ROWS
     local lines = {}
     if r.money == 0 and #r.items == 0 and #r.junk == 0 then
         lines[#lines + 1] = { GREY .. GC:L("NOTHING") .. "|r" }
@@ -453,7 +668,7 @@ function UI:ResultLines(r)
     end
     local shown = 0
     for _, e in ipairs(r.items) do
-        if #lines >= MAX_ROWS then break end
+        if #lines >= cap then break end
         shown = shown + 1
         local icon = e.icon and ("|T" .. tostring(e.icon) .. ":12:12:0:0:64:64:5:59:5:59|t ") or ""
         local auction = e.source == "AUCTION"
@@ -469,9 +684,15 @@ function UI:ResultLines(r)
     return lines, #r.items > 0
 end
 
-function UI:HistoryLines()
+-- room: how many lines fit (nil: the default of 5 zones and 8 runs)
+function UI:HistoryLines(room)
     local lines = {}
-    local zones = GC:BestZones(BEST_ZONES)
+    local nZones, nRuns = BEST_ZONES, RECENT_RUNS
+    if room then
+        nZones = math.max(1, math.min(BEST_ZONES, floor((room - 2) / 2)))
+        nRuns = math.max(0, room - 2 - nZones)
+    end
+    local zones = GC:BestZones(nZones)
     if #zones == 0 then
         lines[1] = { GREY .. GC:L("HIST_EMPTY") .. "|r" }
         return lines
@@ -480,8 +701,9 @@ function UI:HistoryLines()
     for _, z in ipairs(zones) do
         lines[#lines + 1] = { z.zone, tostring(z.runs), Hex(ACCENT) .. GC:Money(z.perHour) .. "|r", zone = z }
     end
+    if nRuns == 0 then return lines end
     lines[#lines + 1] = { GREY .. GC:L("HIST_RECENT") .. "|r", GREY .. GC:L("HIST_TIME") .. "|r", GREY .. "/ h|r", header = true }
-    for _, e in ipairs(GC:RecentRuns(RECENT_RUNS)) do
+    for _, e in ipairs(GC:RecentRuns(nRuns)) do
         local when = date and date(GC:L("DATE_FMT"), e.at) or ""
         lines[#lines + 1] = { GREY .. when .. "|r  " .. tostring(e.zone), GC:Duration(e.secs), GC:Money(e.perHour), run = e }
     end
@@ -496,6 +718,8 @@ function UI:RenderHead(r, which, history)
     end
     local armed = self.resetArmed and Now() <= self.resetArmed
     if not armed then self.resetArmed = nil end
+    local sure = "|cfff87171" .. GC:L("BTN_RESET_SURE") .. "|r"
+    local sub, buttons
     if history then
         local zones = GC:BestZones(1)
         local best = zones[1]
@@ -504,30 +728,37 @@ function UI:RenderHead(r, which, history)
         for _, e in ipairs(GC.db.history) do
             n, total, secs = n + 1, total + (tonumber(e.total) or 0), secs + (tonumber(e.secs) or 0)
         end
-        self.sub:SetText(GC:L("HIST_SUB", n, GC:Money(total), GC:Duration(secs)))
-        Usable(self.startBtn, false)
-        self.startBtn:SetText(GC:L("BTN_START"))
-        Usable(self.resetBtn, n > 0)
-        self.resetBtn:SetText(armed and ("|cfff87171" .. GC:L("BTN_RESET_SURE") .. "|r") or GC:L("BTN_CLEAR"))
-        Usable(self.detailsBtn, false)
-        self.detailsBtn:SetText(GC:L("BTN_DETAILS"))
-        return
+        sub = n > 0 and GC:L("HIST_SUB", n, GC:Money(total), GC:Duration(secs)) or ""
+        self.resetBtn:SetText(armed and sure or GC:L("BTN_CLEAR"))
+        buttons = n > 0 and { self.resetBtn } or {}
+    else
+        -- the rate and the total on one line; below a minute a rate says nothing
+        self.rate:SetText(Hex(ACCENT) .. GC:L("PER_HOUR", r.elapsed >= 60 and GC:Money(r.perHour) or "-") .. "|r"
+            .. GREY .. "  ·  |r" .. GC:Money(r.total))
+        -- the status line: the time only for the stopwatch (a session's time is just how long you are online)
+        local t = GC:Tracker(which)
+        local parts = {}
+        if which == "watch" then
+            parts[1] = GC:Duration(r.elapsed)
+            if t and not t.since then parts[#parts + 1] = GREY .. GC:L("PAUSED") .. "|r" end
+            if t and GC:IsIdle(t) then parts[#parts + 1] = GREY .. GC:L("IDLE") .. "|r" end
+        end
+        if GC:IsBusy() then parts[#parts + 1] = "|cfff59e0b" .. GC:L("BUSY_SHORT") .. "|r" end
+        sub = table.concat(parts, "  ")
+        self.startBtn:SetText((which == "watch" and t and t.since) and GC:L("BTN_PAUSE") or GC:L("BTN_START"))
+        self.resetBtn:SetText(armed and sure or (which == "watch" and GC:L("BTN_FINISH") or GC:L("BTN_RESET")))
+        self.detailsBtn:SetText(GC.db.expanded and GC:L("BTN_LESS") or GC:L("BTN_DETAILS"))
+        buttons = which == "watch" and { self.startBtn, self.resetBtn, self.detailsBtn } or { self.resetBtn, self.detailsBtn }
     end
-    -- below a minute a rate says nothing
-    self.rate:SetText(Hex(ACCENT) .. GC:L("PER_HOUR", r.elapsed >= 60 and GC:Money(r.perHour) or "-") .. "|r")
-    local sub = GC:L("TIME_TOTAL", GC:Duration(r.elapsed), GC:Money(r.total))
-    local t = GC:Tracker(which)
-    if which == "watch" and t and not t.since then sub = sub .. "  " .. GREY .. GC:L("PAUSED") .. "|r" end
-    if t and GC:IsIdle(t) then sub = sub .. "  " .. GREY .. GC:L("IDLE") .. "|r" end
-    if GC:IsBusy() then sub = sub .. "  |cfff59e0b" .. GC:L("BUSY_SHORT") .. "|r" end
     self.sub:SetText(sub)
-    Usable(self.startBtn, which == "watch")
-    self.startBtn:SetText((which == "watch" and t and t.since) and GC:L("BTN_PAUSE") or GC:L("BTN_START"))
-    Usable(self.resetBtn, true)
-    local label = which == "watch" and GC:L("BTN_FINISH") or GC:L("BTN_RESET")
-    self.resetBtn:SetText(armed and ("|cfff87171" .. GC:L("BTN_RESET_SURE") .. "|r") or label)
-    Usable(self.detailsBtn, true)
-    self.detailsBtn:SetText(GC.db.expanded and GC:L("BTN_LESS") or GC:L("BTN_DETAILS"))
+    if sub ~= "" then self.sub:Show() else self.sub:Hide() end
+    -- without a status line the buttons move up; without buttons the head ends below the rate
+    if #buttons == 0 then
+        self.head = sub ~= "" and HEAD - 22 or HEAD_SHORT - 22
+    else
+        self.head = sub ~= "" and HEAD or HEAD_SHORT
+    end
+    self:PlaceButtons(buttons)
 end
 
 -- the goal line and bar; returns the height they take
@@ -539,6 +770,10 @@ function UI:RenderGoal(r, history)
         self.goalShare = nil
         return 0
     end
+    self.goalText:ClearAllPoints()
+    self.goalText:SetPoint("TOPLEFT", self.frame, "TOPLEFT", 10, -(self.head - 2))
+    self.goalBg:ClearAllPoints()
+    self.goalBg:SetPoint("TOPLEFT", self.frame, "TOPLEFT", 10, -(self.head + 12))
     local text
     if reached then
         text = "|cff34d399" .. GC:L("GOAL_DONE", GC:Money(GC.db.goal)) .. "|r"
@@ -547,7 +782,7 @@ function UI:RenderGoal(r, history)
         if left then text = text .. GREY .. GC:L("GOAL_LEFT", GC:Duration(left)) .. "|r" end
     end
     self.goalText:SetText(text)
-    self.goalBar:SetWidth(math.max(1, floor((WIDTH - 20) * share + 0.5)))
+    self.goalBar:SetWidth(math.max(1, floor(self.inner * share + 0.5)))
     self.goalShare = share
     self.goalText:Show() self.goalBg:Show() self.goalBar:Show()
     return GOAL_H
@@ -563,32 +798,50 @@ function UI:Refresh()
     local r = GC:Result(which)
     self.result = r
     self:RenderHead(r, which, history)
-    local top = HEAD + self:RenderGoal(r, history)
+    local top = self.head + self:RenderGoal(r, history)
     if self.bodyTop ~= top then
         self.bodyTop = top
         self.body:ClearAllPoints()
         self.body:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -top)
     end
 
-    local expanded = (GC.db.expanded and not history) and true or false
+    local settings = self.settingsOpen and true or false
+    if settings then history = false end
+    local expanded = (GC.db.expanded and not history and not settings) and true or false
     self:RenderChart(r, expanded)
+    local settingsHeight = self:RenderSettings(settings)
+    if self.gearBtn then self.gearBtn.icon:SetDesaturated(not settings) end
 
+    -- the most lines the height allows: the height being dragged, else the one saved, else the defaults
+    local tall = history or expanded
+    self.tall = tall
+    local busy = not history and expanded and GC:IsBusy()
+    local limit = self.sizing and f:GetHeight() or tonumber(GC.db.height)
+    local room
+    if tall and limit then
+        local reserve = top + (history and 2 or CHART_HEIGHT) + 6
+        if expanded and #r.items > 0 then reserve = reserve + NOTE_HEIGHT end
+        room = math.max(3, floor((limit - reserve) / ROW))
+    end
     local lines, note = {}, false
     if history then
         self:PlaceRows(2)
-        lines = self:HistoryLines()
+        lines = self:HistoryLines(room)
     elseif expanded then
         self:PlaceRows(CHART_HEIGHT)
-        lines, note = self:ResultLines(r)
+        local cap = room and (room - 1 - (r.noValue > 0 and 1 or 0) - (busy and 1 or 0)) or MAX_ROWS
+        lines, note = self:ResultLines(r, math.max(2, cap))
     end
-    if not history and GC:IsBusy() and expanded then
+    if busy then
         lines[#lines + 1] = { "|cfff59e0b" .. GC:L("BUSY") .. "|r" }
     end
+    self:EnsureRows(#lines)
+    self:PlaceRows(self.rowsTop or 2)
     for i, row in ipairs(self.rows) do
         local l = lines[i]
         if l then
             local wide = l[2] == nil and l[3] == nil
-            row.left:SetWidth(wide and (WIDTH - 20) or LEFT_W)
+            row.left:SetWidth(wide and self.inner or self.leftW)
             row.left:SetText(l[1])
             row.each:SetText(l[2] or "")
             row.total:SetText(l[3] or "")
@@ -602,7 +855,9 @@ function UI:Refresh()
     end
     self.lines = lines
     local height = top
-    if history then
+    if settings then
+        height = top + settingsHeight
+    elseif history then
         height = top + 2 + #lines * ROW + 6
     elseif expanded then
         height = top + CHART_HEIGHT + #lines * ROW + 6
@@ -616,7 +871,16 @@ function UI:Refresh()
     else
         self.note:Hide()
     end
-    f:SetHeight(height)
+    self.contentHeight = height
+    if tall then
+        self:SetBounds(top + (history and 2 or CHART_HEIGHT + NOTE_HEIGHT) + 3 * ROW + 6, MAX_H)
+    else
+        self:SetBounds(height, height) -- the head alone or the settings: only the width can be dragged
+    end
+    if self.grip then
+        if GC.db.locked then self.grip:Hide() else self.grip:Show() end
+    end
+    if not self.sizing then f:SetHeight(height) end -- while dragging the mouse decides
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -675,6 +939,22 @@ local function Slash(msg)
         else on = not GC.db.idlePause end
         GC:SetIdlePause(on)
         GC:Print(on and GC:L("IDLE_ON") or GC:L("IDLE_OFF"))
+    elseif cmd == "settings" or cmd == "options" or cmd == "config" then
+        UI.settingsOpen = true
+        UI:SetShown(true)
+        UI:Refresh()
+    elseif cmd == "coins" then
+        local low = string.lower(arg or "")
+        local style = (low == "icon" or low == "icons" or low == "symbol" or low == "symbole") and "ICON"
+            or (low == "letters" or low == "plain" or low == "buchstaben") and "PLAIN"
+            or (low == "color" or low == "colour" or low == "farbig") and "COLOR"
+        if style then GC.db.coins = style UI:Refresh() else UI:CycleCoins() end
+        GC:Print(GC:L("COINS_SET", GC:L("COINS_" .. GC.db.coins)))
+    elseif cmd == "silver" or cmd == "copper" then
+        local key = cmd == "silver" and "showSilver" or "showCopper"
+        GC.db[key] = not GC.db[key]
+        UI:Refresh()
+        GC:Print(GC:L(cmd == "silver" and "SET_SILVER" or "SET_COPPER") .. ": " .. GC:L(GC.db[key] and "SET_SHOWN" or "SET_HIDDEN"))
     elseif cmd == "lock" then
         GC.db.locked = true
         GC:Print(GC:L("LOCKED"))

@@ -42,21 +42,35 @@ function GC:Print(msg)
 end
 
 -- "12g 05s 30c"; whole gold above 1000g
+-- how money looks: coin symbols, plain letters or coloured letters; silver and copper can be left out
+GC.COIN_STYLES = { "ICON", "PLAIN", "COLOR" }
+local COIN_COLOR = { g = "|cffffd24d", s = "|cffc7c7cf", c = "|cffeda55f" }
+local COIN_ICON = { g = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t", s = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",
+    c = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t" }
+local UNITS = { "g", "s", "c" }
+
+local function Coin(style, v, unit, pad)
+    local num = pad and format("%02d", v) or tostring(v)
+    if style == "ICON" then return num .. COIN_ICON[unit] end
+    if style == "PLAIN" then return num .. unit end
+    return num .. COIN_COLOR[unit] .. unit .. "|r"
+end
+
 function GC:Money(copper)
     copper = floor(tonumber(copper) or 0)
     local neg = copper < 0
     if neg then copper = -copper end
-    local g, s, c = floor(copper / 10000), floor(copper % 10000 / 100), copper % 100
-    local text
-    if g >= 1000 then
-        text = format("%d|cffffd24dg|r", g)
-    elseif g > 0 then
-        text = format("%d|cffffd24dg|r %02d|cffc7c7cfs|r %02d|cffeda55fc|r", g, s, c)
-    elseif s > 0 then
-        text = format("%d|cffc7c7cfs|r %02d|cffeda55fc|r", s, c)
-    else
-        text = format("%d|cffeda55fc|r", c)
-    end
+    local db = self.db
+    local style = db and db.coins or "COLOR"
+    local showSilver = not db or db.showSilver ~= false
+    local showCopper = showSilver and (not db or db.showCopper ~= false)
+    local v = { floor(copper / 10000), floor(copper % 10000 / 100), copper % 100 }
+    -- from the largest unit there is down to the smallest one shown; a small amount still shows its own unit
+    local top = v[1] > 0 and 1 or v[2] > 0 and 2 or 3
+    local low = v[1] >= 1000 and 1 or math.max(top, showCopper and 3 or showSilver and 2 or 1)
+    local parts = {}
+    for u = top, low do parts[#parts + 1] = Coin(style, v[u], UNITS[u], u > top) end
+    local text = table.concat(parts, " ")
     return neg and ("-" .. text) or text
 end
 
@@ -68,7 +82,8 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- saved data
 -- ---------------------------------------------------------------------------------------------------------------------
-local DEFAULTS = { shown = true, locked = false, expanded = false, view = "SESSION", idlePause = false }
+local DEFAULTS = { shown = true, locked = false, expanded = false, view = "SESSION", idlePause = false, coins = "COLOR",
+    showSilver = true, showCopper = true }
 
 function GC:CharKey()
     local name, realm = UnitName and UnitName("player")

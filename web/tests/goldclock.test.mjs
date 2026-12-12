@@ -265,7 +265,17 @@ gmatrix("GoldClock/6: the window shows rate, time, a donut chart with legend and
     local UI = GC.UI
     UI:Refresh()
     CK("rate", UI.rate:GetText():find("/ h", 1, true) ~= nil, true)
-    CK("time", UI.sub:GetText():find("1:00:00", 1, true) ~= nil, true)
+    CK("total beside the rate", UI.rate:GetText():find(GC:Money(R().total), 1, true) ~= nil, true)
+    CK("session: no time", UI.sub:IsShown(), false)
+    CK("session: two buttons", UI.startBtn:IsShown(), false)
+    CK("they share the line", UI.resetBtn:GetWidth(), math.floor((280 - 12 - 4) / 2))
+    CK("short head", UI.head, 72)
+    Slash("watch") GC:StartWatch() Advance(60) UI:Refresh()
+    CK("stopwatch: time", UI.sub:GetText():find("0:01:00", 1, true) ~= nil, true)
+    CK("stopwatch: three buttons", UI.startBtn:IsShown(), true)
+    CK("full head", UI.head, 92)
+    GC:ResetWatch()
+    Slash("session")
     CK("no details when closed", #UI.lines, 0)
     CK("no chart when closed", UI.chart:IsShown(), false)
     UI.detailsBtn._s.OnClick(UI.detailsBtn)
@@ -587,7 +597,7 @@ gmatrix("GoldClock/17: a goal shows its share and the time left, says once when 
     GC.UI:Refresh()
     CK("share", GC.UI.goalShare, 0.25)
     CK("time left at this rate", GC.UI.goalText:GetText():find(GC:Duration(5400), 1, true) ~= nil, true)
-    CK("the body moves down", GC.UI.bodyTop > 92, true)
+    CK("the body moves down", GC.UI.bodyTop, GC.UI.head + 22)
     PRINTS = {}
     Earn(7500)
     CK("reached: said", Printed("GOAL_DONE", GC:Money(10000)), true)
@@ -600,7 +610,7 @@ gmatrix("GoldClock/17: a goal shows its share and the time left, says once when 
     CK("removed", GoldClockDB.goal, nil)
     GC.UI:Refresh()
     CK("no bar", GC.UI.goalShare, nil)
-    CK("body back", GC.UI.bodyTop, 92)
+    CK("body back", GC.UI.bodyTop, GC.UI.head)
   `);
   noFails(env);
 });
@@ -640,7 +650,8 @@ gmatrix("GoldClock/18: a finished stopwatch run goes into the history with its m
     UI.tabHistory._s.OnClick(UI.tabHistory)
     CK("history view", GoldClockDB.view, "HISTORY")
     CK("no chart", UI.chart:IsShown(), false)
-    CK("start off", UI.startBtn.usable, false)
+    CK("start hidden", UI.startBtn:IsShown(), false)
+    CK("only clear", UI.resetBtn:IsShown() and not UI.detailsBtn:IsShown(), true)
     CK("best zone in the head", UI.rate:GetText():find("Duskwood", 1, true) ~= nil, true)
     local zones, runs = 0, 0
     for _, l in ipairs(UI.lines) do if l.zone then zones = zones + 1 end if l.run then runs = runs + 1 end end
@@ -657,6 +668,140 @@ gmatrix("GoldClock/18: a finished stopwatch run goes into the history with its m
     for i = 1, 205 do GoldClockDB.history[i] = { at = i, zone = "Z" .. (i % 3), secs = 600, total = i, perHour = i * 6 } end
     GC:StartWatch() Earn(100) Advance(120) GC:ResetWatch()
     CK("capped", #GoldClockDB.history, 200)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/19: the grip sizes the window: the width reflows, the height caps the lines, both are kept", (env) => {
+  env.run(`
+    Enter()
+    local UI, f = GC.UI, F()
+    for i = 1, 15 do PRICES[40000 + i] = { "Thing " .. i, 1, 100 + i } BAGS[0][i] = { 40000 + i, 1 } end
+    Fire("BAG_UPDATE_DELAYED") Earn(500)
+    GC.UI.detailsBtn._s.OnClick(GC.UI.detailsBtn)
+    UI:Refresh()
+    local full = f:GetHeight()
+    CK("default width", f:GetWidth(), 280)
+    CK("default: 12 lines and more", UI.lines[#UI.lines][1]:find("+", 1, true) ~= nil, true)
+    -- drag smaller
+    UI.grip._s.OnMouseDown(UI.grip, "LeftButton")
+    CK("sizing", UI.sizing, true)
+    f:SetSize(240, 300) f._s.OnSizeChanged(f, 240, 300)
+    CK("live: height left to the mouse", f:GetHeight(), 300)
+    CK("live: reflowed", UI.rate:GetWidth(), 220)
+    UI.grip._s.OnMouseUp(UI.grip)
+    CK("width kept", GoldClockDB.width, 240)
+    CK("height kept", GoldClockDB.height, 300)
+    CK("fits", f:GetHeight() <= 300, true)
+    CK("fewer lines", #UI.lines < 14, true)
+    CK("more line last", UI.lines[#UI.lines][1]:find("+", 1, true) ~= nil, true)
+    CK("columns reflowed", UI.rows[2].total:GetWidth(), math.floor(240 * 0.26))
+    CK("tabs fit beside the close button", 6 + 3 * (UI.tabs[1]:GetWidth() + 2) <= 240 - 24, true)
+    CK("buttons reflowed", UI.resetBtn:GetWidth(), math.floor((240 - 12 - 4) / 2))
+    -- less content: it shrinks, more room: it grows up to the height
+    for i = 1, 15 do BAGS[0][i] = nil end Fire("BAG_UPDATE_DELAYED")
+    UI:Refresh()
+    CK("shrinks with the content", f:GetHeight() < 300, true)
+    UI.grip._s.OnMouseDown(UI.grip, "LeftButton")
+    f:SetSize(400, 900) f._s.OnSizeChanged(f, 400, 900)
+    UI.grip._s.OnMouseUp(UI.grip)
+    for i = 1, 15 do BAGS[0][i] = { 40000 + i, 1 } end Fire("BAG_UPDATE_DELAYED")
+    UI:Refresh()
+    CK("grows: all items fit", #UI.lines, 1 + 1 + 15)
+    CK("not taller than the content", f:GetHeight() < 900, true)
+    -- the head alone: only the width
+    GC.UI.detailsBtn._s.OnClick(GC.UI.detailsBtn)
+    UI:Refresh()
+    CK("head: no height to drag", UI.boundsMin, UI.boundsMax)
+    UI.grip._s.OnMouseDown(UI.grip, "LeftButton")
+    f:SetSize(300, 92) f._s.OnSizeChanged(f, 300, 92)
+    UI.grip._s.OnMouseUp(UI.grip)
+    CK("width from the head", GoldClockDB.width, 300)
+    CK("height of the details stays", GoldClockDB.height, 900)
+    -- bounds
+    UI:Layout(50)
+    CK("not narrower than the minimum", UI.width, UI.MIN_W)
+    UI:Layout(300)
+    -- kept over a reload
+    UI.frame = nil
+    UI:Init()
+    CK("new window has the width", F():GetWidth(), 300)
+    -- right click: the default size
+    UI.grip._s.OnClick(UI.grip)
+    CK("default again", GoldClockDB.width, nil)
+    CK("no height", GoldClockDB.height, nil)
+    CK("default width again", F():GetWidth(), 280)
+    -- locked: no grip, no sizing
+    Slash("lock")
+    UI:Refresh()
+    CK("grip hidden", UI.grip:IsShown(), false)
+    UI.grip._s.OnMouseDown(UI.grip, "LeftButton")
+    CK("no sizing", UI.sizing, nil)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/20: money as coin symbols, letters or coloured letters; silver and copper can be hidden; a settings panel", (env, { locale }) => {
+  env.run(`
+    Enter()
+    local UI = GC.UI
+    CK("default: coloured", GC:Money(123456), "12|cffffd24dg|r 34|cffc7c7cfs|r 56|cffeda55fc|r")
+    GoldClockDB.coins = "PLAIN"
+    CK("letters", GC:Money(123456), "12g 34s 56c")
+    CK("letters, silver", GC:Money(3456), "34s 56c")
+    CK("big gold only", GC:Money(12345678 * 100), "123456g")
+    GoldClockDB.coins = "ICON"
+    CK("symbols", GC:Money(123456):find("UI-GoldIcon", 1, true) ~= nil and GC:Money(123456):find("UI-CopperIcon", 1, true) ~= nil, true)
+    GoldClockDB.coins = "PLAIN"
+    GoldClockDB.showCopper = false
+    CK("no copper", GC:Money(123456), "12g 34s")
+    CK("small amounts keep their unit", GC:Money(56), "56c")
+    CK("silver amount without copper", GC:Money(3456), "34s")
+    GoldClockDB.showSilver = false
+    CK("no silver: gold only", GC:Money(123456), "12g")
+    GoldClockDB.showCopper = true
+    CK("no silver means no copper", GC:Money(123456), "12g")
+    CK("below a gold: its silver", GC:Money(3456), "34s")
+    CK("negative", GC:Money(-123456), "-12g")
+    GoldClockDB.showSilver = true GoldClockDB.coins = "COLOR"
+    -- the settings panel
+    UI.gearBtn._s.OnClick(UI.gearBtn)
+    CK("open", UI.settingsOpen, true)
+    CK("panel shown", UI.settingsFrame:IsShown(), true)
+    CK("no chart", UI.chart:IsShown(), false)
+    CK("no table", #UI.lines, 0)
+    local b = UI.setButtons
+    CK("coins line", b[1]:GetText():find(GC:L("COINS_COLOR"), 1, true) ~= nil, true)
+    b[1]._s.OnClick(b[1])
+    CK("cycles to symbols", GoldClockDB.coins, "ICON")
+    b[1]._s.OnClick(b[1]) b[1]._s.OnClick(b[1])
+    CK("and round", GoldClockDB.coins, "COLOR")
+    b[2]._s.OnClick(b[2])
+    CK("silver hidden", GoldClockDB.showSilver, false)
+    CK("copper button off without silver", b[3].usable, false)
+    CK("example follows", UI.setExample:GetText():find("123|cffffd24dg|r", 1, true) ~= nil and UI.setExample:GetText():find("34|cffc7c7cfs", 1, true) == nil, true)
+    b[2]._s.OnClick(b[2])
+    b[3]._s.OnClick(b[3])
+    CK("copper hidden", GoldClockDB.showCopper, false)
+    b[4]._s.OnClick(b[4])
+    CK("idle pause on", GoldClockDB.idlePause, true)
+    b[5]._s.OnClick(b[5])
+    CK("locked", GoldClockDB.locked, true)
+    CK("grip hidden when locked", UI.grip:IsShown(), false)
+    b[5]._s.OnClick(b[5])
+    -- a tab closes the panel
+    UI.tabWatch._s.OnClick(UI.tabWatch)
+    CK("closed", UI.settingsOpen, nil)
+    CK("panel hidden", UI.settingsFrame:IsShown(), false)
+    -- slash
+    Slash("coins letters")
+    CK("slash coins", GoldClockDB.coins, "PLAIN")
+    Slash("copper")
+    CK("slash copper", GoldClockDB.showCopper, true)
+    Slash("silver")
+    CK("slash silver", GoldClockDB.showSilver, false)
+    Slash("settings")
+    CK("slash settings", UI.settingsOpen, true)
   `);
   noFails(env);
 });
