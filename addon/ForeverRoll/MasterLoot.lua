@@ -154,10 +154,11 @@ end
 -- ---------------------------------------------------------------------------------------------------
 -- the entries of the list
 -- ---------------------------------------------------------------------------------------------------
-local function Refresh(self)
+-- changed: an entry of the list changed (its state); otherwise only the card and the window are drawn again
+local function Refresh(self, changed)
     local s = self.raid
     if s and Addon.RollStageUI and Addon.RollStageUI.UpdateCard then pcall(Addon.RollStageUI.UpdateCard, Addon.RollStageUI, s, nil) end
-    if Addon.History then Addon.History:AwardChanged() end
+    if Addon.History then Addon.History:AwardChanged(changed) end
 end
 
 local function Leading(self)
@@ -381,7 +382,7 @@ function MasterLoot:Resolve(token, ok, reason)
         local why = reason:match("^ERROR:(.*)$")
         Addon:Print(Addon:L("ML_FAILED", p.s.itemLink or p.s.itemName or "?", p.name, why and Addon:L("ML_WHY_ERROR", why) or Addon:L("ML_WHY_" .. reason)))
     end
-    Refresh(self)
+    Refresh(self, true)
 end
 
 function MasterLoot:OnTimeout(token)
@@ -409,6 +410,7 @@ function MasterLoot:OnEvent(event, a1, a2)
         if p and a1 == p.slot then self:Resolve(p.token, true) return end
     elseif event == "UI_ERROR_MESSAGE" then
         local p = self.pending
+        if not p then return end -- the game says such things all the time (combat): without an award on its way it is no news
         if p then
             local msg = Addon.SafeRead(a2)
             if type(msg) == "string" and msg ~= "" then

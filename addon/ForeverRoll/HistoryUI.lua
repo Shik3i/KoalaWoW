@@ -2,14 +2,14 @@ local _, Addon = ...
 
 local tinsert, ipairs, tostring, pairs = table.insert, ipairs, tostring, pairs
 local strlower, format = string.lower, string.format
-local max, min, ceil, floor = math.max, math.min, math.ceil, math.floor
+local max, min, ceil, floor, abs = math.max, math.min, math.ceil, math.floor, math.abs
 
 -- D4: the lists are virtual. A fixed handful of rows is reused and bound to whatever is in view; the data is
 -- filtered once per change (not per frame), scrolling only re-binds the rows. Every row is reset completely
 -- when it is bound, so a click always acts on what the row shows now.
 local HistoryUI = {
     frame = nil,
-    activeTab = "RUNS", -- RUNS | CUSTOM | STATS | DEBTS | WISH | DROPS
+    activeTab = "RUNS", -- RUNS | CUSTOM | STATS | DEBTS | WISH | DROPS | PEOPLE
     selectedRunId = nil,
     selectedCustomId = nil,
     searchText = "",
@@ -20,6 +20,9 @@ local HistoryUI = {
     statsDays = 0,      -- 0 = everything
     dropsChar = nil,    -- C18: nil = all characters
     selectedDropKey = nil,
+    peopleFilter = "ALL", -- 6d: ALL | GUILD | FRIENDS | GROUP
+    peopleSort = "ROLLS", -- ROLLS | WINS | LUCK | LAST | NAME
+    selectedPersonKey = nil,
     leftRows = {},
     rightRows = {},
     leftY = 0,          -- scroll positions in pixels
@@ -38,6 +41,13 @@ local LEFT_H, LEFT_VIEW_H, LEFT_POOL = 48, 336, 9
 local RIGHT_VIEW_H, RIGHT_POOL = 336, 8
 local DROP_HEAD_H, DROP_ITEM_H, DROP_POOL = 26, 44, 12 -- the drop table has slimmer rows: a few more of them fit the view
 local CUSTOM_ROW_H = 52
+local PEOPLE_ROW_H, PEOPLE_POOL = 60, 14 -- 6d: a person takes three lines on the left; the details are slim rows
+local PEOPLE_H_SUM, PEOPLE_H_TEXT, PEOPLE_H_HEAD, PEOPLE_H_ITEM = 48, 22, 26, 44
+
+-- the height of a row of the left list (the people view has three lines per row)
+local function LeftH()
+    return HistoryUI.activeTab == "PEOPLE" and PEOPLE_ROW_H or LEFT_H
+end
 local SEARCH_DELAY = 0.2
 
 local ROLL_TAG_COLORS = {
@@ -204,6 +214,7 @@ end
 
 local function RightRowMouseUp(row, button)
     if button == "RightButton" and row.entry and row.run then EntryMenu(row.run, row.entry) end
+    if button == "LeftButton" and row.personRow then HistoryUI:PersonRowClick(row, row.personRow) end
 end
 
 -- a click selects what the row shows right now (the row is bound again at every scroll step and refresh)
@@ -223,6 +234,10 @@ local function LeftRowClick(row)
         HistoryUI.selectedDropKey = row.drop.key
         HistoryUI.rightY = 0
         HistoryUI:Refresh()
+    elseif row.person then
+        HistoryUI.selectedPersonKey = row.person.key
+        HistoryUI.rightY = 0
+        HistoryUI:Refresh()
     elseif row.wish then
         HistoryUI.selectedListKey = "w" .. tostring(row.wish.id)
         HistoryUI:Refresh()
@@ -236,6 +251,8 @@ local function ResetRow(row)
     row.run, row.entry, row.cr, row.roll, row.index, row.debt = nil, nil, nil, nil, nil, nil
     row.wish, row.note = nil, nil
     row.drop, row.dropRow = nil, nil
+    row.person, row.personRow = nil, nil
+    if row.sub2 then row.sub2:SetText("") end
     if row.iconBtn then row.iconBtn.itemLink = nil end
     row:Hide()
 end
@@ -273,6 +290,14 @@ function HistoryUI:GetOrCreateLeftRow(idx)
     t2:SetJustifyH("LEFT")
     t2:SetWordWrap(false)
     btn.sub = t2
+
+    -- 6d: the people view writes a third line
+    local t3 = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t3:SetPoint("TOPLEFT", t2, "BOTTOMLEFT", 0, -3)
+    t3:SetPoint("RIGHT", -8, 0)
+    t3:SetJustifyH("LEFT")
+    t3:SetWordWrap(false)
+    btn.sub2 = t3
 
     btn:Hide()
     self.leftRows[idx] = btn
@@ -524,10 +549,11 @@ end
 
 function HistoryUI:BindLeftWindow()
     local list = self.leftList
-    local total = #list * LEFT_H + 8
+    local rowH = LeftH()
+    local total = #list * rowH + 8
     local maxY = max(0, total - LEFT_VIEW_H)
     self.leftY = max(0, min(self.leftY or 0, maxY))
-    local first = floor(self.leftY / LEFT_H) + 1
+    local first = floor(self.leftY / rowH) + 1
     for slot = 1, LEFT_POOL do
         local row = self:GetOrCreateLeftRow(slot)
         local i = first + slot - 1
@@ -535,9 +561,12 @@ function HistoryUI:BindLeftWindow()
         ResetRow(row)
         if e then
             row.index = i
+            row:SetHeight(rowH - 4)
             row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", self.leftView, "TOPLEFT", 2, -(4 + (i - 1) * LEFT_H - self.leftY))
-            if e.run then
+            row:SetPoint("TOPLEFT", self.leftView, "TOPLEFT", 2, -(4 + (i - 1) * rowH - self.leftY))
+            if e.person then
+                self:BindPersonRow(row, e.person)
+            elseif e.run then
                 local run = e.run
                 row.run = run
                 SetRowColors(row, run.id == self.selectedRunId)
@@ -742,6 +771,108 @@ local function BindDropRow(row, data, h)
     end
 end
 
+-- 6d: a person of the left list: name (class colour) and when last seen, the rolls, items, Deathroll record and debt
+function HistoryUI:BindPersonRow(row, p)
+    local People = Addon.People
+    row.person = p
+    SetRowColors(row, p.key == self.selectedPersonKey)
+    local ago = Addon.Notes:AgoText(p.last)
+    row.title:SetText(People:Label(p) .. (ago and ("  |cff94a3b8" .. ago .. "|r") or ""))
+    row.sub:SetText(Addon:L("PEOPLE_ROW_ROLLS", p.shared, p.wins, p.need, p.greed))
+    local parts = { Addon:L("PEOPLE_ROW_ITEMS", #p.won) }
+    local rw, rl = People:Rival(p)
+    if rw + rl > 0 then parts[#parts + 1] = Addon:L("PEOPLE_ROW_DR", rw, rl) end
+    local _, net = People:Debts(p)
+    if net ~= 0 then
+        parts[#parts + 1] = (net > 0 and "|cff34d399" or "|cfff87171") .. Addon:L("PEOPLE_ROW_DEBT", (net > 0 and "+" or "-") .. Addon:FormatMoney(abs(net))) .. "|r"
+    end
+    if self.peopleSort == "LUCK" then parts[#parts + 1] = Addon:L("PEOPLE_ROW_LUCK", format("%+.1f", p.luck)) end
+    row.sub2:SetText(table.concat(parts, "  |  "))
+end
+
+-- a row of the details of a person; every part is set here (the pool is shared with the other tabs)
+function HistoryUI:BindPeopleRow(row, d, h)
+    row.personRow = d
+    row:SetHeight(h)
+    row.details:Hide()
+    row.title:ClearAllPoints()
+    if d.icon then
+        row.iconBtn:Show()
+        row.iconBtn.tex:SetTexture(d.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+        row.iconBtn.itemLink = d.link
+        row.title:SetPoint("TOPLEFT", row.iconBtn, "TOPRIGHT", 8, 0)
+        row.title:SetPoint("RIGHT", -8, 0)
+        row.title:SetText(d.text)
+        row.title:SetTextColor(Addon:GetQualityColor(d.quality))
+    else
+        row.iconBtn:Hide()
+        row.iconBtn.itemLink = nil
+        row.title:SetPoint("TOPLEFT", 10, (d.kind == "text" or d.kind == "run") and -4 or -6)
+        row.title:SetPoint("RIGHT", -10, 0)
+        row.title:SetText(d.kind == "head" and ("|cffffd24d" .. d.text .. "|r") or d.text)
+        row.title:SetTextColor(1, 1, 1, 1)
+    end
+    row.meta:SetText(d.meta or "")
+    if row.SetBackdropColor then
+        if d.kind == "head" or d.kind == "note" then
+            row:SetBackdropColor(0.10, 0.13, 0.20, 0.90)
+            row:SetBackdropBorderColor(0.24, 0.34, 0.48, 0.85)
+        else
+            row:SetBackdropColor(0.07, 0.09, 0.14, 0.90)
+            row:SetBackdropBorderColor(0.20, 0.28, 0.38, 0.85)
+        end
+    end
+end
+
+-- a click on a detail row: the note opens for writing, a shared run opens in the run tab
+function HistoryUI:PersonRowClick(row, d)
+    if d.kind == "note" then
+        self:EditNote(row, d.p)
+    elseif d.kind == "run" and d.run and d.run.id then
+        self.selectedRunId = d.run.id
+        self.activeTab, self.searchText, self.qualityFilter, self.typeFilter = "RUNS", "", -1, "ALL"
+        self.pendingSearch = ""
+        self.searchBox:SetText("")
+        self.leftY, self.rightY = 0, 0
+        self:Refresh()
+    end
+end
+
+function HistoryUI:CloseNote()
+    local nb = self.noteBox
+    if nb and nb:IsShown() then nb:Hide() end
+    if nb then nb.person = nil end
+end
+
+function HistoryUI:EditNote(row, p)
+    local nb = self.noteBox
+    if not nb or not p then return end
+    local note = Addon.Notes:Get(Addon.People:NoteName(p))
+    nb.person = p
+    nb:ClearAllPoints()
+    nb:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -2)
+    nb:SetWidth(row:GetWidth() - 16)
+    nb:SetText(note and tostring(note.text or "") or "")
+    nb:Show()
+    nb:SetFocus()
+end
+
+-- Enter: the note is saved with the notes function that /fr note uses (an empty text deletes it; undo brings it back)
+function HistoryUI:SaveNote()
+    local nb = self.noteBox
+    local p = nb and nb.person
+    if not p then return end
+    local name = Addon.People:NoteName(p)
+    local text = nb:GetText() or ""
+    local had = Addon.Notes:Get(name) ~= nil
+    self:CloseNote()
+    if text:gsub("%s", "") == "" and not had then return end
+    local result = Addon.Notes:Set(name, text)
+    if result == "SET" then Addon:Print(Addon:L("NOTE_SAVED", name))
+    elseif result == "DELETED" then Addon:Print(Addon:L("NOTE_DELETED_UNDO", name))
+    else Addon:Print(Addon:L("NOTE_ERR")) end
+end
+
 function HistoryUI:BindRightWindow()
     local total = (self.rightTotal or 4) + 6
     local maxY = max(0, total - RIGHT_VIEW_H)
@@ -753,7 +884,9 @@ function HistoryUI:BindRightWindow()
     local run = self.rightRun
     local cr = self.rightCustom
     local drops = self.activeTab == "DROPS"
-    for slot = 1, drops and DROP_POOL or RIGHT_POOL do
+    local people = self.activeTab == "PEOPLE"
+    self:CloseNote() -- 6d: a note being written belongs to the row it was opened on
+    for slot = 1, people and PEOPLE_POOL or (drops and DROP_POOL or RIGHT_POOL) do
         local row = self:GetOrCreateRightRow(slot)
         local i = first + slot - 1
         local data = list[i]
@@ -762,7 +895,9 @@ function HistoryUI:BindRightWindow()
             row.index = i
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", self.rightView, "TOPLEFT", 2, -(top[i] - self.rightY))
-            if drops then
+            if people then
+                self:BindPeopleRow(row, data, heights[i])
+            elseif drops then
                 BindDropRow(row, data, heights[i])
             elseif cr and (cr.kind == "TOURNAMENT" or cr.kind == "AWARD") then
                 BindTournamentRow(row, data)
@@ -791,7 +926,7 @@ function HistoryUI:UpdateScrollbar(bar, total, viewH, y)
 end
 
 local function LeftWheel(_, delta)
-    HistoryUI.leftY = (HistoryUI.leftY or 0) - delta * LEFT_H * 2
+    HistoryUI.leftY = (HistoryUI.leftY or 0) - delta * LeftH() * 2
     HistoryUI:BindLeftWindow()
 end
 
@@ -843,6 +978,30 @@ function HistoryUI:ShowTab(tab)
     self:Refresh()
 end
 
+-- /fr people [name]: opens the people view; a name searches for that person (and selects it when it is the only one)
+function HistoryUI:ShowPeople(arg)
+    if not self.frame then self:Initialize() end
+    arg = (arg or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    self.activeTab = "PEOPLE"
+    self.leftY, self.rightY = 0, 0
+    if arg ~= "" then
+        self.peopleFilter = "ALL"
+        self.searchText, self.pendingSearch = arg, arg
+        self.searchBox:SetText(arg)
+        local list = Addon.People:List("ALL", self.peopleSort, arg)
+        if #list == 1 then
+            self.selectedPersonKey = list[1].key
+        else
+            local key = Addon:NormalizePlayerKey(arg)
+            for _, p in ipairs(list) do
+                if p.key == key or p.lname == strlower(arg) then self.selectedPersonKey = p.key break end
+            end
+        end
+    end
+    self.frame:Show()
+    self:Refresh()
+end
+
 function HistoryUI:Toggle()
     if not self.frame then self:Initialize() end
     if self.frame:IsShown() then
@@ -853,16 +1012,59 @@ function HistoryUI:Toggle()
     end
 end
 
+local TAB_KEYS = {
+    { "tabRuns", "RUNS", "HIST_TAB_RUNS" }, { "tabCustom", "CUSTOM", "HIST_TAB_CUSTOM" }, { "tabStats", "STATS", "HIST_TAB_STATS" },
+    { "tabDebts", "DEBTS", "HIST_TAB_DEBTS" }, { "tabWish", "WISH", "HIST_TAB_WISH" }, { "tabDrops", "DROPS", "HIST_TAB_DROPS" },
+    { "tabPeople", "PEOPLE", "HIST_TAB_PEOPLE" },
+}
+local TAB_GAP, TAB_PAD, TAB_X0, TAB_RIGHT = 1, 8, 16, 684
+
+-- 6d: seven tabs. Every tab is as wide as its text needs (so both languages fit), one pixel between them, and the undo
+-- button takes the rest (the longest German text of it needs 176 pixels).
+local function TextWidth(btn)
+    local fs = btn.GetFontString and btn:GetFontString()
+    local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+    if type(w) ~= "number" and btn.GetStringWidth then w = btn:GetStringWidth() end
+    return type(w) == "number" and w or 0
+end
+
+-- a button as wide as its text (where the client gives no font string to measure, the button's own width is estimated)
+local function FitText(btn, minW)
+    btn:SetWidth(max(minW, ceil(TextWidth(btn)) + 16))
+end
+
+function HistoryUI:LayoutTabs()
+    local x = TAB_X0
+    for _, t in ipairs(TAB_KEYS) do
+        local btn = self[t[1]]
+        local w = max(40, ceil(TextWidth(btn)) + TAB_PAD)
+        btn:SetWidth(w)
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", self.frame, "TOPLEFT", x, -44)
+        x = x + w + TAB_GAP
+    end
+    local ux = x + 1
+    self.undoBtn:SetWidth(max(80, TAB_RIGHT - ux))
+    self.undoBtn:ClearAllPoints()
+    self.undoBtn:SetPoint("TOPLEFT", self.frame, "TOPLEFT", ux, -44)
+end
+
 -- the active tab is highlighted (and its label coloured, so it also reads on clients without LockHighlight)
 function HistoryUI:UpdateTabs()
-    local tabs = { RUNS = self.tabRuns, CUSTOM = self.tabCustom, STATS = self.tabStats, DEBTS = self.tabDebts, WISH = self.tabWish, DROPS = self.tabDrops }
-    local keys = { RUNS = "HIST_TAB_RUNS", CUSTOM = "HIST_TAB_CUSTOM", STATS = "HIST_TAB_STATS", DEBTS = "HIST_TAB_DEBTS", WISH = "HIST_TAB_WISH", DROPS = "HIST_TAB_DROPS" }
-    for key, btn in pairs(tabs) do
-        local active = key == self.activeTab
+    local sig = {}
+    for _, t in ipairs(TAB_KEYS) do
+        local btn = self[t[1]]
+        local active = t[2] == self.activeTab
         if active and btn.LockHighlight then btn:LockHighlight() elseif btn.UnlockHighlight then btn:UnlockHighlight() end
         btn.active = active
-        local label = Addon:L(keys[key])
+        local label = Addon:L(t[3])
         btn:SetText(active and ("|cff34d399" .. label .. "|r") or label)
+        sig[#sig + 1] = label
+    end
+    sig = table.concat(sig, "\1")
+    if sig ~= self.tabSig then -- the widths follow the texts (language change), not every refresh
+        self.tabSig = sig
+        self:LayoutTabs()
     end
 end
 
@@ -878,6 +1080,7 @@ function HistoryUI:Refresh()
         end
     end
     self:UpdateTabs()
+    self:CloseNote()
 
     self:ClearPool(self.leftRows)
     self:ClearPool(self.rightRows)
@@ -916,9 +1119,19 @@ function HistoryUI:Refresh()
     -- the filters that make sense in this tab
     local custom = self.activeTab == "CUSTOM"
     local drops = self.activeTab == "DROPS"
+    local people = self.activeTab == "PEOPLE"
     if custom then self.qualBtn:Hide() else self.qualBtn:Show() end
+    if people then
+        -- 6d: the quality button is the filter (everyone, guild, friends, group), the third one the sort order
+        self.qualBtn:SetText(Addon:L("PEOPLE_FILTER_" .. self.peopleFilter))
+    elseif not custom then
+        self.qualBtn:SetText(self.qualityFilter == -1 and Addon:L("HIST_ALL_QUALITIES") or Addon:L("QUALITY_" .. tostring(self.qualityFilter)))
+    end
     self.typeBtn:SetWidth(125)
-    if custom then
+    if people then
+        self.typeBtn:SetText(Addon:L("PEOPLE_SORT", Addon:L("PEOPLE_SORT_" .. self.peopleSort)))
+        FitText(self.typeBtn, 125)
+    elseif custom then
         local kindKey = ({ DEATHROLL = "ROLL_DEATHROLL", RAID = "RAID_TITLE", TOURNAMENT = "TOUR_HIST_KIND" })[self.customKind] or "ROLL_CUSTOM"
         self.typeBtn:SetText(self.customKind == "ALL" and Addon:L("HIST_ALL_TYPES") or Addon:L(kindKey))
     elseif drops then
@@ -933,6 +1146,8 @@ function HistoryUI:Refresh()
         self:RenderCustomTab()
     elseif drops then
         self:RenderDropsTab()
+    elseif people then
+        self:RenderPeopleTab()
     else
         self:RenderRunsTab()
     end
@@ -1039,6 +1254,115 @@ function HistoryUI:RenderDropsTab()
     self:BuildDropRows(selected)
     self:BindLeftWindow()
     self:BindRightWindow()
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- 6d: the people view. The aggregation lives in Addon.People (built once per state of the history); this only filters,
+-- sorts and shows it.
+-- ---------------------------------------------------------------------------------------------------
+local PEOPLE_STATUS = {
+    NOGUILD = "PEOPLE_NOGUILD", LOADING = "PEOPLE_GUILD_LOADING", EMPTY = "PEOPLE_NOFRIENDS",
+    NOGROUP = "PEOPLE_NOGROUP", UNAVAILABLE = "PEOPLE_UNAVAILABLE",
+}
+
+function HistoryUI:RenderPeopleTab()
+    self.rightRun, self.rightCustom = nil, nil
+    local People = Addon.People
+    self.dropsNote:SetText(Addon:L("PEOPLE_NOTE"))
+    self.dropsNote:Show()
+    People:Prepare(self.peopleFilter) -- guild and friend lists are asked for (not more often than every 20 seconds)
+    if #People:Get().list == 0 then return EmptyBoth(self, "PEOPLE_EMPTY") end
+    local people, status = People:List(self.peopleFilter, self.peopleSort, self.searchText)
+    if status ~= "OK" then return EmptyBoth(self, PEOPLE_STATUS[status] or "PEOPLE_UNAVAILABLE") end
+    if #people == 0 then return EmptyBoth(self, "HIST_NO_MATCH") end
+    local list, selected = {}, nil
+    for i, p in ipairs(people) do
+        list[i] = p.entry
+        if p.key == self.selectedPersonKey then selected = p end
+    end
+    self.leftList = list
+    if not selected then
+        selected = people[1]
+        self.selectedPersonKey = selected.key
+        self.rightY = 0
+    end
+    self:BuildPeopleRows(selected)
+    self:BindLeftWindow()
+    self:BindRightWindow()
+end
+
+-- the detail rows of one person: summary, Deathroll record, debts, note, then the lists
+function HistoryUI:BuildPeopleRows(p)
+    local People = Addon.People
+    local d = People:Detail(p)
+    local list, top, heights, y = {}, {}, {}, 4
+    local function add(row, h)
+        list[#list + 1] = row
+        top[#list], heights[#list] = y, h
+        y = y + h + 4
+    end
+    local function text(s) add({ kind = "text", text = s }, PEOPLE_H_TEXT) end
+    local function head(s) add({ kind = "head", text = s }, PEOPLE_H_HEAD) end
+    local short = Addon:StripRealm(People:Name(p))
+    add({ kind = "sum", text = People:Label(p), meta = Addon:L("PEOPLE_SUM", p.shared, p.wins, p.need, p.greed, p.de) }, PEOPLE_H_SUM)
+    text(Addon:L("PEOPLE_LUCK", format("%+.1f", p.luck), p.wins, p.expected))
+    local ago = Addon.Notes:AgoText(p.last)
+    text(Addon:L("PEOPLE_LAST", HistoryUI.FormatWhen(p.last) .. (ago and ("  |cff94a3b8(" .. ago .. ")|r") or "")))
+    local rw, rl, streak = People:Rival(p)
+    if rw + rl > 0 then
+        local line = Addon:L("RIVAL_RECORD", short, rw, rl)
+        if streak and streak >= 2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_WIN", streak)
+        elseif streak and streak <= -2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_LOSS", -streak) end
+        text("|cfff87171" .. line .. "|r")
+    end
+    local debts, _, ambiguous = People:Debts(p)
+    for _, e in ipairs(debts) do text((e.dir == "I_OWE" and "|cfff87171" or "|cff34d399") .. Addon.Ledger:Describe(e) .. "|r") end
+    if ambiguous then text("|cff94a3b8" .. Addon:L("PEOPLE_DEBT_AMBIG") .. "|r") end
+    local note = Addon.Notes:Get(People:NoteName(p))
+    add({ kind = "note", p = p, text = note and ("|cff93c5fd" .. Addon:L("PEOPLE_NOTE_EDIT", tostring(note.text or "")) .. "|r") or ("|cff94a3b8" .. Addon:L("PEOPLE_NOTE_ADD") .. "|r") }, PEOPLE_H_HEAD)
+    if #d.won > 0 then
+        head(Addon:L("PEOPLE_H_ITEMS", d.wonN))
+        for _, it in ipairs(d.won) do
+            local tag = it.tag and (" |cff94a3b8[" .. Addon:L(it.tag == "AWARD" and "PEOPLE_TAG_AWARD" or "PEOPLE_TAG_RAID") .. "]|r") or ""
+            add({ kind = "item", icon = true, link = it.link, texture = it.texture, quality = it.quality, text = it.name, meta = HistoryUI.FormatWhen(it.at) .. tag }, PEOPLE_H_ITEM)
+        end
+    end
+    if d.runN > 0 then
+        head(Addon:L("PEOPLE_H_RUNS", d.runN))
+        for _, r in ipairs(d.runs) do
+            local run = r.run
+            text((run.instanceName or Addon:L("HIST_OPEN_WORLD")) .. "  |cff94a3b8" .. HistoryUI.FormatWhen(run.startedAt) .. "|r")
+            list[#list].kind, list[#list].run = "run", run
+        end
+    end
+    if d.gameN > 0 then
+        head(Addon:L("PEOPLE_H_DR", d.gameN))
+        for _, g in ipairs(d.games) do
+            local res = g.won and ("|cff34d399" .. Addon:L("PEOPLE_DR_WON")) or ("|cfff87171" .. Addon:L("PEOPLE_DR_LOST"))
+            local bet = (tonumber(g.cr.bet) or 0) > 0 and ("  |  " .. Addon:FormatMoney(g.cr.bet)) or ""
+            text(HistoryUI.FormatWhen(g.at) .. "  |  " .. res .. "|r  |  1-" .. tostring(g.cr.maxVal or "?") .. bet)
+        end
+    end
+    if d.vsN > 0 then
+        head(Addon:L("PEOPLE_H_VS", d.vsN))
+        for _, v in ipairs(d.vs) do
+            local result = v.winner == "THEY" and Addon:L("PEOPLE_THEY_WON", short) or (v.winner == "YOU" and Addon:L("PEOPLE_YOU_WON") or Addon:L("PEOPLE_OTHER_WON"))
+            local meta = Addon:L("PEOPLE_YOU") .. " " .. tostring(v.mine or "-") .. "  |  " .. short .. " " .. tostring(v.theirs or "-")
+                .. (v.tier and (" (" .. GetRollLabel(v.tier) .. ")") or "") .. "  |  " .. result
+            if v.item then
+                add({ kind = "vs", icon = true, link = v.item.itemLink, texture = v.item.texture, quality = v.item.quality,
+                    text = v.item.itemName or v.item.itemLink or "?", meta = meta }, PEOPLE_H_ITEM)
+            else
+                local cr = v.cr
+                local title
+                if cr.kind == "TOURNAMENT" then title = Addon:L("PEOPLE_VS_TOURNAMENT")
+                elseif cr.kind == "RAID" then title = Addon:L("RAID_TITLE") .. " " .. tostring(cr.itemName or Addon:L("RAID_ITEM_NONE"))
+                else title = format("%s (%d-%d)", Addon:L("ROLL_CUSTOM"), cr.minVal or 1, cr.maxVal or 100) end
+                add({ kind = "vs", text = title .. "  |cff94a3b8" .. HistoryUI.FormatWhen(v.at) .. "|r", meta = meta }, PEOPLE_H_ITEM)
+            end
+        end
+    end
+    self.rightList, self.rightTop, self.rightH, self.rightTotal = list, top, heights, y
 end
 
 function HistoryUI:RenderCustomTab()
@@ -1303,13 +1627,14 @@ function HistoryUI:Initialize()
         end)
         return b
     end
-    -- six tabs: the widths are the text plus a little, two pixels between them, the undo button takes the rest
+    -- seven tabs: the widths follow the texts (LayoutTabs), one pixel between them, the undo button takes the rest
     self.tabRuns = MakeTab(16, 98, Addon:L("HIST_TAB_RUNS"), "RUNS")
     self.tabCustom = MakeTab(116, 84, Addon:L("HIST_TAB_CUSTOM"), "CUSTOM")
     self.tabStats = MakeTab(202, 88, Addon:L("HIST_TAB_STATS"), "STATS")
     self.tabDebts = MakeTab(292, 66, Addon:L("HIST_TAB_DEBTS"), "DEBTS")
     self.tabWish = MakeTab(360, 74, Addon:L("HIST_TAB_WISH"), "WISH")
     self.tabDrops = MakeTab(436, 48, Addon:L("HIST_TAB_DROPS"), "DROPS")
+    self.tabPeople = MakeTab(486, 66, Addon:L("HIST_TAB_PEOPLE"), "PEOPLE")
 
     local undoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     undoBtn:SetSize(196, 24)
@@ -1319,6 +1644,8 @@ function HistoryUI:Initialize()
     end)
     undoBtn:Hide()
     self.undoBtn = undoBtn
+    self.frame = f -- LayoutTabs anchors to it
+    self:LayoutTabs()
 
     local exportBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     exportBtn:SetSize(100, 22)
@@ -1382,6 +1709,18 @@ function HistoryUI:Initialize()
     self.qualBtn = qualBtn
     local qualOpts = { -1, 2, 3, 4 }
     qualBtn:SetScript("OnClick", function(btn)
+        if self.activeTab == "PEOPLE" then
+            -- 6d: everyone > guild > friends > current group
+            local opts = Addon.People.FILTERS
+            local nextIdx = 1
+            for i, v in ipairs(opts) do
+                if v == self.peopleFilter then nextIdx = (i % #opts) + 1 break end
+            end
+            self.peopleFilter = opts[nextIdx]
+            self.leftY, self.rightY = 0, 0
+            self:Refresh()
+            return
+        end
         local nextIdx = 1
         for i, v in ipairs(qualOpts) do
             if v == self.qualityFilter then nextIdx = (i % #qualOpts) + 1 break end
@@ -1400,6 +1739,18 @@ function HistoryUI:Initialize()
     local typeOpts = { "ALL", "NEED", "GREED", "DE", "PASSED", "DIRECT" }
     local kindOpts = { "ALL", "CUSTOM", "DEATHROLL", "RAID", "TOURNAMENT" }
     typeBtn:SetScript("OnClick", function(btn)
+        if self.activeTab == "PEOPLE" then
+            -- 6d: the sort order, one after the other
+            local opts = Addon.People.SORTS
+            local nextIdx = 1
+            for i, v in ipairs(opts) do
+                if v == self.peopleSort then nextIdx = (i % #opts) + 1 break end
+            end
+            self.peopleSort = opts[nextIdx]
+            self.leftY, self.rightY = 0, 0
+            self:Refresh()
+            return
+        end
         if self.activeTab == "DROPS" then
             -- C18: pick a character, like in the statistics
             local items = { { label = Addon:L("HIST_ALL_CHARS"), value = false } }
@@ -1441,6 +1792,18 @@ function HistoryUI:Initialize()
 
     self.leftBar = MakeScrollbar(f, "left", 236, LEFT_VIEW_H)
     self.rightBar = MakeScrollbar(f, "right", 668, RIGHT_VIEW_H)
+
+    -- 6d: the note of a person is written in place of its row (one box, reused)
+    local noteBox = CreateFrame("EditBox", nil, rightView, "InputBoxTemplate")
+    noteBox:SetSize(380, 22)
+    noteBox:SetAutoFocus(false)
+    noteBox:SetMaxLetters(120)
+    noteBox:SetFrameLevel((rightView:GetFrameLevel() or 1) + 30)
+    noteBox:SetScript("OnEnterPressed", function() self:SaveNote() end)
+    noteBox:SetScript("OnEscapePressed", function() self:CloseNote() end)
+    noteBox:SetScript("OnEditFocusLost", function() self:CloseNote() end)
+    noteBox:Hide()
+    self.noteBox = noteBox
 
     local emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     emptyText:SetPoint("CENTER", rightView, "CENTER", 0, 0)

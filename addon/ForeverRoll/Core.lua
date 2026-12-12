@@ -1140,6 +1140,10 @@ local function HandleSlashCommand(rawMsg)
         if Addon.HistoryUI then
             Addon.HistoryUI:ShowTab("DROPS") -- C18: the personal drop table
         end
+    elseif msg == "people" or msg:sub(1, 7) == "people " or msg == "personen" or msg:sub(1, 9) == "personen " then
+        if Addon.HistoryUI then
+            Addon.HistoryUI:ShowPeople((strtrim(rawMsg or ""):gsub("^%S+%s*", ""))) -- 6d: the people view, optionally for a name
+        end
     elseif msg == "achievements" or msg == "achievement" or msg == "ach" then
         if Addon.AchievementsUI then Addon.AchievementsUI:Toggle() end -- C8
     elseif msg == "lock" then
@@ -1200,6 +1204,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_CONFIG"))
         Addon:Print(Addon:L("HELP_HISTORY"))
         Addon:Print(Addon:L("HELP_DROPS"))
+        Addon:Print(Addon:L("HELP_PEOPLE"))
         Addon:Print(Addon:L("HELP_ACH"))
         Addon:Print(Addon:L("HELP_LOCK"))
         Addon:Print(Addon:L("HELP_MOVE"))

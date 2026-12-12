@@ -479,11 +479,13 @@ function History:RecordTournament(t)
     for i, existing in ipairs(ForeverRollDB.customRolls) do
         if existing.id == entry.id then
             ForeverRollDB.customRolls[i] = entry
+            self.version = (self.version or 0) + 1 -- 6d: the people view is stale
             if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
             return
         end
     end
     tinsert(ForeverRollDB.customRolls, 1, entry)
+    self.version = (self.version or 0) + 1
     self:PruneHistory()
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
 end
@@ -513,12 +515,14 @@ function History:RecordAward(a)
         tinsert(ForeverRollDB.customRolls, 1, entry)
         self:PruneHistory()
     end
+    self.version = (self.version or 0) + 1 -- 6d: the people view is stale
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
     return entry
 end
 
 -- the entry changed (state, reason): the list shows it
-function History:AwardChanged()
+function History:AwardChanged(changed)
+    if changed then self.version = (self.version or 0) + 1 end -- 6d: only a real change makes the cached views stale
     if Addon.HistoryUI and Addon.HistoryUI.Refresh then Addon.HistoryUI:Refresh() end
 end
 
@@ -690,6 +694,7 @@ function History:DeleteTournament(entry)
         if cr == entry then
             tremove(ForeverRollDB.customRolls, i)
             PushUndo(self, { kind = "TOURNAMENT", entry = entry, index = i })
+            self.version = (self.version or 0) + 1
             RefreshUI()
             return true
         end
@@ -705,6 +710,7 @@ function History:DeleteAward(entry)
         if cr == entry then
             tremove(ForeverRollDB.customRolls, i)
             PushUndo(self, { kind = "AWARD", entry = entry, index = i })
+            self.version = (self.version or 0) + 1
             RefreshUI()
             return true
         end

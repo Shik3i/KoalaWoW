@@ -20,6 +20,7 @@ Ledger.lua
 Wishlist.lua
 Notes.lua
 Drops.lua
+People.lua
 SoftRes.lua
 ItemRules.lua
 GroupChat.lua
