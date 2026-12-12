@@ -724,11 +724,11 @@ matrix("6b/13: the preview button shows a test card in the chosen look and never
   env.login();
   env.run(`${PRE}
     ADDON.ConfigUI:Toggle()
-    ADDON.ConfigUI:SelectTab(6)
+    ADDON.ConfigUI:SelectCategory(3)
     local btn
     for _, ab in ipairs(ADDON.ConfigUI.actionButtons) do if ab.labelKey == "BTN_LOOK_PREVIEW" then btn = ab.btn end end
     CK("the button exists", btn ~= nil, true)
-    CK("it is in the look tab", btn:GetParent() == ADDON.ConfigUI.panels[6], true)
+    CK("it is on the appearance page", btn:GetParent() == ADDON.ConfigUI.panels[3], true)
     CK("its text", btn:GetText(), ADDON:L("BTN_LOOK_PREVIEW"))
     local cfg = Cfg()
     cfg.diceSkin = "NEON" cfg.rollAnimation = "TUMBLE" cfg.winAnimation = "CONFETTI"
@@ -820,8 +820,8 @@ matrix("6b/15: the options: new controls, defaults, texts in both languages, ins
     for _, key in ipairs({ "diceSkin", "rollAnimation", "winAnimation", "winEffectOthers", "cardBorder", "theme" }) do
       CK("control " .. key, ctrl(key) ~= nil, true)
     end
-    CK("skins and animations live in the look tab", ctrl("diceSkin").widget:GetParent() == ADDON.ConfigUI.panels[6], true)
-    CK("the border lives in the appearance tab", ctrl("cardBorder").widget:GetParent() == ADDON.ConfigUI.panels[2], true)
+    CK("skins and animations live on the appearance page", ctrl("diceSkin").widget:GetParent() == ADDON.ConfigUI.panels[3], true)
+    CK("the border lives on the appearance page too", ctrl("cardBorder").widget:GetParent() == ADDON.ConfigUI.panels[3], true)
     -- the texts, in both languages
     local keys = { "THEME_LIGHT", "THEME_MINIMAL", "THEME_CLASS", "CFG_BORDER", "CFG_BORDER_TT", "BORDER_TOOLTIP", "BORDER_THIN", "BORDER_NONE",
       "CFG_DICE_SKIN", "CFG_DICE_SKIN_TT", "CFG_ROLL_ANIM", "CFG_ROLL_ANIM_TT", "CFG_WIN_ANIM", "CFG_WIN_ANIM_TT", "CFG_WIN_OTHERS", "CFG_WIN_OTHERS_TT", "BTN_LOOK_PREVIEW" }
@@ -840,7 +840,7 @@ matrix("6b/15: the options: new controls, defaults, texts in both languages, ins
         end
       end
       -- and they do not lie on each other in the look tab and the appearance tab
-      for _, i in ipairs({ 2, 6 }) do
+      for _, i in ipairs({ 3 }) do
         local list = {}
         for _, child in ipairs(ADDON.ConfigUI.panels[i]._children or {}) do
           if child:IsShown() and child._pts then local l, b, w, h = ScreenRect(child) list[#list + 1] = { l, b, w, h, child } end

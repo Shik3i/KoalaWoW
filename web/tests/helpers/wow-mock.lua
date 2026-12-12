@@ -264,6 +264,23 @@ function M:GetRight() local l, _, w = ScreenRect(self) return (l + w) / self:Get
 function M:GetTop() local _, b, _, h = ScreenRect(self) return (b + h) / self:GetEffectiveScale() end
 
 UISpecialFrames = {}
+-- the Settings API of both clients (Blizzard_Settings_Shared/Blizzard_Settings.lua): canvas category + add-on registration
+SETTINGS = { canvas = {}, registered = {}, opened = {} }
+Settings = {
+  RegisterCanvasLayoutCategory = function(frame, name)
+    local c = { frame = frame, name = name, id = #SETTINGS.canvas + 1 }
+    function c:GetID() return self.id end
+    function c:GetName() return self.name end
+    SETTINGS.canvas[#SETTINGS.canvas + 1] = c
+    return c
+  end,
+  RegisterAddOnCategory = function(c) SETTINGS.registered[#SETTINGS.registered + 1] = c end,
+  OpenToCategory = function(id) SETTINGS.opened[#SETTINGS.opened + 1] = id end,
+}
+SettingsPanel = new()
+SettingsPanel._shown = false
+HIDDEN_PANELS = {}
+HideUIPanel = function(f) HIDDEN_PANELS[#HIDDEN_PANELS + 1] = f f:Hide() end
 SlashCmdList = {}
 PRINTS = {}
 DEFAULT_CHAT_FRAME = new()

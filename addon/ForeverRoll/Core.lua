@@ -188,6 +188,7 @@ local DEFAULT_CONFIG = {
     maxRuns = 150,
     maxCustomRolls = 500,
 }
+Addon.DEFAULT_CONFIG = DEFAULT_CONFIG -- 6c: the options window resets one page to these values
 
 local function CopyDefaults(dst, src)
     for k, v in pairs(src) do
@@ -1131,6 +1132,10 @@ local function HandleSlashCommand(rawMsg)
     if msg == "" or msg == "config" or msg == "options" or msg == "settings" then
         if Addon.ConfigUI then
             Addon.ConfigUI:Toggle()
+        end
+    elseif msg:match("^config%s") or msg:match("^options%s") or msg:match("^settings%s") then
+        if Addon.ConfigUI then
+            Addon.ConfigUI:Open((strtrim(rawMsg or ""):gsub("^%S+%s*", ""))) -- 6c: /fr config <category> opens that page
         end
     elseif msg == "history" or msg == "hist" or msg == "log" then
         if Addon.HistoryUI then

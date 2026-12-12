@@ -21,8 +21,9 @@ const LUA_BUILTIN = new Set(`assert error getmetatable ipairs next pairs pcall r
   floor ceil max min abs sqrt random mod date time hooksecurefunc issecretvalue canaccessvalue CreateFrame print geterrorhandler debugstack`.split(/\s+/));
 
 // FrameXML (Lua) functions, not in GlobalAPI.lua; checked in the sources of both clients
-// (Blizzard_ItemButton/ItemButtonTemplate.lua, Blizzard_StaticPopup/StaticPopup.lua)
-const FRAMEXML = new Set(["HandleModifiedItemClick", "StaticPopup_Hide", "GameTooltip_ShowCompareItem"]);
+// (Blizzard_ItemButton/ItemButtonTemplate.lua, Blizzard_StaticPopup/StaticPopup.lua,
+// Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua: HideUIPanel, line 905 Forever / 853 Era; 6c)
+const FRAMEXML = new Set(["HandleModifiedItemClick", "StaticPopup_Hide", "GameTooltip_ShowCompareItem", "HideUIPanel"]);
 // defined by minimap addons only (not by Blizzard): optional, always behind a nil check
 const ADDON_PROVIDED = new Set(["GetMinimapShape"]);
 

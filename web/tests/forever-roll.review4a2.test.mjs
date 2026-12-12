@@ -4,35 +4,43 @@ import { matrix } from "./helpers/matrix.mjs";
 
 const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 
-matrix("options: no two controls of a tab lie on top of each other, and all stay inside the window", (env) => {
+matrix("options: no two controls of a page lie on top of each other, and all stay inside the page (6c: pages with a scroll, not tabs with fixed coordinates)", (env) => {
   env.login();
   env.run(`
     local C = ADDON.ConfigUI
     C:Toggle()
     local function chars(s) s = tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") return select(2, s:gsub("[%z\\1-\\127\\194-\\244][\\128-\\191]*", "")) end
-    local rects = {}
-    local function add(panel, name, x, y, w, h) rects[#rects + 1] = { panel = panel, name = name, x = x, y = -y, w = w, h = h } end
-    local function at(w) local _, rel, _, x, y = w:GetPoint(1) return rel, x, y end
-    for _, c in ipairs(C.controls) do
-      local p, x, y = at(c.widget)
-      local w, h = c.widget:GetWidth(), c.widget:GetHeight()
-      if c.kind == "CHECK" then w = 26 + chars(c.label:GetText()) * 5.6 end
-      if c.kind == "SLIDER" then y = y + 16 h = h + 16 end
-      add(p, tostring(c.key or c.kind), x, y, w, h)
-    end
-    for _, b in ipairs(C.actionButtons) do local p, x, y = at(b.btn) add(p, b.labelKey, x, y, b.btn:GetWidth(), b.btn:GetHeight()) end
-    for _, h in ipairs(C.headers) do local p, x, y = at(h.fs) add(p, h.key, x, y, chars(h.fs:GetText()) * 7, 13) end
-    do local p, x, y = at(C.preview) add(p, "PREVIEW", x, y, C.preview:GetWidth(), C.preview:GetHeight()) end
-    CK("enough controls", #rects > 60, true)
-    for i, a in ipairs(rects) do
-      CK("inside: " .. a.name, a.x >= 0 and a.y >= 0 and a.x + a.w <= 608 and a.y + a.h <= 386, true)
-      for j = i + 1, #rects do
-        local b = rects[j]
-        if a.panel == b.panel and a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h then
-          CK("overlap " .. a.name .. " / " .. b.name, true, false)
+    local total = 0
+    for i, cat in ipairs(C.cats) do
+      local page, H = C.panels[i], cat.layout.height
+      local rects = {}
+      local function add(name, x, y, w, h) rects[#rects + 1] = { name = name, x = x, y = -y, w = w, h = h } end
+      local function at(w) local _, rel, _, x, y = w:GetPoint(1) return rel, x, y end
+      for _, c in ipairs(C.controls) do
+        if c.cat == i then
+          local p, x, y = at(c.widget)
+          CK("anchored to its page", p, page)
+          local w, h = c.widget:GetWidth(), c.widget:GetHeight()
+          if c.kind == "CHECK" then w = 26 + chars(c.label:GetText()) * 5.6 end
+          if c.kind == "SLIDER" then local _, _, ty = at(c.title) h = (y - ty) + 18 y = ty end
+          add(tostring(c.key or c.kind), x, y, w, h)
+        end
+      end
+      for _, b in ipairs(C.actionButtons) do if b.cat == i then local p, x, y = at(b.btn) add(b.labelKey, x, y, b.btn:GetWidth(), b.btn:GetHeight()) end end
+      for _, h in ipairs(C.headers) do if h.cat == i then local p, x, y = at(h.fs) add(h.key, x, y, chars(h.fs:GetText()) * 7, 13) end end
+      for _, it in ipairs(cat.layout.items) do if it.kind == "PREVIEW" then local p, x, y = at(it.frame) add("PREVIEW", x, y, it.frame:GetWidth(), it.frame:GetHeight()) end end
+      total = total + #rects
+      for ai, a in ipairs(rects) do
+        CK("inside: " .. cat.id .. "/" .. a.name, a.x >= 0 and a.y >= 0 and a.x + a.w <= C.CONTENT_W and a.y + a.h <= H, true)
+        for j = ai + 1, #rects do
+          local b = rects[j]
+          if a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h then
+            CK("overlap " .. cat.id .. ": " .. a.name .. " / " .. b.name, true, false)
+          end
         end
       end
     end
+    CK("enough controls", total > 60, true)
   `);
   noFails(env);
 });

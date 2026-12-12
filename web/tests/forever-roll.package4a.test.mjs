@@ -369,7 +369,7 @@ matrix("Options: the new tabs and controls fit the panels and the profile switch
   env.login();
   env.run(`
     ADDON.ConfigUI:Toggle()
-    CK("six tabs", #ADDON.ConfigUI.panels, 6)
+    CK("nine pages", #ADDON.ConfigUI.panels, 9)
     for i, p in ipairs(ADDON.ConfigUI.panels) do
       local pl, pb, pw, ph = ScreenRect(p)
       CK("panel " .. i .. " has controls", #(p._children or {}) > 3, true)
@@ -378,11 +378,11 @@ matrix("Options: the new tabs and controls fit the panels and the profile switch
         if l < pl - 1 or l + w > pl + pw + 1 or b < pb - 1 or b + h > pb + ph + 1 then CK("tab " .. i .. " child inside", false, true) end
       end
     end
-    local tabs = ADDON.ConfigUI.tabs
-    local last = tabs[#tabs]
-    local fl, _, fw = ScreenRect(ADDON.ConfigUI.frame)
-    local tl, _, tw = ScreenRect(last)
-    CK("tab row inside the window", tl + tw <= fl + fw, true)
+    local nav = ADDON.ConfigUI.nav
+    local last = nav[#nav]
+    local fl, fb, fw, fh = ScreenRect(ADDON.ConfigUI.frame)
+    local tl, tb, tw, th = ScreenRect(last)
+    CK("category list inside the window", tl >= fl and tb >= fb and tl + tw <= fl + fw and tb + th <= fb + fh, true)
     for _, ctrl in ipairs(ADDON.ConfigUI.controls) do if ctrl.kind == "PROFILE" then ctrl.widget._s.OnClick(ctrl.widget) end end
     CK("one profile only: stays Default", ADDON:GetProfileName(), "Default")
     CK("the menu lists the one profile", ADDON.ChoiceMenu.frame.buttons[1].item.value, "Default")

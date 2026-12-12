@@ -451,7 +451,7 @@ matrix("Options: new controls exist, have defaults, texts in both languages, and
     end
     ADDON.ConfigUI:Toggle()
     local f = ADDON.ConfigUI.frame
-    CK("six tabs", #ADDON.ConfigUI.panels, 6)
+    CK("nine pages", #ADDON.ConfigUI.panels, 9)
     CK("the panels have children to check", #(ADDON.ConfigUI.panels[5]._children or {}) > 8, true)
     for i, p in ipairs(ADDON.ConfigUI.panels) do
       local pl, pb, pw, ph = ScreenRect(p)

@@ -58,7 +58,7 @@ matrix("E5: the buttons of a compact row and of a 280 px card fit their text, wi
   noFails(env);
 });
 
-matrix("E5: tabs and option buttons of the options window fit their text in both languages", (env) => {
+matrix("E5: category buttons and option buttons of the options window fit their text in both languages", (env) => {
   env.login();
   env.run(`
     local cfg = ADDON:GetConfig()
@@ -66,8 +66,8 @@ matrix("E5: tabs and option buttons of the options window fit their text in both
     for _, scale in ipairs({ 100, 140 }) do
       cfg.fontScale = scale
       ADDON.ConfigUI:RefreshLocale()
-      for i, t in ipairs(ADDON.ConfigUI.tabs) do
-        CK("tab " .. i .. " at " .. scale, t:GetStringWidth() + 16 <= t:GetWidth(), true)
+      for i, t in ipairs(ADDON.ConfigUI.nav) do
+        CK("category " .. i .. " at " .. scale, t:GetStringWidth() + 16 <= t:GetWidth(), true)
       end
       for _, c in ipairs(ADDON.ConfigUI.controls) do
         if c.kind == "CYCLE" then CK("cycle " .. c.widget._t .. " at " .. scale, c.widget:GetStringWidth() + 16 <= c.widget:GetWidth(), true) end
@@ -227,7 +227,7 @@ matrix("D7: the reset needs two clicks and falls back on its own", (env) => {
   env.run(`
     local cfg = ADDON:GetConfig()
     ADDON.ConfigUI:Toggle()
-    ADDON.ConfigUI:SelectTab(4)
+    ADDON.ConfigUI:SelectCategory(8)
     local b = ADDON.ConfigUI.resetBtn
     cfg.scale = 1.3
     b._s.OnClick(b)
@@ -236,7 +236,7 @@ matrix("D7: the reset needs two clicks and falls back on its own", (env) => {
     Advance(6)
     CK("falls back", b._t, ADDON:L("BTN_RESET_DEFAULTS"))
     b._s.OnClick(b)
-    ADDON.ConfigUI:SelectTab(1) ADDON.ConfigUI:SelectTab(4)
+    ADDON.ConfigUI:SelectCategory(1) ADDON.ConfigUI:SelectCategory(8)
     CK("a tab change disarms", b._t, ADDON:L("BTN_RESET_DEFAULTS"))
     b._s.OnClick(b)
     CK("still not reset", ADDON:GetConfig().scale, 1.3)
@@ -250,7 +250,7 @@ matrix("D7: profiles can be created and deleted in the window, delete needs two 
   env.login();
   env.run(`
     ADDON.ConfigUI:Toggle()
-    ADDON.ConfigUI:SelectTab(5)
+    ADDON.ConfigUI:SelectCategory(8)
     local p
     for _, c in ipairs(ADDON.ConfigUI.controls) do if c.kind == "PROFILE" then p = c end end
     CK("delete is greyed on Default", p.deleteDisabled, true)
@@ -278,9 +278,9 @@ matrix("D7: the preview follows the look and leaves history, counters and the ro
     local runs, cards = #ForeverRollDB.runs, #ADDON.RollStageUI.activeCards
     local cfg = ADDON:GetConfig()
     ADDON.ConfigUI:Toggle()
-    ADDON.ConfigUI:SelectTab(2)
+    ADDON.ConfigUI:SelectCategory(3)
     local pv = ADDON.ConfigUI.preview
-    CK("preview exists in the appearance tab", pv ~= nil and pv:GetParent() == ADDON.ConfigUI.panels[2], true)
+    CK("preview exists on the appearance page", pv ~= nil and pv:GetParent() == ADDON.ConfigUI.panels[3], true)
     CK("shows an example", pv.title._t, ADDON:L("CFG_PREVIEW_ITEM"))
     cfg.theme = "EMERALD" ADDON.ConfigUI:Refresh()
     CK("text follows the theme", pv.line._t:find(ADDON.THEMES.EMERALD.accentHex, 1, true) ~= nil, true)
@@ -290,7 +290,7 @@ matrix("D7: the preview follows the look and leaves history, counters and the ro
     CK("no card", #ADDON.RollStageUI.activeCards, cards)
     CK("no counter", ADDON.PartyTracker.counters == nil or next(ADDON.PartyTracker.counters) == nil, true)
     local l, b, w, h = ScreenRect(pv)
-    local pl, pb, pw, ph = ScreenRect(ADDON.ConfigUI.panels[2])
+    local pl, pb, pw, ph = ScreenRect(ADDON.ConfigUI.panels[3])
     CK("inside its panel", l >= pl and b >= pb and l + w <= pl + pw and b + h <= pb + ph, true)
     local r = StartRoll("Real")
     CK("a real roll still has exactly one clickable frame", CardsFor(r), 1)
@@ -462,8 +462,8 @@ matrix("D4: tabs are highlighted, runs show 'Today, HH:MM', duration and group s
     H.tabStats._s.OnClick(H.tabStats)
     CK("stats tab active", H.tabStats.active, true)
     -- the options window highlights too
-    ADDON.ConfigUI:Toggle() ADDON.ConfigUI:SelectTab(3)
-    CK("config tab highlighted", ADDON.ConfigUI.tabs[3].active and not ADDON.ConfigUI.tabs[1].active, true)
+    ADDON.ConfigUI:Toggle() ADDON.ConfigUI:SelectCategory(3)
+    CK("config category highlighted", ADDON.ConfigUI.nav[3].active and not ADDON.ConfigUI.nav[1].active, true)
   `);
   noFails(env);
 });
