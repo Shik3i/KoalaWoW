@@ -4,6 +4,7 @@ Offene Features aus dem zweiten Audit. Q1–Q9 sind umgesetzt, aus Phase 1 auch 
 
 Regeln wie bisher:
 - Kein Auto-Würfeln.
+- Kein Inspizieren anderer Spieler (M5 „Upgrade für wen?“ ist deshalb gestrichen).
 - Chat nur per Klick über `GroupChat:Send`.
 - Daten nur lokal, kein Gruppen-Sync.
 
@@ -18,9 +19,6 @@ Aufwand: S bis ca. 1 Tag, M 2–4 Tage, L über 1 Woche.
   - Liest `BIND_TRADE_TIME_REMAINING` aus dem Tooltip und zeigt beim Handel mit der Person den Hinweis „Noch 1:42 h handelbar“.
   - Ins Fenster legt der Spieler selbst, das Addon legt nie etwas hinein.
   - *Im Spiel prüfen, ob der Client gebundene Beute überhaupt handeln lässt.*
-- [ ] **M5 Upgrade für wen?** (M–L): zeigt Gruppenmitglieder, für die ein Item ein Upgrade wäre.
-  - Liest deren Ausrüstung per `NotifyInspect`, mit Warteschlange und Drosselung, nur außerhalb des Kampfs.
-  - Standardmäßig aus, Anzeige nur lokal.
 - [x] **M6 Aussehen-Presets und LibSharedMedia** *(erledigt: Vorlagen auf „Aussehen“, Kartentextur, Sounds je Ereignis)* (M): fertige Kombinationen „Klassisch“, „Kompakt“, „Minimal“ und „Bunt“. Dazu Texturen und Sounds aus LibSharedMedia, wenn es geladen ist.
 - [ ] **M7 Personen-Ansicht im Web-Cockpit** (M): die Auswertung aus `People.lua` in `web/js` nachbauen. Getestet wird mit denselben Daten wie beim Dry-Run (`web_dry`).
 - [x] **M8 Deathroll-Saisons** *(erledigt: Saison-Knopf in der Statistik, Monatsbilanz auf der Deathroll-Karte)* (S–M): Bilanz und Bestenliste je Monat, daneben „Allzeit“.
