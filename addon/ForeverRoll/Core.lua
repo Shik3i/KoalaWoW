@@ -160,6 +160,7 @@ local DEFAULT_CONFIG = {
     showAchievements = true,  -- C8: a quiet toast when an achievement is unlocked (off: still unlocked, just silently)
     customAccent = { 0.20, 0.84, 0.56 }, -- E6: the accent of the "Custom" theme (r, g, b)
     fontScale = 100,    -- E5: 80-140 (percent)
+    cardTexture = "DEFAULT", -- M6: DEFAULT (plain colour) or the name of a LibSharedMedia background/statusbar texture
     fontFace = "DEFAULT", -- E4: DEFAULT (the client font) or the name of a LibSharedMedia font (only read when present)
     soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT", WISH = "DEFAULT" }, -- E8
     colorblind = false,  -- E7: blue/yellow/purple plus symbols; a win is not shown by green alone
@@ -422,6 +423,86 @@ function Addon:ResolveFontPath()
     local ok, path = pcall(lsm.Fetch, lsm, "font", face, true)
     if ok and type(path) == "string" and path ~= "" then return path end
     return nil
+end
+
+Addon.GetLSM = GetLSM
+
+-- M6: a LibSharedMedia file of any kind ("background", "statusbar", "sound"), nil when missing or without the library
+function Addon:ResolveMedia(kind, name)
+    if type(name) ~= "string" or name == "" or name == "DEFAULT" then return nil end
+    local lsm = GetLSM()
+    if not lsm then return nil end
+    local ok, path = pcall(lsm.Fetch, lsm, kind, name, true)
+    if ok and (type(path) == "string" or type(path) == "number") and path ~= "" then return path end
+    return nil
+end
+
+-- M6: the names LibSharedMedia offers for a kind (at most 60), each list starting with the given defaults
+function Addon:ListMedia(kind, first)
+    local list = {}
+    for _, v in ipairs(first or {}) do list[#list + 1] = v end
+    local lsm = GetLSM()
+    if lsm and type(lsm.List) == "function" then
+        local ok, names = pcall(lsm.List, lsm, kind)
+        if ok and type(names) == "table" then
+            for _, n in ipairs(names) do
+                if type(n) == "string" and #list < 60 then list[#list + 1] = n end
+            end
+        end
+    end
+    return list
+end
+
+-- M6: card textures: plain colour plus the background and statusbar textures of LibSharedMedia
+function Addon:ListCardTextures()
+    local list = self:ListMedia("background", { "DEFAULT" })
+    local seen = {}
+    for _, n in ipairs(list) do seen[n] = true end
+    for _, n in ipairs(self:ListMedia("statusbar")) do
+        if not seen[n] and #list < 60 then list[#list + 1] = n seen[n] = true end
+    end
+    return list
+end
+
+function Addon:ResolveCardTexture()
+    local name = self:GetConfig().cardTexture
+    return self:ResolveMedia("background", name) or self:ResolveMedia("statusbar", name)
+end
+
+-- M6: the sound choices plus the sounds of LibSharedMedia ("LSM:<name>"), "OFF" stays last
+function Addon:ListSoundChoices()
+    local list = {}
+    for _, v in ipairs(self.SOUND_CHOICES) do
+        if v ~= "OFF" then list[#list + 1] = v end
+    end
+    for _, n in ipairs(self:ListMedia("sound")) do
+        if #list < 60 then list[#list + 1] = "LSM:" .. n end
+    end
+    list[#list + 1] = "OFF"
+    return list
+end
+
+-- M6: one click sets theme, border, die, animations and look (fonts and sizes stay)
+Addon.LOOK_PRESETS = {
+    CLASSIC = { theme = "MIDNIGHT", cardBorder = "TOOLTIP", diceSkin = "CLASSIC", rollAnimation = "SPIN", winAnimation = "GLOW",
+        compactMode = false, showGlowEffects = true, showClassColors = true, cardTexture = "DEFAULT" },
+    COMPACT = { theme = "MIDNIGHT", cardBorder = "THIN", diceSkin = "CLASSIC", rollAnimation = "SHORT", winAnimation = "PULSE",
+        compactMode = true, showGlowEffects = true, showClassColors = true, cardTexture = "DEFAULT" },
+    MINIMAL = { theme = "MINIMAL", cardBorder = "NONE", diceSkin = "OBSIDIAN", rollAnimation = "SHORT", winAnimation = "SHIMMER",
+        compactMode = false, showGlowEffects = false, showClassColors = false, cardTexture = "DEFAULT" },
+    COLORFUL = { theme = "ARCANE", cardBorder = "TOOLTIP", diceSkin = "NEON", rollAnimation = "TUMBLE", winAnimation = "CONFETTI",
+        compactMode = false, showGlowEffects = true, showClassColors = true, cardTexture = "DEFAULT" },
+}
+Addon.LOOK_PRESET_ORDER = { "CLASSIC", "COMPACT", "MINIMAL", "COLORFUL" }
+
+function Addon:ApplyLookPreset(id)
+    local p = self.LOOK_PRESETS[id]
+    if not p then return false end
+    local cfg = self:GetConfig()
+    for k, v in pairs(p) do cfg[k] = v end
+    self:ApplyConfigEverywhere()
+    self:Print(self:L("MSG_PRESET", self:L("PRESET_" .. id)))
+    return true
 end
 
 -- {"DEFAULT", names...} of the installed LibSharedMedia fonts (only the default without the library)
@@ -780,6 +861,11 @@ local function ResolveSound(kind, cfg, ignoreSwitches)
     local choices = cfg.soundChoices
     local choice = type(choices) == "table" and choices[kind] or "DEFAULT"
     if choice == "OFF" then return nil end
+    if type(choice) == "string" and choice:sub(1, 4) == "LSM:" then -- M6: a sound of LibSharedMedia (a file)
+        local path = Addon:ResolveMedia("sound", choice:sub(5))
+        if path then return path end
+        choice = "DEFAULT" -- the addon that brought it is gone: the built-in sound
+    end
     if choice ~= "DEFAULT" then
         local id = SoundByChoice(choice)
         if id then return id end
@@ -809,7 +895,7 @@ function Addon:TestSound(kind)
     local cfg = self:GetConfig()
     local id = PlaySound and ResolveSound(kind, cfg, true)
     if id then
-        pcall(PlaySound, id, cfg.soundChannel == "Master" and "Master" or "SFX")
+        pcall(type(id) == "string" and PlaySoundFile or PlaySound, id, cfg.soundChannel == "Master" and "Master" or "SFX")
     end
     return id ~= nil
 end
@@ -832,7 +918,7 @@ function Addon:PlayRollSound(kind, isOwn)
         return
     end
     lastSoundAt, lastSoundPrio = now, prio
-    pcall(PlaySound, soundID, cfg.soundChannel == "Master" and "Master" or "SFX")
+    pcall(type(soundID) == "string" and PlaySoundFile or PlaySound, soundID, cfg.soundChannel == "Master" and "Master" or "SFX")
 end
 
 -- F14: a roll opens while the game window is in the background: flash the taskbar icon (no-op without the API)

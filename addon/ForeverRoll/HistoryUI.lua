@@ -18,6 +18,8 @@ local HistoryUI = {
     customKind = "ALL", -- ALL | CUSTOM | DEATHROLL | RAID (own filter of the /roll tab)
     statsChar = nil,    -- nil = all characters
     statsDays = 0,      -- 0 = everything
+    statsAlts = false,  -- M2: the characters side by side instead of the charts
+    statsSeason = "ALL", -- M8: ALL | MONTH | LAST (the Deathroll rivals)
     dropsChar = nil,    -- C18: nil = all characters
     selectedDropKey = nil,
     peopleFilter = "ALL", -- 6d: ALL | GUILD | FRIENDS | GROUP
@@ -1490,6 +1492,23 @@ function HistoryUI:BuildStatsPanel(f)
     end)
     p.periodBtn = periodBtn
 
+    -- M2: all own characters side by side
+    local altBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    altBtn:SetSize(170, 22)
+    altBtn:SetPoint("LEFT", periodBtn, "RIGHT", 8, 0)
+    altBtn:SetScript("OnClick", function()
+        HistoryUI.statsAlts = not HistoryUI.statsAlts
+        HistoryUI:Refresh()
+    end)
+    p.altBtn = altBtn
+    p.altText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    p.altText:SetPoint("TOPLEFT", 0, -38)
+    p.altText:SetWidth(668)
+    p.altText:SetJustifyH("LEFT")
+    p.altText:SetJustifyV("TOP")
+    p.altText:SetSpacing(6)
+    p.altText:Hide()
+
     p.lootHeader = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     p.lootHeader:SetPoint("TOPLEFT", 0, -34)
     p.tiles = {
@@ -1512,11 +1531,31 @@ function HistoryUI:BuildStatsPanel(f)
     p.rivalText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     p.rivalText:SetPoint("TOPLEFT", 0, -306)
     p.rivalText:SetJustifyH("LEFT")
+    -- M8: which Deathroll season the rivals show
+    local seasonBtn = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+    seasonBtn:SetSize(220, 20)
+    seasonBtn:SetPoint("TOPLEFT", 440, -302)
+    seasonBtn:SetScript("OnClick", function(btn)
+        Addon.ChoiceMenu:Show(btn, {
+            { label = Addon:L("SEASON_ALL"), value = "ALL" },
+            { label = Addon:L("SEASON_MONTH"), value = "MONTH" },
+            { label = Addon:L("SEASON_LAST"), value = "LAST" },
+        }, function(item)
+            HistoryUI.statsSeason = item.value
+            HistoryUI:Refresh()
+        end)
+    end)
+    p.seasonBtn = seasonBtn
+    -- what the alt view hides
+    p.mainParts = { p.lootHeader, p.tiles.wins, p.tiles.rolls, p.tiles.luck, p.tiles.streak, p.lootChart, p.lootText,
+        p.customHeader, p.customChart, p.customText, p.rivalText, seasonBtn }
     p.totalText = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     p.totalText:SetPoint("BOTTOMLEFT", 0, 0)
     p.totalText:SetJustifyH("LEFT")
     return p
 end
+
+local function ShowIf(f, on) if on then f:Show() else f:Hide() end end
 
 function HistoryUI:RenderStats()
     local p = self.statsPanel
@@ -1525,6 +1564,15 @@ function HistoryUI:RenderStats()
     local loot, custom = s.loot, s.custom
     p.charBtn:SetText(Addon:L("HIST_STATS_CHAR", self.statsChar or Addon:L("HIST_ALL_CHARS")))
     p.periodBtn:SetText(Addon:L(self.statsDays == 7 and "HIST_PERIOD_7" or self.statsDays == 30 and "HIST_PERIOD_30" or "HIST_PERIOD_ALL"))
+    p.altBtn:SetText(Addon:L(self.statsAlts and "HIST_ALTS_BACK" or "HIST_ALTS"))
+    ShowIf(p.charBtn, not self.statsAlts)
+    for _, part in ipairs(p.mainParts) do ShowIf(part, not self.statsAlts) end
+    ShowIf(p.altText, self.statsAlts)
+    if self.statsAlts then
+        self:RenderAlts(p)
+        self.emptyText:Hide()
+        return
+    end
     p.lootHeader:SetText("|cff34d399" .. Addon:L("HIST_STATS_LOOT") .. "|r")
     p.customHeader:SetText("|cff38bdf8" .. Addon:L("HIST_STATS_ROLLS") .. "|r")
 
@@ -1559,7 +1607,9 @@ function HistoryUI:RenderStats()
 
     -- C7: the three most played rivals
     local lines = {}
-    for i, r in ipairs(Addon.History:GetRivals(self.statsChar).list) do
+    local season = Addon.History.SeasonKey(self.statsSeason)
+    p.seasonBtn:SetText(Addon:L("SEASON_BTN", Addon:L(self.statsSeason == "MONTH" and "SEASON_MONTH" or self.statsSeason == "LAST" and "SEASON_LAST" or "SEASON_ALL")))
+    for i, r in ipairs(Addon.History:GetRivals(self.statsChar, season).list) do
         if i > 3 then break end
         local line = Addon:L("RIVAL_RECORD", Addon:DisplayName(r.name), r.wins, r.losses)
         if r.streak >= 2 then line = line .. ", " .. Addon:L("RIVAL_STREAK_WIN", r.streak)
@@ -1570,6 +1620,23 @@ function HistoryUI:RenderStats()
     local g = Addon.History:GetStats()
     p.totalText:SetText(Addon:L("HIST_STAT_RUNS") .. ": " .. g.totalRuns .. "   " .. Addon:L("HIST_STAT_ITEMS") .. ": " .. g.totalItems)
     self.emptyText:Hide()
+end
+
+-- M2: one line per own character
+function HistoryUI:RenderAlts(p)
+    local list = Addon.History:GetAltOverview(self.statsDays)
+    local lines = { "|cff34d399" .. Addon:L("HIST_ALTS_TITLE") .. "|r" }
+    for i, a in ipairs(list) do
+        if i > 12 then
+            lines[#lines + 1] = "|cff94a3b8" .. Addon:L("HIST_ALTS_MORE", #list - 12) .. "|r"
+            break
+        end
+        local luck = a.luck and ((a.luck >= 0 and "|cff34d399" or "|cfff87171") .. format("%+.0f%%", a.luck) .. "|r") or "|cff94a3b8-|r"
+        lines[#lines + 1] = Addon:L("HIST_ALTS_LINE", "|cffffffff" .. Addon:StripRealm(a.name) .. "|r", a.runs, a.rolls, a.wins, luck,
+            a.drWins, a.drLosses, a.last > 0 and HistoryUI.FormatWhen(a.last) or "-")
+    end
+    if #list == 0 then lines[#lines + 1] = "|cff94a3b8" .. Addon:L("HIST_ALTS_NONE") .. "|r" end
+    p.altText:SetText(table.concat(lines, "\n"))
 end
 
 -- ---------------------------------------------------------------------------------------------------

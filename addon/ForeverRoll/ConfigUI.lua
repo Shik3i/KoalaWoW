@@ -1172,6 +1172,14 @@ local function BuildPages(X)
     end
 
     P.look = function(L)
+        L:Header("CS_PRESETS") -- M6
+        local presets = {}
+        for _, id in ipairs(Addon.LOOK_PRESET_ORDER) do
+            presets[#presets + 1] = { labelKey = "PRESET_" .. id, tt = "PRESET_" .. id .. "_TT", w = 120, onClick = function()
+                Addon:ApplyLookPreset(id)
+            end }
+        end
+        L:Buttons(presets)
         L:Header("CS_THEME")
         L:Cycle("theme", "CFG_THEME", { "MIDNIGHT", "CLASSIC_GOLD", "ARCANE", "EMERALD", "LIGHT", "MINIMAL", "CLASS", "CUSTOM" }, function(v)
             return Addon:L("THEME_" .. tostring(v))
@@ -1213,6 +1221,9 @@ local function BuildPages(X)
         L:Cycle("cardBorder", "CFG_BORDER", Addon.Look.BORDERS, function(v)
             return Addon:L("BORDER_" .. Addon.Look.Norm(Addon.Look.BORDERS, v, "TOOLTIP"))
         end, { onChanged = X.applyLook })
+        L:Cycle("cardTexture", "CFG_CARD_TEXTURE", function() return Addon:ListCardTextures() end, function(v)
+            return (v == nil or v == "DEFAULT") and Addon:L("TEXTURE_DEFAULT") or tostring(v)
+        end, { onChanged = X.applyStage }) -- M6
         L:Slider("scale", "CFG_SCALE", 0.70, 1.50, 0.05, function(v) return format("%.2fx", v) end, { onChanged = X.applyStage })
         L:Slider("alpha", "CFG_ALPHA", 0.40, 1.00, 0.05, function(v) return format("%d%%", floor(v * 100 + 0.5)) end, { onChanged = X.applyStage })
         L:Slider("cardWidth", "CFG_CARD_WIDTH", 280, 480, 10, function(v) return tostring(v) .. "px" end, { onChanged = X.applyStage })
@@ -1317,7 +1328,8 @@ local function BuildPages(X)
         end, { dep = "soundEnabled" })
         L:Header("SEC_SOUND_CHOICE")
         for _, kind in ipairs({ "NEWROLL", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1", "WISH" }) do
-            L:Cycle("soundChoices." .. kind, "SND_" .. kind, Addon.SOUND_CHOICES, function(v)
+            L:Cycle("soundChoices." .. kind, "SND_" .. kind, function() return Addon:ListSoundChoices() end, function(v)
+                if type(v) == "string" and v:sub(1, 4) == "LSM:" then return v:sub(5) end -- M6: LibSharedMedia
                 return Addon:L("SNDCHOICE_" .. tostring(v))
             end, { tt = "CFG_SOUND_CHOICE_TT", dep = "soundEnabled", noReset = true, onChanged = function() Addon:TestSound(kind) end,
                 inline = { labelKey = "BTN_TEST_SOUND", w = 72, dep = "soundEnabled", onClick = function() Addon:TestSound(kind) end } })

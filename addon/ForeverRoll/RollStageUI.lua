@@ -1635,9 +1635,17 @@ function RollStageUI:LayoutCardBody(card, session, model, animating)
     -- Style card backdrop (green highlight ONLY when YOU win, and not before the die has settled)
     if card.SetBackdrop then
         local style = Addon.Look:GetBorder()
-        if card.borderStyle ~= style then
-            card:SetBackdrop(BACKDROPS[style])
-            card.borderStyle = style
+        local tex = Addon:ResolveCardTexture() -- M6: a LibSharedMedia texture instead of the plain colour
+        if card.borderStyle ~= style or card.bgTexture ~= tex then
+            local bd = BACKDROPS[style]
+            if tex then
+                local copy = {}
+                for k, v in pairs(bd) do copy[k] = v end
+                copy.bgFile, copy.tile = tex, false
+                bd = copy
+            end
+            card:SetBackdrop(bd)
+            card.borderStyle, card.bgTexture = style, tex
         end
         local bgT, boT, boA
         if model.kind == "ITEM" and model.win and not hideResult then

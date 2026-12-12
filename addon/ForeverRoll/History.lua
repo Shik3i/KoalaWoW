@@ -1132,21 +1132,41 @@ local function FullOf(cr, name)
     return nil
 end
 
-function History:GetRivals(ownerChar)
+-- M8: a Deathroll season is a calendar month, "2026-12"; nil/"ALL" = all time
+function History.MonthKey(ts)
+    if not date or type(ts) ~= "number" or ts <= 0 then return nil end
+    return date("%Y-%m", ts)
+end
+
+function History.SeasonKey(which)
+    local now = History.MonthKey(Now())
+    if which == "MONTH" then return now end
+    if which == "LAST" and now then
+        local y, m = now:match("^(%d+)%-(%d+)$")
+        y, m = tonumber(y), tonumber(m) - 1
+        if m < 1 then y, m = y - 1, 12 end
+        return string.format("%04d-%02d", y, m)
+    end
+    return nil
+end
+
+function History:GetRivals(ownerChar, season)
     Addon:EnsureDB()
+    if season == "ALL" then season = nil end
     local list = ForeverRollDB.customRolls
     local sig = #list .. ":" .. tostring(list[1] and list[1].id) .. ":" .. tostring(list[#list] and list[#list].id)
     if not self.rivalCache or self.rivalSig ~= sig then
         self.rivalCache, self.rivalSig = {}, sig
     end
     local ownerKey = Addon:NormalizePlayerKey(ownerChar or Addon:GetPlayerName())
-    local cached = self.rivalCache[ownerKey]
+    local cacheKey = ownerKey .. "|" .. (season or "ALL")
+    local cached = self.rivalCache[cacheKey]
     if cached then return cached end
     local games = {}
     for _, cr in ipairs(list) do
         if cr.kind == "DEATHROLL" and cr.finished and not cr.aborted and cr.winner and cr.loser then
             local owner = cr.char and Addon:NormalizePlayerKey(cr.char) or ownerKey -- old sessions: the names decide
-            if owner == ownerKey then
+            if owner == ownerKey and (not season or History.MonthKey(cr.startedAt) == season) then
                 local won = Addon:NormalizePlayerKey(cr.winner) == ownerKey
                 local lost = Addon:NormalizePlayerKey(cr.loser) == ownerKey
                 if won ~= lost then
@@ -1178,12 +1198,46 @@ function History:GetRivals(ownerChar)
         return a.name < b.name
     end)
     cached = { byKey = byKey, list = order }
-    self.rivalCache[ownerKey] = cached
+    self.rivalCache[cacheKey] = cached
     return cached
 end
 
-function History:GetRivalRecord(name, full, ownerChar)
-    return self:GetRivals(ownerChar).byKey[RivalKey(name, full)]
+function History:GetRivalRecord(name, full, ownerChar, season)
+    return self:GetRivals(ownerChar, season).byKey[RivalKey(name, full)]
+end
+
+-- M2: every own character side by side (days: 0/nil = everything); newest activity first
+function History:GetAltOverview(days)
+    Addon:EnsureDB()
+    local since = (tonumber(days) or 0) > 0 and (Now() - days * 86400) or nil
+    local out = {}
+    for _, char in ipairs(self:ListChars()) do
+        local key = Addon:NormalizePlayerKey(char)
+        local runs, last = 0, 0
+        for _, run in ipairs(ForeverRollDB.runs) do
+            if type(run.char) == "string" and Addon:NormalizePlayerKey(run.char) == key then
+                local at = tonumber(run.updatedAt) or tonumber(run.startedAt) or 0
+                if not since or at >= since then
+                    runs = runs + 1
+                    if at > last then last = at end
+                end
+            end
+        end
+        for _, cr in ipairs(ForeverRollDB.customRolls) do
+            if type(cr.char) == "string" and Addon:NormalizePlayerKey(cr.char) == key then
+                local at = tonumber(cr.startedAt) or 0
+                if (not since or at >= since) and at > last then last = at end
+            end
+        end
+        local s = self:GetStatsEx({ char = char, days = days })
+        out[#out + 1] = { name = char, runs = runs, last = last, rolls = s.loot.rolls, wins = s.loot.wins,
+            luck = s.loot.luckPercent, drWins = s.custom.drWins, drLosses = s.custom.drLosses }
+    end
+    table.sort(out, function(a, b)
+        if a.last ~= b.last then return a.last > b.last end
+        return a.name < b.name
+    end)
+    return out
 end
 
 Addon.Rivals = {}
@@ -1207,11 +1261,17 @@ function Addon.Rivals:CardLine(session)
     end
     local rec = Addon.History:GetRivalRecord(opp, full, Addon:GetPlayerName())
     if not rec then return nil end
-    local text = Addon:L("RIVAL_RECORD", Addon:StripRealm(rec.name), rec.wins, rec.losses)
+    local text = Addon:L("RIVAL_RECORD", Addon:DisplayName(rec.name), rec.wins, rec.losses)
     if rec.streak >= 2 then
         text = text .. ", " .. Addon:L("RIVAL_STREAK_WIN", rec.streak)
     elseif rec.streak <= -2 then
         text = text .. ", " .. Addon:L("RIVAL_STREAK_LOSS", -rec.streak)
+    end
+    -- M8: the record of this month next to the all-time one (only when they differ)
+    local month = Addon.History.SeasonKey("MONTH")
+    local mrec = month and Addon.History:GetRivalRecord(opp, full, Addon:GetPlayerName(), month)
+    if mrec and mrec.wins + mrec.losses < rec.wins + rec.losses then
+        text = text .. " (" .. Addon:L("RIVAL_SEASON_SHORT", mrec.wins, mrec.losses) .. ")"
     end
     return text
 end
