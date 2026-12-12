@@ -67,6 +67,15 @@ const PRE = `
   function F() return GoldClockFrame end
   ZONE = "Westfall"
   GetRealZoneText = function() return ZONE end
+  INST = nil -- { name, kind, map }
+  IsInInstance = function() if INST then return true, INST[2] end return false, "none" end
+  GetInstanceInfo = function()
+    if INST then return INST[1], INST[2], 1, "Normal", 5, 0, false, INST[3] end
+    return ZONE, "none", 0, "", 0, 0, false, 0
+  end
+  GUIDS = {}
+  UnitGUID = function(u) return GUIDS[u] end
+  INSTANCE_RESET_SUCCESS = "%s has been reset."
   function Printed(key, ...) local want = GC:L(key, ...) for _, p in ipairs(PRINTS) do if p:find(want, 1, true) then return true end end return false end
 `;
 
@@ -208,6 +217,7 @@ for (const client of CLIENTS) {
     try {
       a.run(PRE);
       a.run(`
+        INST = { "Deadmines", "party", 36 } -- logged in inside an instance: its run starts too
         Enter()
         Earn(4000)
         GC:StartWatch()
@@ -225,6 +235,7 @@ for (const client of CLIENTS) {
       reload.run(PRE);
       reload.run(`
         BASE_TIME = BASE_TIME + 600 + 20   -- logged in again 20 seconds after the logout
+        INST = { "Deadmines", "party", 36 }
         Enter()
         CK("session money kept", R().money, 5000)
         CK("session time kept", R().elapsed, 620)
@@ -233,6 +244,9 @@ for (const client of CLIENTS) {
         CK("still running", R("watch").running, true)
         Advance(60)
         CK("and runs on", R("watch").elapsed, 660)
+        CK("instance run kept", R("instance").money, 5000)
+        CK("instance run did not run offline", R("instance").elapsed, 660)
+        CK("instance run goes on inside", R("instance").running, true)
       `);
       noFails(reload);
     } finally {
@@ -247,6 +261,9 @@ for (const client of CLIENTS) {
         CK("new session", R().money, 0)
         CK("stopwatch kept", R("watch").money, 1000)
         CK("stopwatch offline time not counted", R("watch").elapsed, 600)
+        CK("logged in outside: the instance run stands still", R("instance").running, false)
+        CK("instance run kept", R("instance").money, 5000)
+        CK("instance offline time not counted", R("instance").elapsed, 600)
       `);
       noFails(later);
     } finally {
@@ -686,18 +703,18 @@ gmatrix("GoldClock/19: the grip sizes the window: the width reflows, the height 
     -- drag smaller
     UI.grip._s.OnMouseDown(UI.grip, "LeftButton")
     CK("sizing", UI.sizing, true)
-    f:SetSize(240, 300) f._s.OnSizeChanged(f, 240, 300)
+    f:SetSize(270, 300) f._s.OnSizeChanged(f, 270, 300)
     CK("live: height left to the mouse", f:GetHeight(), 300)
-    CK("live: reflowed", UI.rate:GetWidth(), 220)
+    CK("live: reflowed", UI.rate:GetWidth(), 250)
     UI.grip._s.OnMouseUp(UI.grip)
-    CK("width kept", GoldClockDB.width, 240)
+    CK("width kept", GoldClockDB.width, 270)
     CK("height kept", GoldClockDB.height, 300)
     CK("fits", f:GetHeight() <= 300, true)
     CK("fewer lines", #UI.lines < 14, true)
     CK("more line last", UI.lines[#UI.lines][1]:find("+", 1, true) ~= nil, true)
-    CK("columns reflowed", UI.rows[2].total:GetWidth(), math.floor(240 * 0.26))
-    CK("tabs fit beside the close button", 6 + 3 * (UI.tabs[1]:GetWidth() + 2) <= 240 - 24, true)
-    CK("buttons reflowed", UI.resetBtn:GetWidth(), math.floor((240 - 12 - 4) / 2))
+    CK("columns reflowed", UI.rows[2].total:GetWidth(), math.floor(270 * 0.26))
+    CK("tabs fit beside the gear", 6 + 4 * (UI.tabs[1]:GetWidth() + 2) <= 270 - 44, true)
+    CK("buttons reflowed", UI.resetBtn:GetWidth(), math.floor((270 - 12 - 4) / 2))
     -- less content: it shrinks, more room: it grows up to the height
     for i = 1, 15 do BAGS[0][i] = nil end Fire("BAG_UPDATE_DELAYED")
     UI:Refresh()
@@ -802,6 +819,94 @@ gmatrix("GoldClock/20: money as coin symbols, letters or coloured letters; silve
     CK("slash silver", GoldClockDB.showSilver, false)
     Slash("settings")
     CK("slash settings", UI.settingsOpen, true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/21: an instance run starts inside, stands still outside and begins anew with a new instance", (env) => {
+  env.run(`
+    Enter()
+    local UI = GC.UI
+    Slash("instance")
+    CK("tab", GoldClockDB.view, "INSTANCE")
+    CK("nothing yet", GC:Tracker("instance"), nil)
+    CK("says how it starts", UI.sub:GetText():find(GC:L("INST_NONE"), 1, true) ~= nil, true)
+    CK("no buttons yet", UI.resetBtn:IsShown(), false)
+    -- in
+    INST = { "Deadmines", "party", 36 } Fire("PLAYER_ENTERING_WORLD")
+    CK("started", R("instance").running, true)
+    CK("said", Printed("INST_NEW", "Deadmines"), true)
+    Earn(1000) Put(0, 2, 7909, 2) Advance(600)
+    CK("money", R("instance").money, 1000)
+    CK("items", ItemOf(R("instance"), 7909).count, 2)
+    CK("time", R("instance").elapsed, 600)
+    UI:Refresh()
+    CK("name and time", UI.sub:GetText():find("Deadmines", 1, true) ~= nil and UI.sub:GetText():find("0:10:00", 1, true) ~= nil, true)
+    CK("finish and details", UI.resetBtn:IsShown() and UI.detailsBtn:IsShown() and not UI.startBtn:IsShown(), true)
+    GUIDS.target = "Creature-0-4170-36-111-639-00004A2B3C" Fire("PLAYER_TARGET_CHANGED")
+    CK("instance number noted", GC:Tracker("instance").uid, "111")
+    GUIDS.target = "Player-4170-00ABCDEF" Fire("PLAYER_TARGET_CHANGED")
+    GUIDS.mouseover = "Creature-0-4170-0-222-639-00004A2B3C" Fire("UPDATE_MOUSEOVER_UNIT") -- another map
+    CK("players and other maps do not count", GC:Tracker("instance").uid, "111")
+    -- out: stands still, nothing outside counts
+    local started = GC:Tracker("instance").startedAt
+    INST = nil Fire("PLAYER_ENTERING_WORLD")
+    CK("stands still", R("instance").running, false)
+    Earn(500) Put(0, 3, 4306, 4) Advance(300)
+    CK("outside money not counted", R("instance").money, 1000)
+    CK("outside items not counted", ItemOf(R("instance"), 4306), nil)
+    CK("outside time not counted", R("instance").elapsed, 600)
+    UI:Refresh()
+    CK("shown as outside", UI.sub:GetText():find(GC:L("INST_OUTSIDE"), 1, true) ~= nil, true)
+    -- back into the same instance: the same run
+    INST = { "Deadmines", "party", 36 } Fire("PLAYER_ENTERING_WORLD")
+    CK("same run", GC:Tracker("instance").startedAt, started)
+    Advance(60)
+    CK("runs on", R("instance").elapsed, 660)
+    -- a creature of another instance number: a new run, the last one in the history
+    PRINTS = {}
+    GUIDS.nameplate3 = "Creature-0-4170-36-999-640-00004A2B3D" Fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    CK("new run", R("instance").elapsed, 0)
+    CK("new number", GC:Tracker("instance").uid, "999")
+    local h = GoldClockDB.history
+    CK("last run kept", h[#h].zone, "Deadmines")
+    CK("as an instance run", h[#h].kind, "instance")
+    CK("its time", h[#h].secs, 660)
+    CK("said", Printed("RUN_SAVED", GC:Money(h[#h].total), GC:Duration(660), GC:Money(h[#h].perHour), "Deadmines"), true)
+    -- a reset while outside: the next time in is a new run
+    Earn(300) Advance(120)
+    INST = nil Fire("PLAYER_ENTERING_WORLD")
+    Fire("CHAT_MSG_SYSTEM", "Shadowfang Keep has been reset.")
+    INST = { "Deadmines", "party", 36 } Fire("PLAYER_ENTERING_WORLD")
+    CK("another instance's reset does not count", R("instance").elapsed, 120)
+    INST = nil Fire("PLAYER_ENTERING_WORLD")
+    Fire("CHAT_MSG_SYSTEM", "Deadmines has been reset.")
+    INST = { "Deadmines", "party", 36 } Fire("PLAYER_ENTERING_WORLD")
+    CK("after the reset a new run", R("instance").elapsed, 0)
+    CK("the short one kept too", #GoldClockDB.history, 2)
+    -- another map: a new run
+    Earn(100) Advance(30)
+    INST = { "Wailing Caverns", "raid", 43 } Fire("ZONE_CHANGED_NEW_AREA")
+    CK("another instance", GC:Tracker("instance").name, "Wailing Caverns")
+    CK("under a minute: not kept", #GoldClockDB.history, 2)
+    -- a battleground or arena is no instance run
+    INST = { "Warsong Gulch", "pvp", 489 } Fire("PLAYER_ENTERING_WORLD")
+    CK("pvp: stands still", R("instance").running, false)
+    -- finishing by hand inside begins a new run at once
+    INST = { "Wailing Caverns", "raid", 43 } Fire("PLAYER_ENTERING_WORLD")
+    Earn(100) Advance(120)
+    UI:Refresh()
+    CK("asks", UI:OnReset(), false)
+    CK("finishes", UI:OnReset(), true)
+    CK("kept", GoldClockDB.history[#GoldClockDB.history].zone, "Wailing Caverns")
+    CK("and goes on anew", R("instance").running and R("instance").elapsed == 0, true)
+    -- the stopwatch is not touched by any of it
+    CK("stopwatch untouched", GC:Tracker("watch"), nil)
+    -- a secret GUID is skipped
+    if SECRET then
+      GUIDS.target = SECRET Fire("PLAYER_TARGET_CHANGED")
+      CK("secret skipped", GC:Tracker("instance").uid, nil)
+    end
   `);
   noFails(env);
 });

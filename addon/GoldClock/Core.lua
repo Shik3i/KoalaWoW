@@ -15,7 +15,8 @@ local HISTORY_MAX = 200
 local PRICE_SECONDS = 60
 local MAX_COPPER = 100000 * 10000
 
-GC.TRACKERS = { "session", "watch" }
+GC.TRACKERS = { "session", "watch", "instance" }
+GC.VIEW_TRACKER = { SESSION = "session", WATCH = "watch", INSTANCE = "instance" }
 
 local function Safe(v)
     if canaccessvalue and not canaccessvalue(v) then
@@ -128,6 +129,11 @@ end
 
 function GC:Tracker(which)
     return self.char and self.char[which]
+end
+
+-- the tracker of the tab that is shown (the history shows none: then the session)
+function GC:ViewTracker()
+    return self.VIEW_TRACKER[self.db and self.db.view] or "session"
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -366,16 +372,18 @@ function GC:PauseWatch()
     return true
 end
 
--- ends the stopwatch run; a run of at least a minute with something picked up goes into the history
-function GC:ResetWatch()
-    local t = self:Tracker("watch")
+-- ends a stopwatch or instance run; a run of at least a minute with something picked up goes into the history
+function GC:FinishRun(which)
+    local t = self:Tracker(which)
     local entry
     if t then
-        self:MarkZone(t)
-        local r = self:Result("watch")
+        if which == "watch" then self:MarkZone(t) end
+        local r = self:Result(which)
         if r.elapsed >= 60 and r.total > 0 then
             local name = self:CharKey():match("^(.-)%-[^%-]*$") or self:CharKey()
-            entry = { at = tonumber(t.startedAt) or self:Now(), char = name, zone = MainZone(t), secs = floor(r.elapsed),
+            entry = { at = tonumber(t.startedAt) or self:Now(), char = name, secs = floor(r.elapsed),
+                zone = which == "instance" and type(t.name) == "string" and t.name or MainZone(t),
+                kind = which == "instance" and "instance" or nil,
                 total = r.total, perHour = r.perHour, loot = r.lootMoney, quest = r.questMoney, items = r.itemValue,
                 junk = r.junkValue }
             local h = self.db.history
@@ -383,9 +391,95 @@ function GC:ResetWatch()
             while #h > HISTORY_MAX do table.remove(h, 1) end
         end
     end
-    self.char.watch = nil
+    self.char[which] = nil
     if self.UI then self.UI:Refresh() end
     return entry
+end
+
+function GC:ResetWatch()
+    return self:FinishRun("watch")
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- instance runs: start by themselves inside a dungeon or raid, stand still outside, and begin anew with a new
+-- instance: another map, the "has been reset" message, or another instance number in the GUID of its creatures
+-- ---------------------------------------------------------------------------------------------------------------------
+local INSTANCE_KINDS = { party = true, raid = true, scenario = true }
+
+function GC:CurrentInstance()
+    if not IsInInstance or not GetInstanceInfo then return nil end
+    local okIn, inside, kind = pcall(IsInInstance)
+    if not okIn or Safe(inside) ~= true or not INSTANCE_KINDS[Safe(kind)] then return nil end
+    local ok, name, _, _, _, _, _, _, map = pcall(GetInstanceInfo)
+    if not ok then return nil end
+    name, map = Safe(name), tonumber(Safe(map))
+    if type(name) ~= "string" or name == "" then name = ZoneName() end
+    return map or name, name
+end
+
+-- an instance run begins; the last one, if any, is finished
+function GC:NewInstance(map, name, uid)
+    local last = self:Tracker("instance") and self:FinishRun("instance")
+    self:Change(function()
+        local t = NewTracker(true, self:ScanBags(), self:Now())
+        t.map, t.name, t.uid = map, name, uid
+        self.char.instance = t
+    end)
+    self:Print(self:L("INST_NEW", name))
+    if last then
+        self:Print(self:L("RUN_SAVED", self:Money(last.total), self:Duration(last.secs), self:Money(last.perHour), last.zone))
+    end
+    if self.UI then self.UI:Refresh() end
+end
+
+function GC:CheckInstance()
+    local map, name = self:CurrentInstance()
+    local t = self:Tracker("instance")
+    if map then
+        if not t or t.map ~= map or t.resetSeen then
+            self:NewInstance(map, name)
+        elseif not t.since then
+            self:Change(function()
+                t.since = self:Now()
+                t.lastPick = t.since
+            end)
+        end
+    elseif t and t.since then
+        -- outside: the run stands still until you are back in it
+        self:Change(function()
+            t.elapsed = self:RawElapsed(t)
+            t.since = nil
+        end)
+    end
+    if self.UI then self.UI:RequestRefresh() end
+end
+
+-- the instance number in a creature's GUID: "Creature-0-server-map-instance-npc-spawn"
+function GC:OnUnitSeen(unit)
+    local t = self:Tracker("instance")
+    if not t or not t.since or not UnitGUID then return end
+    local ok, guid = pcall(UnitGUID, unit)
+    guid = ok and Safe(guid) or nil
+    if type(guid) ~= "string" then return end
+    local kind, map, uid = guid:match("^(%a+)%-%d+%-%d+%-(%d+)%-(%d+)%-%d+%-%x+$")
+    if (kind ~= "Creature" and kind ~= "Vehicle") or tonumber(map) ~= t.map then return end
+    if not t.uid then
+        t.uid = uid
+    elseif t.uid ~= uid then
+        self:NewInstance(t.map, t.name, uid)
+    end
+end
+
+-- "%s has been reset." in the client's language
+local resetPattern
+function GC:OnSystemMessage(msg)
+    local t = self:Tracker("instance")
+    if not t or type(msg) ~= "string" or type(INSTANCE_RESET_SUCCESS) ~= "string" then return end
+    if not resetPattern then
+        resetPattern = "^" .. INSTANCE_RESET_SUCCESS:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$"
+    end
+    local ok, name = pcall(string.match, msg, resetPattern)
+    if ok and name == t.name then t.resetSeen = true end
 end
 
 function GC:ClearHistory()
@@ -446,7 +540,7 @@ end
 function GC:CheckGoal()
     local goal = self.db and self.db.goal
     if not goal then return false end
-    local which = self.db.view == "WATCH" and "watch" or "session"
+    local which = self:ViewTracker()
     local t = self:Tracker(which)
     if not t or t.goalHit == goal then return false end
     if self:Result(which).total >= goal then
@@ -663,9 +757,9 @@ function GC:Result(which)
 end
 
 function GC:Report(which)
-    which = which or self.db.view == "SESSION" and "session" or "watch"
+    which = which or self:ViewTracker()
     local r = self:Result(which)
-    local title = which == "session" and self:L("TITLE_SESSION") or self:L("TITLE_WATCH")
+    local title = self:L(which == "session" and "TITLE_SESSION" or which == "watch" and "TITLE_WATCH" or "TITLE_INSTANCE")
     self:Print(self:L("REPORT_HEAD", title, self:Money(r.total), self:Duration(r.elapsed), self:Money(r.perHour)))
     self:Print(self:L("REPORT_MONEY", self:Money(r.lootMoney), self:Money(r.questMoney)))
     if r.junkCount > 0 then self:Print(self:L("REPORT_JUNK", r.junkCount, self:Money(r.junkValue))) end
@@ -701,14 +795,18 @@ function GC:OnEnterWorld()
         c.session.since = now
     end
     if c.watch ~= nil and not ValidTracker(c.watch) then c.watch = nil end
-    local w = c.watch
-    if w and w.since then
-        -- the stopwatch does not run while you are logged out
-        local stop = saved or now
-        w.elapsed = w.elapsed + math.max(0, stop - w.since)
-        w.since = now
-        if type(w.lastPick) == "number" then w.lastPick = w.lastPick + math.max(0, now - stop) end
+    if c.instance ~= nil and not ValidTracker(c.instance) then c.instance = nil end
+    for _, k in ipairs({ "watch", "instance" }) do
+        local x = c[k]
+        if x and x.since then
+            -- the stopwatch and an instance run do not run while you are logged out
+            local stop = saved or now
+            x.elapsed = x.elapsed + math.max(0, stop - x.since)
+            x.since = now
+            if type(x.lastPick) == "number" then x.lastPick = x.lastPick + math.max(0, now - stop) end
+        end
     end
+    local w = c.watch
     if w then w.zone = ZoneName() end
     for _, which in ipairs(self.TRACKERS) do
         local t = c[which]
@@ -722,6 +820,7 @@ function GC:OnEnterWorld()
         if C_Timer and C_Timer.After then C_Timer.After(60, Tick) end
     end
     if C_Timer and C_Timer.After then C_Timer.After(60, Tick) end
+    self:CheckInstance()
     if self.UI then self.UI:Init() end
 end
 
@@ -784,7 +883,8 @@ local ev = CreateFrame("Frame")
 GC.eventFrame = ev
 local QUEST_EVENTS = { QUEST_COMPLETE = true, QUEST_FINISHED = true, QUEST_TURNED_IN = true }
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
-    "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN", "ZONE_CHANGED_NEW_AREA" }) do
+    "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_TURNED_IN", "ZONE_CHANGED_NEW_AREA",
+    "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "CHAT_MSG_SYSTEM" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 for e in pairs(BUSY_ON) do pcall(ev.RegisterEvent, ev, e) end
@@ -799,6 +899,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         if GC.started then
             GC:ClearBusy() -- a loading screen closes every window, even when its closing event got lost
             GC:MarkZone(GC:Tracker("watch"))
+            GC:CheckInstance()
         else
             GC:OnEnterWorld()
         end
@@ -813,6 +914,15 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         local t = GC:Tracker("watch")
         if t and t.since then GC:MarkZone(t) end
+        GC:CheckInstance()
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        GC:OnUnitSeen("target")
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        GC:OnUnitSeen("mouseover")
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        if type(arg1) == "string" then GC:OnUnitSeen(arg1) end
+    elseif event == "CHAT_MSG_SYSTEM" then
+        GC:OnSystemMessage(arg1)
     elseif QUEST_EVENTS[event] then
         GC:OnQuest(event)
     elseif event == "PLAYER_LOGOUT" then

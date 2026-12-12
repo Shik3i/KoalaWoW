@@ -11,7 +11,7 @@ GC.UI = UI
 
 local floor, cos, sin, pi, format = math.floor, math.cos, math.sin, math.pi, string.format
 local WIDTH, ROW, MAX_ROWS = 280, 14, 12
-local MIN_W, MAX_W, MAX_H = 230, 520, 900
+local MIN_W, MAX_W, MAX_H = 260, 520, 900
 local HEAD, HEAD_SHORT = 92, 72 -- with and without the status line
 local GOAL_H = 22
 local CHART_HEIGHT = 104
@@ -120,15 +120,15 @@ function UI:PlaceButtons(list)
 end
 
 function UI:Which()
-    return GC.db.view == "WATCH" and "watch" or "session"
+    return GC:ViewTracker()
 end
 
 function UI:IsHistory()
     return GC.db.view == "HISTORY"
 end
 
-local TAB_TEXT = { SESSION = "TAB_SESSION", WATCH = "TAB_WATCH", HISTORY = "TAB_HISTORY" }
-local TAB_TT = { SESSION = "TT_SESSION", WATCH = "TT_WATCH" }
+local TAB_TEXT = { SESSION = "TAB_SESSION", WATCH = "TAB_WATCH", INSTANCE = "TAB_INSTANCE", HISTORY = "TAB_HISTORY" }
+local TAB_TT = { SESSION = "TT_SESSION", WATCH = "TT_WATCH", INSTANCE = "TT_INSTANCE" }
 
 local function BuildTab(parent, view)
     local tab = FlatButton(parent, 74, 18, function()
@@ -220,8 +220,9 @@ function UI:Build()
 
     self.tabSession = BuildTab(f, "SESSION")
     self.tabWatch = BuildTab(f, "WATCH")
+    self.tabInstance = BuildTab(f, "INSTANCE")
     self.tabHistory = BuildTab(f, "HISTORY")
-    self.tabs = { self.tabSession, self.tabWatch, self.tabHistory }
+    self.tabs = { self.tabSession, self.tabWatch, self.tabInstance, self.tabHistory }
 
     local close = FlatButton(f, 18, 18, function() UI:SetShown(false) end)
     close:SetPoint("TOPRIGHT", -6, -6)
@@ -362,7 +363,7 @@ function UI:Layout(w)
     self.leftW = inner - self.eachW - self.totalW - 8
     self.inner = inner
     -- three tabs and the close button share the top line
-    local tw = math.min(74, floor((w - 56) / 3))
+    local tw = math.min(74, floor((w - 56) / #self.tabs) - 2)
     for i, tab in ipairs(self.tabs) do
         tab:SetWidth(tw)
         tab:ClearAllPoints()
@@ -551,18 +552,25 @@ function UI:OnReset()
     if self:IsHistory() then
         GC:ClearHistory()
         GC:Print(GC:L("HIST_CLEARED"))
-    elseif self:Which() == "watch" then
-        local e = GC:ResetWatch()
-        if e then
-            GC:Print(GC:L("RUN_SAVED", GC:Money(e.total), GC:Duration(e.secs), GC:Money(e.perHour), e.zone))
-        else
-            GC:Print(GC:L("RUN_TOO_SHORT"))
-        end
+    elseif self:Which() ~= "session" then
+        UI.FinishRun(self:Which())
     else
         GC:ResetSession()
         GC:Print(GC:L("SESSION_RESET_DONE"))
     end
     return true
+end
+
+-- finishes the stopwatch or the instance run and says so; inside an instance a new run begins at once
+function UI.FinishRun(which)
+    local e = GC:FinishRun(which)
+    if e then
+        GC:Print(GC:L("RUN_SAVED", GC:Money(e.total), GC:Duration(e.secs), GC:Money(e.perHour), e.zone))
+    else
+        GC:Print(GC:L("RUN_TOO_SHORT"))
+    end
+    if which == "instance" then GC:CheckInstance() end
+    return e
 end
 
 -- the parts of the chart: money, junk, the most valuable items, the rest; whole percent that add up to 100
@@ -735,20 +743,34 @@ function UI:RenderHead(r, which, history)
         -- the rate and the total on one line; below a minute a rate says nothing
         self.rate:SetText(Hex(ACCENT) .. GC:L("PER_HOUR", r.elapsed >= 60 and GC:Money(r.perHour) or "-") .. "|r"
             .. GREY .. "  ·  |r" .. GC:Money(r.total))
-        -- the status line: the time only for the stopwatch (a session's time is just how long you are online)
+        -- the status line: the time only for the stopwatch and an instance run (a session's time is just how long
+        -- you are online)
         local t = GC:Tracker(which)
         local parts = {}
         if which == "watch" then
             parts[1] = GC:Duration(r.elapsed)
             if t and not t.since then parts[#parts + 1] = GREY .. GC:L("PAUSED") .. "|r" end
             if t and GC:IsIdle(t) then parts[#parts + 1] = GREY .. GC:L("IDLE") .. "|r" end
+        elseif which == "instance" then
+            if t then
+                parts[1] = tostring(t.name) .. GREY .. "  ·  |r" .. GC:Duration(r.elapsed)
+                if not t.since then parts[#parts + 1] = GREY .. GC:L("INST_OUTSIDE") .. "|r" end
+            else
+                parts[1] = GREY .. GC:L("INST_NONE") .. "|r"
+            end
         end
         if GC:IsBusy() then parts[#parts + 1] = "|cfff59e0b" .. GC:L("BUSY_SHORT") .. "|r" end
         sub = table.concat(parts, "  ")
         self.startBtn:SetText((which == "watch" and t and t.since) and GC:L("BTN_PAUSE") or GC:L("BTN_START"))
-        self.resetBtn:SetText(armed and sure or (which == "watch" and GC:L("BTN_FINISH") or GC:L("BTN_RESET")))
+        self.resetBtn:SetText(armed and sure or (which == "session" and GC:L("BTN_RESET") or GC:L("BTN_FINISH")))
         self.detailsBtn:SetText(GC.db.expanded and GC:L("BTN_LESS") or GC:L("BTN_DETAILS"))
-        buttons = which == "watch" and { self.startBtn, self.resetBtn, self.detailsBtn } or { self.resetBtn, self.detailsBtn }
+        if which == "watch" then
+            buttons = { self.startBtn, self.resetBtn, self.detailsBtn }
+        elseif which == "instance" and not t then
+            buttons = {}
+        else
+            buttons = { self.resetBtn, self.detailsBtn }
+        end
     end
     self.sub:SetText(sub)
     if sub ~= "" then self.sub:Show() else self.sub:Hide() end
@@ -905,17 +927,16 @@ local function Slash(msg)
     elseif cmd == "pause" or cmd == "stop" then
         GC:PauseWatch()
     elseif cmd == "reset" then
-        if UI:Which() == "watch" and not UI:IsHistory() then
-            local e = GC:ResetWatch()
-            GC:Print(e and GC:L("RUN_SAVED", GC:Money(e.total), GC:Duration(e.secs), GC:Money(e.perHour), e.zone) or GC:L("RUN_TOO_SHORT"))
+        if UI:Which() ~= "session" and not UI:IsHistory() then
+            UI.FinishRun(UI:Which())
         else
             GC:ResetSession()
             GC:Print(GC:L("SESSION_RESET_DONE"))
         end
     elseif cmd == "details" then
         UI:ToggleDetails()
-    elseif cmd == "session" or cmd == "watch" or cmd == "history" then
-        GC.db.view = cmd == "watch" and "WATCH" or cmd == "history" and "HISTORY" or "SESSION"
+    elseif cmd == "session" or cmd == "watch" or cmd == "instance" or cmd == "history" then
+        GC.db.view = string.upper(cmd)
         UI:SetShown(true)
     elseif cmd == "goal" then
         local low = string.lower(arg or "")
