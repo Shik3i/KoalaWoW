@@ -3,7 +3,7 @@
 ## Title-deDE: |cff38bdf8Shut the Clam Up!|r — Klappe zu, Muschel tot!
 ## Notes: ToS-compliant automatic clam shucker, bag unclogger, pearl tracker & pun generator for WoW: Forever.
 ## Notes-deDE: ToS-konformer Auto-Muschel-Knacker, Rucksack-Entstopfer, Perlen-Tracker & Flachwitz-Generator für WoW: Forever.
-## Author: ForeverAHProfit Team
+## Author: KoalaWoW Team
 ## Version: 1.0.0
 ## SavedVariables: ShutTheClamUpDB
 

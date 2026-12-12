@@ -90,19 +90,6 @@ function Addon:Print(msg)
     end
 end
 
-function Addon:FormatCopper(copper)
-    local value = floor((tonumber(copper) or 0) + 0.5)
-    local g = floor(value / 10000)
-    local s = floor((value % 10000) / 100)
-    local c = value % 100
-    if g > 0 then
-        return format("%dg %02ds %02dc", g, s, c)
-    elseif s > 0 then
-        return format("%ds %02dc", s, c)
-    end
-    return format("%dc", c)
-end
-
 function Addon:GetItemIDFromLink(itemLink)
     if not itemLink then
         return nil
@@ -396,11 +383,7 @@ function AutoClam:OnLootReady()
             end
 
             if cfg.announcePearls then
-                -- Optional synergy with ForeverAHProfit if also installed
-                local ahEntry = ForeverAHProfitDB and ForeverAHProfitDB.items and ForeverAHProfitDB.items[itemID]
-                local priceNote = (ahEntry and ahEntry.minBuyout and ahEntry.minBuyout > 0)
-                    and (" | AH: " .. Addon:FormatCopper(ahEntry.minBuyout))
-                    or ""
+                local priceNote = ""
                 local quip = cfg.punMode and Addon:GetRandomPun("PEARL")
                 if quip then
                     priceNote = priceNote .. " — |cff94a3b8" .. quip .. "|r"
