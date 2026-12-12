@@ -26,14 +26,22 @@ end
 
 local dialog
 
-local function Answer(yield)
+-- who shows the item rolls: yield = true hands them to FlareUI. Used by the question, /fr owner and nothing else
+-- (the checkbox in the settings writes the same option).
+local function SetOwner(yield)
     local cfg = Addon:GetConfig()
-    cfg.yieldRollsToFlareUI = yield
+    cfg.yieldRollsToFlareUI = yield and true or false
     cfg.flareUIAsked = true
-    if dialog then dialog:Hide() end
     Addon:ApplyBlizzardRollFrameVisibility()
     if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
     if Addon.RollStageUI and Addon.RollStageUI.RefreshCards then Addon.RollStageUI:RefreshCards() end
+end
+
+local function Answer(yield)
+    if dialog then dialog:Hide() end
+    SetOwner(yield)
+    -- whoever hands the rolls to FlareUI must find the way back
+    if yield then Addon:Print(Addon:L("FLARE_BACK_HINT")) end
 end
 
 local function BuildDialog()
@@ -83,4 +91,29 @@ end
 
 function Addon:GetRollOwnerName()
     return self:ItemCardsSuppressed() and "FlareUI" or "ForeverRoll"
+end
+
+-- /fr owner [forever | flare | ask]: the state, the switch and the question once more
+function Addon:HandleOwnerSlash(arg)
+    arg = string.lower(arg or "")
+    if arg == "forever" or arg == "foreverroll" or arg == "own" then
+        if dialog then dialog:Hide() end
+        SetOwner(false)
+        self:Print(self:L("OWNER_SET_FOREVER"))
+    elseif arg == "flare" or arg == "flareui" then
+        if dialog then dialog:Hide() end
+        SetOwner(true)
+        self:Print(self:L("OWNER_SET_FLARE"))
+        if not self:IsFlareUILootRollsActive() then self:Print(self:L("OWNER_FLARE_INACTIVE")) end
+    elseif arg == "ask" then
+        local cfg = self:GetConfig()
+        local was = cfg.flareUIAsked
+        cfg.flareUIAsked = false
+        if not self:MaybeAskRollOwner() then
+            cfg.flareUIAsked = was -- nobody to ask: nothing changes
+            self:Print(self:L("OWNER_ASK_NONE"))
+        end
+    else
+        self:Print(self:L("OWNER_STATUS", self:GetRollOwnerName()))
+    end
 end

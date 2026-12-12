@@ -249,9 +249,39 @@ local function ShowItemTooltip(card, owner)
     GameTooltip:Show()
 end
 
+-- Moving the stage from a card (package 6a): Alt anywhere on the card, without Alt only from the header strip or the
+-- border of the card. Buttons take the mouse themselves, so a drag never starts on one and a click without movement
+-- stays a click (no OnDragStart comes without movement). A locked stage does not move at all.
+local DRAG_HEADER_H, DRAG_EDGE, DRAG_CLICK_GRACE = 32, 6, 0.2
+local downCard, downX, downY -- where the left button went down on a card
+
+local function CardMouseDown(self, button)
+    if button == "LeftButton" and GetCursorPosition then
+        downCard = self
+        downX, downY = GetCursorPosition()
+    end
+end
+
+local function LineMouseDown(self, button) CardMouseDown(self.card, button) end
+
+local function InDragZone(card)
+    if not GetCursorPosition or not card.GetTop then return false end
+    local cx, cy
+    if downCard == card and downX then cx, cy = downX, downY else cx, cy = GetCursorPosition() end
+    local es = card:GetEffectiveScale()
+    local top, bottom, left, right = card:GetTop(), card:GetBottom(), card:GetLeft(), card:GetRight()
+    if not cx or not es or es <= 0 or not top or not bottom or not left or not right then return false end
+    cx, cy = cx / es, cy / es
+    if cx < left or cx > right or cy > top or cy < bottom then return false end
+    return (top - cy) <= DRAG_HEADER_H or (cx - left) <= DRAG_EDGE or (right - cx) <= DRAG_EDGE or (cy - bottom) <= DRAG_EDGE
+end
+
 local function StartStageDrag(card)
     local anchor = RollStageUI.anchor
-    if anchor and IsAltKeyDown and IsAltKeyDown() then
+    local ok = anchor and not Addon:GetConfig().stageLocked
+        and ((IsAltKeyDown and IsAltKeyDown()) or InDragZone(card))
+    downCard, downX, downY = nil, nil, nil
+    if ok then
         anchor.dragging = true
         anchor.dragCard = card
         anchor:StartMoving()
@@ -260,11 +290,18 @@ end
 
 local function StopStageDrag()
     local anchor = RollStageUI.anchor
+    downCard, downX, downY = nil, nil, nil
     if anchor and anchor.dragging then
         anchor.dragging, anchor.dragCard = nil, nil
         anchor:StopMovingOrSizing()
+        RollStageUI.dragEndedAt = GetTime()
         RollStageUI:SaveStagePosition()
     end
+end
+
+-- a click that ends a drag is no click (the client may still send the mouse-up to the card)
+local function JustDragged()
+    return RollStageUI.dragEndedAt ~= nil and GetTime() - RollStageUI.dragEndedAt < DRAG_CLICK_GRACE
 end
 
 -- Module-level handlers (no closure per frame)
@@ -292,7 +329,8 @@ end
 
 local function CardMouseUp(self, button)
     local s = self.session
-    if button ~= "LeftButton" or not s or Locked(self) then return end
+    downCard, downX, downY = nil, nil, nil
+    if button ~= "LeftButton" or not s or Locked(self) or JustDragged() then return end
     if s.minimized and not s.settled then
         RollStageUI:ExpandCard(s.id)
     elseif s.kind == "ITEM" and s.settled and IsShiftKeyDown and IsShiftKeyDown() then
@@ -341,6 +379,7 @@ local function CreateLineButtons(card)
         b:SetScript("OnEnter", LineEnter)
         b:SetScript("OnLeave", LineLeave)
         b:SetScript("OnMouseUp", LineMouseUp)
+        b:SetScript("OnMouseDown", LineMouseDown)
         if b.RegisterForDrag then
             b:RegisterForDrag("LeftButton")
             b:SetScript("OnDragStart", LineDragStart)
@@ -361,6 +400,7 @@ local function CreateCard(parent)
         card:SetScript("OnDragStart", StartStageDrag)
         card:SetScript("OnDragStop", StopStageDrag)
     end
+    card:SetScript("OnMouseDown", CardMouseDown)
 
     if card.SetBackdrop then
         card:SetBackdrop({
@@ -476,8 +516,16 @@ local function CreateCard(parent)
     titleBtn:SetScript("OnEvent", function(self)
         if self:IsMouseOver() then ShowItemTooltip(card, self) end
     end)
+    titleBtn.card = card
+    titleBtn:SetScript("OnMouseDown", LineMouseDown)
+    if titleBtn.RegisterForDrag then
+        titleBtn:RegisterForDrag("LeftButton")
+        titleBtn:SetScript("OnDragStart", LineDragStart)
+        titleBtn:SetScript("OnDragStop", LineDragStop)
+    end
     titleBtn:SetScript("OnClick", function()
         local s = card.session
+        if JustDragged() then return end
         if s and s.minimized and not s.settled then
             RollStageUI:ExpandCard(s.id)
         elseif s and s.itemLink and IsAltKeyDown and IsAltKeyDown() and s.kind == "ITEM" then
@@ -2060,6 +2108,27 @@ function RollStageUI:ToggleWish(session)
     end
 end
 
+-- the item roll owner changed (/fr owner, the question, the setting): open item rolls get their cards back, or the
+-- cards of item rolls leave when FlareUI takes over (cards of tests and of other kinds stay)
+function RollStageUI:RefreshCards()
+    if not self.anchor then return end
+    if Addon:ItemCardsSuppressed() then
+        for i = #self.activeCards, 1, -1 do
+            local s = self.activeCards[i].session
+            if s and s.kind == "ITEM" and not s.isSimulated then
+                self:DismissCard(s.id)
+            end
+        end
+    elseif Addon.RollEngine and Addon.RollEngine.activeItemRolls then
+        for _, s in pairs(Addon.RollEngine.activeItemRolls) do
+            if s.kind == "ITEM" and not s.settled and not s.noCard and not self:FindActiveCard(s.id) then
+                self:ShowCard(s)
+            end
+        end
+    end
+    self:ReflowCards()
+end
+
 function RollStageUI:UpdateCard(session, animateRollValue)
     if session.kind == "ITEM" and (Addon:ItemCardsSuppressed() or session.noCard) then
         return
@@ -2084,7 +2153,8 @@ function RollStageUI:IsMouseOnStage()
     local function over(frame)
         return frame and frame.IsMouseOver and frame:IsMouseOver() and frame:IsShown()
     end
-    if over(self.anchor) then
+    -- the bar only counts while it is visible and takes the mouse (an invisible bar must not hold the cards back)
+    if self.anchor and self.anchor:IsMouseEnabled() and over(self.anchor) then
         return true
     end
     for _, card in ipairs(self.activeCards) do
@@ -2163,6 +2233,7 @@ local COLUMN_GAP = 8
 -- them. A stack that does not fit the screen switches to slim rows and then to further columns.
 function RollStageUI:ReflowCards()
     if not self.anchor then return end
+    self:UpdateHandle() -- test cards on the stage show the bar
     local cfg = Addon:GetConfig()
     local up = (cfg.growDirection or "DOWN") == "UP"
     local gap = cfg.compactMode and 4 or 8
@@ -2454,6 +2525,7 @@ function RollStageUI:RefreshLocale()
     if self.anchor and self.anchor.label then
         self.anchor.label:SetText(Addon:L("STAGE_ANCHOR"))
     end
+    if self.doneBtn then self.doneBtn.text:SetText(Addon:L("BTN_DONE")) end
     for _, card in ipairs(self.activeCards) do
         if card.session then
             self:PopulateCard(card, card.session, nil)
@@ -2485,15 +2557,7 @@ function RollStageUI:ApplyLayout()
         self.anchor:SetPoint("CENTER", UIParent, "CENTER", 0 / scale, 140 / scale)
     end
 
-    if cfg.stageLocked then
-        self.anchor:EnableMouse(false)
-        self.anchor.bg:Hide()
-        self.anchor.label:Hide()
-    else
-        self.anchor:EnableMouse(true)
-        self.anchor.bg:Show()
-        self.anchor.label:Show()
-    end
+    self:UpdateHandle()
 
     if self.passAllBtn then
         self.passAllBtn:ClearAllPoints()
@@ -2510,6 +2574,64 @@ function RollStageUI:ApplyLayout()
         end
     end
     self:ReflowCards()
+end
+
+-- The green bar is only there to be moved: visible and draggable while Edit Mode is open, after /fr move and
+-- while test cards are on the stage. In all other cases it is invisible and takes no mouse (the "pass all"
+-- button hangs on the anchor and does not depend on it). A locked stage never shows it.
+function RollStageUI:IsHandleWanted()
+    if Addon:GetConfig().stageLocked then return false end
+    if self.moveMode or (Addon.EditMode and Addon.EditMode:IsActive()) then return true end
+    for _, card in ipairs(self.activeCards) do
+        if card.session and card.session.isSimulated then return true end
+    end
+    return false
+end
+
+function RollStageUI:UpdateHandle()
+    local anchor = self.anchor
+    if not anchor then return end
+    if Addon:GetConfig().stageLocked then self.moveMode = false end
+    local show = self:IsHandleWanted()
+    if show then
+        anchor:EnableMouse(true)
+        anchor.bg:Show()
+        anchor.label:Show()
+    else
+        if anchor.barDragging then
+            anchor.barDragging = nil
+            anchor:StopMovingOrSizing()
+            self:SaveStagePosition()
+        end
+        anchor:EnableMouse(false)
+        anchor.bg:Hide()
+        anchor.label:Hide()
+    end
+    if self.doneBtn then
+        if self.moveMode then self.doneBtn:Show() else self.doneBtn:Hide() end
+    end
+end
+
+-- /fr move: the bar stays until the player says "Done", presses ESC or uses /fr move again
+function RollStageUI:SetMoveMode(on)
+    on = on and true or false
+    if self.moveMode == on then return end
+    if on and Addon:GetConfig().stageLocked then
+        Addon:Print(Addon:L("STAGE_MOVE_LOCKED"))
+        return
+    end
+    self.moveMode = on
+    self:UpdateHandle()
+    if Addon.PartyTracker then Addon.PartyTracker:RefreshAll() end -- the free own badge can be placed meanwhile
+    Addon:Print(Addon:L(on and "STAGE_MOVE_ON" or "STAGE_MOVE_OFF"))
+end
+
+function RollStageUI:ToggleMoveMode()
+    self:SetMoveMode(not self.moveMode)
+end
+
+local function StageEditModeChanged()
+    RollStageUI:UpdateHandle()
 end
 
 -- reads the anchor's place after the player moved it and stores it in UIParent units
@@ -2733,10 +2855,12 @@ function RollStageUI:Initialize()
 
     anchor:SetScript("OnDragStart", function(self)
         if not Addon:GetConfig().stageLocked then
+            self.barDragging = true
             self:StartMoving()
         end
     end)
     anchor:SetScript("OnDragStop", function(self)
+        self.barDragging = nil
         self:StopMovingOrSizing()
         RollStageUI:SaveStagePosition()
     end)
@@ -2775,7 +2899,38 @@ function RollStageUI:Initialize()
     self.passAllBtn = passAll
     anchor.passAllBtn = passAll
 
+    -- "Done" ends /fr move; the frame is in UISpecialFrames, so ESC ends it too
+    local done = CreateFrame("Button", "ForeverRollMoveDone", anchor, BACKDROP_TPL)
+    done:SetSize(56, 18)
+    done:SetPoint("RIGHT", anchor, "RIGHT", -2, 0)
+    done:SetFrameLevel((anchor:GetFrameLevel() or 1) + 5)
+    if done.SetBackdrop then
+        done:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Buttons\\WHITE8X8",
+            tile = false, edgeSize = 1,
+        })
+        done:SetBackdropColor(0.04, 0.2, 0.14, 0.95)
+        done:SetBackdropBorderColor(0.20, 0.84, 0.56, 0.9)
+    end
+    done.text = done:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    done.text:SetPoint("CENTER", done, "CENTER", 0, 0)
+    done.text:SetText(Addon:L("BTN_DONE"))
+    done:SetScript("OnClick", function()
+        RollStageUI:SetMoveMode(false)
+    end)
+    done:SetScript("OnHide", function()
+        RollStageUI:SetMoveMode(false)
+    end)
+    done:Hide()
+    self.doneBtn = done
+    if UISpecialFrames then tinsert(UISpecialFrames, "ForeverRollMoveDone") end
+
     self.anchor = anchor
     self:ApplyLayout()
     self:CreateMinimapButton()
+    if Addon.EditMode then
+        Addon.EditMode:OnChange(StageEditModeChanged)
+        Addon.EditMode:Watch()
+    end
 end

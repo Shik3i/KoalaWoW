@@ -533,6 +533,9 @@ function ConfigUI:Initialize()
     AddCheckbox(p1, 270, -142, "CFG_YIELD_FLAREUI", "yieldRollsToFlareUI", "CFG_YIELD_FLAREUI_TT", function()
         Addon:GetConfig().flareUIAsked = true
         Addon:ApplyBlizzardRollFrameVisibility()
+        if Addon.RollStageUI and Addon.RollStageUI.RefreshCards then Addon.RollStageUI:RefreshCards() end
+        -- whoever hands the rolls to FlareUI here must find the way back as well
+        if Addon:GetConfig().yieldRollsToFlareUI then Addon:Print(Addon:L("FLARE_BACK_HINT")) end
     end)
 
     AddCycleButton(p1, 0, -274, 380, "CFG_MIN_QUALITY", "minDirectLootQuality", { 0, 1, 2, 3, 4 }, function(v)
@@ -582,6 +585,7 @@ function ConfigUI:Initialize()
     local p3 = self.panels[3]
     AddHeader(p3, 0, 0, "SEC_POS")
     AddCheckbox(p3, 0, -22, "CFG_STAGE_LOCKED", "stageLocked", nil, applyStage)
+    AddActionButton(p3, 300, -22, 220, "BTN_MOVE_STAGE", function() if Addon.RollStageUI then Addon.RollStageUI:SetMoveMode(true) end end)
     AddCheckbox(p3, 0, -46, "CFG_MINIMAP_BTN", "minimapButtonEnabled", nil, function()
         if Addon.RollStageUI then Addon.RollStageUI:UpdateMinimapButton() end
     end)
@@ -604,7 +608,7 @@ function ConfigUI:Initialize()
 
     AddHeader(p3, 0, -234, "SEC_PARTY_COUNTERS")
     AddCheckbox(p3, 0, -256, "CFG_SHOW_PARTY_COUNTERS", "showPartyCounters", nil, refreshParty)
-    AddCheckbox(p3, 270, -256, "CFG_SHOW_PLAYER_COUNTER", "showPlayerCounter", nil, refreshParty)
+    AddCheckbox(p3, 270, -256, "CFG_SHOW_OWN_BALANCE", "showOwnBalance", "CFG_SHOW_OWN_BALANCE_TT", refreshParty)
     AddCycleButton(p3, 0, -286, 200, "CFG_PARTY_SIDE", "partyCounterSide", { "RIGHT", "LEFT" }, function(v)
         return Addon:L("SIDE_" .. tostring(v))
     end, refreshParty)
@@ -613,6 +617,8 @@ function ConfigUI:Initialize()
     end)
     AddSlider(p3, 0, -322, 240, "CFG_PARTY_OFFSET_X", "partyCounterOffsetX", -120, 120, 2, function(v) return tostring(v) .. "px" end, refreshParty)
     AddSlider(p3, 260, -322, 240, "CFG_PARTY_OFFSET_Y", "partyCounterOffsetY", -60, 60, 2, function(v) return tostring(v) .. "px" end, refreshParty)
+    AddCheckbox(p3, 0, -354, "CFG_RAID_TOOLTIP", "raidTooltip", "CFG_RAID_TOOLTIP_TT")
+    AddCheckbox(p3, 270, -354, "CFG_PARTY_TOOLTIP", "partyTooltip", "CFG_PARTY_TOOLTIP_TT")
 
     -- TAB 4: History & Profile
     local p4 = self.panels[4]
@@ -773,7 +779,7 @@ function ConfigUI:Initialize()
     local DEPS = {
         soundOnWin = "soundEnabled", soundOnCrit100 = "soundEnabled", soundOnFail1 = "soundEnabled", soundOwnOnly = "soundEnabled",
         soundNewRoll = "soundEnabled", soundWarn = "soundEnabled", soundChannel = "soundEnabled",
-        showPlayerCounter = "showPartyCounters", partyCounterSide = "showPartyCounters",
+        partyCounterSide = "showPartyCounters",
         partyCounterOffsetX = "showPartyCounters", partyCounterOffsetY = "showPartyCounters",
         deathrollTimeoutSec = "showDeathrolls", deathrollMinMax = "showDeathrolls", customRollWindow = "showCustomRolls",
         animDuration = "!reducedMotion", showDieSpin = "!reducedMotion",

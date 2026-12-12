@@ -53,12 +53,34 @@ end
 
 local SearchUnitFrame
 
+-- A frame is usable when it is shown, not faded out (some UI replacements hide the Blizzard frames by alpha), has a
+-- body worth hanging a badge on and lies on the screen.
+local function UsableFrame(f)
+    if type(f) ~= "table" or not f.IsVisible then return false end
+    local ok, vis = pcall(f.IsVisible, f)
+    if not ok or not vis then return false end
+    if f.GetAlpha then
+        local okA, a = pcall(f.GetAlpha, f)
+        if okA and type(a) == "number" and a <= 0.05 then return false end
+    end
+    if f.GetLeft and f.GetRight and f.GetTop and f.GetBottom and f.GetEffectiveScale and UIParent and UIParent.GetWidth then
+        local ok2, l, r, t, b = pcall(function() return f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom() end)
+        if ok2 and type(l) == "number" and type(r) == "number" and type(t) == "number" and type(b) == "number" then
+            local es = f:GetEffectiveScale() or 1
+            local ues = UIParent:GetEffectiveScale() or 1
+            local sw, sh = UIParent:GetWidth() * ues, UIParent:GetHeight() * ues
+            if r * es <= 0 or l * es >= sw or t * es <= 0 or b * es >= sh then return false end
+        end
+    end
+    return true
+end
+
 -- The frame found for a unit is kept; it is searched again only when it is gone or the roster changed
 -- (the search walks every click-cast frame, which must not happen for five units at every roll).
 local function FindUnitFrame(unit)
     local cache = PartyTracker.frameCache
     local f = cache[unit]
-    if f and f.IsVisible and f:IsVisible() then
+    if f and UsableFrame(f) then
         return f
     end
     f = SearchUnitFrame(unit)
@@ -66,73 +88,168 @@ local function FindUnitFrame(unit)
     return f
 end
 
+-- Unit frames of other UIs by their well-known names (the main player frame of ElvUI, Shadowed Unit Frames, oUF layouts)
+local PLAYER_FRAME_NAMES = { "ElvUF_Player", "SUFUnitplayer", "oUF_Player" }
+
+-- Universal fallback for FlareUI / ElvUI / Cell / Grid2 / oUF / VuhDo through the click-cast list. Their frames carry
+-- the unit as a field (fuiUnit, displayedUnit, unit) or as the "unit" attribute. The widest matching visible frame wins
+-- so that portraits and sub-buttons never override the main unit bar. Nothing here changes a foreign frame.
+local function SearchClickCast(unit)
+    if not _G.ClickCastFrames then return nil end
+    local bestFrame, bestWidth = nil, 0
+    for f, enabled in pairs(_G.ClickCastFrames) do
+        if enabled and UsableFrame(f) then
+            local fUnit = SafeRead(f.fuiUnit) or SafeRead(f.displayedUnit) or SafeRead(f.unit)
+            if not fUnit and f.GetAttribute then
+                local ok, attr = pcall(f.GetAttribute, f, "unit")
+                if ok then fUnit = SafeRead(attr) end
+            end
+            if fUnit == unit then
+                local okW, w = pcall(f.GetWidth, f)
+                local okH, h = pcall(f.GetHeight, f)
+                local fw = (okW and w) or 0
+                local fh = (okH and h) or 0
+                if fw >= 30 and fh >= 14 and fw > bestWidth then
+                    bestWidth = fw
+                    bestFrame = f
+                end
+            end
+        end
+    end
+    return bestFrame
+end
+
+local function SearchCompactParty(unit)
+    for i = 1, 5 do
+        local cf = _G["CompactPartyFrameMember" .. i]
+        if UsableFrame(cf) then
+            local cfUnit = SafeRead(cf.displayedUnit) or SafeRead(cf.unit)
+            if cfUnit == unit then
+                return cf
+            end
+        end
+    end
+    return nil
+end
+
 SearchUnitFrame = function(unit)
     if not _G then return nil end
 
     if unit == "player" then
-        if PlayerFrame and PlayerFrame.IsVisible and PlayerFrame:IsVisible() then
-            return PlayerFrame
+        -- Blizzard's PlayerFrame (both clients), then the known replacement UIs, then the click-cast list; the
+        -- compact party frame that shows the player comes last
+        if UsableFrame(_G.PlayerFrame) then
+            return _G.PlayerFrame
         end
+        for _, name in ipairs(PLAYER_FRAME_NAMES) do
+            local f = _G[name]
+            if UsableFrame(f) then return f end
+        end
+        return SearchClickCast(unit) or SearchCompactParty(unit)
     end
 
     local idx = string.match(unit, "^party(%d+)$")
     if idx then
         -- 1. Classic PartyMemberFrame1..4
         local classicFrame = _G["PartyMemberFrame" .. idx]
-        if classicFrame and classicFrame.IsVisible and classicFrame:IsVisible() then
+        if UsableFrame(classicFrame) then
             return classicFrame
         end
 
         -- 2. Modern Dragonflight/Retail/Forever PartyFrame.MemberFrame1..4
         if PartyFrame then
             local modernFrame = PartyFrame["MemberFrame" .. idx]
-            if modernFrame and modernFrame.IsVisible and modernFrame:IsVisible() then
+            if UsableFrame(modernFrame) then
                 return modernFrame
             end
         end
     end
 
-    -- 3. Raid-style party frames (CompactPartyFrameMember1..5)
-    for i = 1, 5 do
-        local cf = _G["CompactPartyFrameMember" .. i]
-        if cf and cf.IsVisible and cf:IsVisible() then
-            local cfUnit = cf.displayedUnit or cf.unit
-            if cfUnit == unit then
-                return cf
-            end
+    -- 3. Raid-style party frames (CompactPartyFrameMember1..5), 4. click-cast frames of replacement UIs
+    return SearchCompactParty(unit) or SearchClickCast(unit)
+end
+
+-- the lines of the badge tooltip (party members and the own balance share them)
+local function FillStatsTooltip(stats, emptyKey)
+    if not stats or (stats.totalChoices == 0 and stats.wins == 0 and stats.directLoot == 0) then
+        GameTooltip:AddLine(Addon:L(emptyKey), 0.75, 0.80, 0.88, true)
+        return
+    end
+    GameTooltip:AddLine(Addon:L("PARTY_TT_WINS", stats.wins), 0.20, 0.90, 0.52)
+    if stats.directLoot > 0 then
+        GameTooltip:AddLine(Addon:L("PARTY_TT_DIRECT", stats.directLoot), 0.75, 0.88, 0.96)
+    end
+    local tot = stats.totalChoices
+    if tot >= 5 then
+        GameTooltip:AddLine(
+            Addon:L(
+                "PARTY_TT_ROLLS",
+                stats.need, Pct(stats.need, tot),
+                stats.greed, Pct(stats.greed, tot),
+                stats.de, Pct(stats.de, tot),
+                stats.pass, Pct(stats.pass, tot)
+            ),
+            0.92, 0.94, 0.98, true
+        )
+    else
+        -- a handful of rolls say nothing in percent
+        GameTooltip:AddLine(Addon:L("PARTY_TT_ROLLS_FEW", stats.need, stats.greed, stats.de, stats.pass), 0.92, 0.94, 0.98, true)
+    end
+    if stats.rollCount > 0 then
+        GameTooltip:AddLine(Addon:L("PARTY_TT_AVG", stats.rollSum / stats.rollCount), 0.55, 0.82, 0.98)
+    end
+end
+
+local function BadgeEnter(self)
+    if not GameTooltip or not GameTooltip.SetOwner then return end
+    local name = Addon:GetUnitNameSafe(self.unit)
+    if not name then return end
+    local clean = Addon:StripRealm(name)
+    local key = Addon:NormalizePlayerKey(name)
+    local classFile = Addon:GetUnitClassFile(self.unit)
+    local stats = PartyTracker.members[key]
+    local own = self.unit == "player"
+
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(Addon:FormatPlayerName(clean, classFile) .. " - " .. Addon:L(own and "OWN_TT_TITLE" or "PARTY_TT_TITLE"), 0.20, 0.84, 0.56)
+    FillStatsTooltip(stats, own and "OWN_NO_ROLLS" or "PARTY_NO_ROLLS")
+    if own then
+        GameTooltip:AddLine(Addon:L("OWN_TT_CLICK"), 0.58, 0.64, 0.72, true)
+        if self.movable then
+            GameTooltip:AddLine(Addon:L("OWN_TT_DRAG"), 0.98, 0.75, 0.14, true)
         end
     end
+    GameTooltip:Show()
+end
 
-    -- 4. Universal fallback for FlareUI / ElvUI / Cell / Grid2 / oUF / VuhDo via ClickCastFrames
-    -- Pick the widest matching visible frame so portraits/sub-buttons never override the main unit bar
-    if _G.ClickCastFrames then
-        local bestFrame = nil
-        local bestWidth = 0
-        for f, enabled in pairs(_G.ClickCastFrames) do
-            if enabled and type(f) == "table" and f.IsVisible and f:IsVisible() then
-                local fUnit = SafeRead(f.fuiUnit) or SafeRead(f.displayedUnit) or SafeRead(f.unit)
-                if not fUnit and f.GetAttribute then
-                    local ok, attr = pcall(f.GetAttribute, f, "unit")
-                    if ok then fUnit = SafeRead(attr) end
-                end
-                if fUnit == unit then
-                    local okW, w = pcall(f.GetWidth, f)
-                    local okH, h = pcall(f.GetHeight, f)
-                    local fw = (okW and w) or 0
-                    local fh = (okH and h) or 0
-                    if fw >= 30 and fh >= 14 and fw > bestWidth then
-                        bestWidth = fw
-                        bestFrame = f
-                    end
-                end
-            end
-        end
-        if bestFrame then
-            return bestFrame
-        end
+local function BadgeLeave()
+    if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+end
+
+-- own badge: a click opens the history (not right after a drag of the free badge)
+local function BadgeMouseUp(self, button)
+    if self.unit ~= "player" or button ~= "LeftButton" then return end
+    if self.dragEndedAt and GetTime and GetTime() - self.dragEndedAt < 0.2 then return end
+    if Addon.HistoryUI and Addon.HistoryUI.Toggle then Addon.HistoryUI:Toggle() end
+end
+
+-- the free own badge (no unit frame found) can be moved while Edit Mode or /fr move is on
+local function BadgeDragStart(self)
+    if self.movable then
+        self.moving = true
+        self:StartMoving()
     end
+end
 
-    return nil
+local function BadgeDragStop(self)
+    if not self.moving then return end
+    self.moving = nil
+    self:StopMovingOrSizing()
+    self.dragEndedAt = GetTime and GetTime() or 0
+    local point, _, relPoint, x, y = self:GetPoint(1)
+    if point then
+        Addon:GetConfig().ownBalancePoint = { point = point, relPoint = relPoint or point, x = x or 0, y = y or 0 }
+    end
 end
 
 local function CreateBadge(unit)
@@ -155,50 +272,16 @@ local function CreateBadge(unit)
     text:SetJustifyH("CENTER")
     badge.text = text
 
-    badge:SetScript("OnEnter", function(self)
-        if not GameTooltip or not GameTooltip.SetOwner then return end
-        local name = Addon:GetUnitNameSafe(self.unit)
-        if not name then return end
-        local clean = Addon:StripRealm(name)
-        local key = Addon:NormalizePlayerKey(name)
-        local classFile = Addon:GetUnitClassFile(self.unit)
-        local stats = PartyTracker.members[key]
-
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(Addon:FormatPlayerName(clean, classFile) .. " - " .. Addon:L("PARTY_TT_TITLE"), 0.20, 0.84, 0.56)
-
-        if not stats or (stats.totalChoices == 0 and stats.wins == 0 and stats.directLoot == 0) then
-            GameTooltip:AddLine(Addon:L("PARTY_NO_ROLLS"), 0.75, 0.80, 0.88, true)
-        else
-            GameTooltip:AddLine(Addon:L("PARTY_TT_WINS", stats.wins), 0.20, 0.90, 0.52)
-            if stats.directLoot > 0 then
-                GameTooltip:AddLine(Addon:L("PARTY_TT_DIRECT", stats.directLoot), 0.75, 0.88, 0.96)
-            end
-            local tot = stats.totalChoices
-            if tot >= 5 then
-                GameTooltip:AddLine(
-                    Addon:L(
-                        "PARTY_TT_ROLLS",
-                        stats.need, Pct(stats.need, tot),
-                        stats.greed, Pct(stats.greed, tot),
-                        stats.de, Pct(stats.de, tot),
-                        stats.pass, Pct(stats.pass, tot)
-                    ),
-                    0.92, 0.94, 0.98, true
-                )
-            else
-                -- a handful of rolls say nothing in percent
-                GameTooltip:AddLine(Addon:L("PARTY_TT_ROLLS_FEW", stats.need, stats.greed, stats.de, stats.pass), 0.92, 0.94, 0.98, true)
-            end
-            if stats.rollCount > 0 then
-                GameTooltip:AddLine(Addon:L("PARTY_TT_AVG", stats.rollSum / stats.rollCount), 0.55, 0.82, 0.98)
-            end
-        end
-        GameTooltip:Show()
-    end)
-    badge:SetScript("OnLeave", function()
-        if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
-    end)
+    badge:SetScript("OnEnter", BadgeEnter)
+    badge:SetScript("OnLeave", BadgeLeave)
+    if unit == "player" then
+        badge:SetMovable(true)
+        badge:SetClampedToScreen(true)
+        badge:RegisterForDrag("LeftButton")
+        badge:SetScript("OnDragStart", BadgeDragStart)
+        badge:SetScript("OnDragStop", BadgeDragStop)
+        badge:SetScript("OnMouseUp", BadgeMouseUp)
+    end
 
     badge:Hide()
     return badge
@@ -218,11 +301,18 @@ local function CurrentRosterKeys()
     return keys
 end
 
--- counters live in ForeverRollDB.partySession so a /reload keeps them
+-- Counters live in ForeverRollDB.partySession so a /reload keeps them. The session is the one of the last group: it
+-- starts when a new group is joined (and after /fr resetparty) and goes on being shown after the group is left, also
+-- alone, so the own balance of the last dungeon stays readable. After a /reload or a relog it is taken up again when it
+-- is younger than RESTORE_MAX_AGE (the clock runs from the last roster event); an older one is dropped.
 function PartyTracker:StartSession()
     Addon:EnsureDB()
     ForeverRollDB.partySession = { members = {}, roster = {}, savedAt = time and time() or 0 }
     self.members = ForeverRollDB.partySession.members
+end
+
+local function OnEditModeChanged()
+    PartyTracker:RefreshAll()
 end
 
 function PartyTracker:Initialize()
@@ -240,6 +330,10 @@ function PartyTracker:Initialize()
     for _, unit in ipairs(TRACKED_UNITS) do
         self.badges[unit] = CreateBadge(unit)
     end
+    if Addon.EditMode then
+        Addon.EditMode:OnChange(OnEditModeChanged)
+    end
+    self:HookUnitTooltip()
     self:OnGroupRosterUpdate()
 end
 
@@ -258,6 +352,17 @@ function PartyTracker:OnGroupRosterUpdate()
 
     if not inGroup then
         self.wasInGroup = false
+        -- first look after the start and not in a group: the saved session goes on (the saved roster is kept, so a
+        -- group that turns out to be the same one later still matches)
+        local saved = self.restorable
+        if saved and not self.soloRestored then
+            self.soloRestored = true
+            ForeverRollDB.partySession = saved
+            self.members = saved.members
+        end
+        if ForeverRollDB.partySession then
+            ForeverRollDB.partySession.savedAt = time and time() or 0
+        end
         self:RefreshAll()
         return
     end
@@ -385,9 +490,53 @@ function PartyTracker:BadgeLabel(stats, style)
     return format("%s |cff34d399%d|r |cff94a3b8·|r %s", BADGE_ICON, stats.wins, Addon:L("BADGE_ROLLS", stats.totalChoices))
 end
 
+-- size, colours and text of a badge
+local function StyleBadge(badge, cfg, stats)
+    badge.text:SetText(PartyTracker:BadgeLabel(stats, cfg.badgeStyle))
+    local textW = badge.text.GetStringWidth and badge.text:GetStringWidth() or 96
+    badge:SetSize(max(44, floor(textW + 12)), 18)
+
+    local theme = Addon:GetTheme()
+    if badge.SetBackdropColor then
+        badge:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.92)
+        badge:SetBackdropBorderColor(theme.border[1], theme.border[2], theme.border[3], 0.90)
+    end
+end
+
+-- Hangs the badge next to a unit frame with SetPoint only (no SetParent, nothing on the foreign frame). A frame that
+-- refuses the anchor (protected, dependent) is skipped: the badge hides instead of standing in the wrong place.
+local function PlaceBesideFrame(badge, targetFrame, cfg)
+    local ox = cfg.partyCounterOffsetX or 6
+    local oy = cfg.partyCounterOffsetY or 0
+    if targetFrame.GetFrameStrata then
+        local ok, strata = pcall(targetFrame.GetFrameStrata, targetFrame)
+        badge:SetFrameStrata(ok and strata or "MEDIUM")
+    end
+    if targetFrame.GetFrameLevel then
+        local ok, level = pcall(targetFrame.GetFrameLevel, targetFrame)
+        badge:SetFrameLevel(((ok and level) or 5) + 10)
+    end
+    badge:ClearAllPoints()
+    local ok
+    if cfg.partyCounterSide == "LEFT" then
+        ok = pcall(badge.SetPoint, badge, "RIGHT", targetFrame, "LEFT", -ox, oy)
+    else
+        ok = pcall(badge.SetPoint, badge, "LEFT", targetFrame, "RIGHT", ox, oy)
+    end
+    return ok
+end
+
+local function Positioning()
+    return (Addon.EditMode and Addon.EditMode:IsActive())
+        or (Addon.RollStageUI and Addon.RollStageUI.moveMode) or false
+end
+
 function PartyTracker:UpdateBadge(unit)
     local badge = self.badges[unit]
     if not badge then return end
+    if unit == "player" then
+        return self:UpdateOwnBadge(badge)
+    end
 
     local cfg = Addon:GetConfig()
     if not cfg.enabled or not cfg.showPartyCounters then
@@ -398,11 +547,6 @@ function PartyTracker:UpdateBadge(unit)
     local numMembers = GetNumGroupMembers and GetNumGroupMembers() or 0
     local inRaid = IsInRaid and IsInRaid() or false
     if numMembers <= 0 or inRaid then
-        badge:Hide()
-        return
-    end
-
-    if unit == "player" and not cfg.showPlayerCounter then
         badge:Hide()
         return
     end
@@ -424,36 +568,113 @@ function PartyTracker:UpdateBadge(unit)
         return
     end
     local key = Addon:NormalizePlayerKey(name)
-    local stats = self.members[key]
-
-    local label = self:BadgeLabel(stats, cfg.badgeStyle)
-
-    badge.text:SetText(label)
-    local textW = badge.text.GetStringWidth and badge.text:GetStringWidth() or 96
-    badge:SetSize(max(44, floor(textW + 12)), 18)
-
-    local theme = Addon:GetTheme()
-    if badge.SetBackdropColor then
-        badge:SetBackdropColor(theme.bg[1], theme.bg[2], theme.bg[3], cfg.alpha or 0.92)
-        badge:SetBackdropBorderColor(theme.border[1], theme.border[2], theme.border[3], 0.90)
-    end
-
-    local ox = cfg.partyCounterOffsetX or 6
-    local oy = cfg.partyCounterOffsetY or 0
-    if targetFrame.GetFrameStrata then
-        badge:SetFrameStrata(targetFrame:GetFrameStrata() or "MEDIUM")
-    end
-    if targetFrame.GetFrameLevel then
-        badge:SetFrameLevel((targetFrame:GetFrameLevel() or 5) + 10)
-    end
-    badge:ClearAllPoints()
-    if cfg.partyCounterSide == "LEFT" then
-        badge:SetPoint("RIGHT", targetFrame, "LEFT", -ox, oy)
+    StyleBadge(badge, cfg, self.members[key])
+    if PlaceBesideFrame(badge, targetFrame, cfg) then
+        badge:Show()
     else
-        badge:SetPoint("LEFT", targetFrame, "RIGHT", ox, oy)
+        badge:Hide()
+    end
+end
+
+-- Own session balance (own option, on by default): next to the own unit frame, alone, in a party and in a raid.
+-- Without any unit frame to hang on (a UI that none of the searches knows) the badge is a small free plaque: it stands
+-- where the player put it in Edit Mode or after /fr move and is hidden as long as it was never placed.
+function PartyTracker:UpdateOwnBadge(badge)
+    local cfg = Addon:GetConfig()
+    badge.movable = false
+    if not cfg.enabled or not cfg.showOwnBalance then
+        badge:Hide()
+        return
+    end
+    local name = Addon:GetUnitNameSafe("player")
+    if not name then
+        badge:Hide()
+        return
+    end
+    StyleBadge(badge, cfg, self.members[Addon:NormalizePlayerKey(name)])
+
+    local targetFrame = FindUnitFrame("player")
+    if targetFrame then
+        if PlaceBesideFrame(badge, targetFrame, cfg) then
+            badge:Show()
+        else
+            badge:Hide()
+        end
+        return
     end
 
-    badge:Show()
+    local pt = cfg.ownBalancePoint
+    local positioning = Positioning()
+    if type(pt) ~= "table" and not positioning then
+        badge:Hide()
+        return
+    end
+    badge:SetFrameStrata("MEDIUM")
+    badge:ClearAllPoints()
+    local ok
+    if type(pt) == "table" and pt.point then
+        ok = pcall(badge.SetPoint, badge, pt.point, UIParent, pt.relPoint or pt.point, pt.x or 0, pt.y or 0)
+    else
+        ok = pcall(badge.SetPoint, badge, "CENTER", UIParent, "CENTER", 0, -160)
+    end
+    badge.movable = positioning
+    if ok then badge:Show() else badge:Hide() end
+end
+
+-- keys that make "is this unit in my group" true without asking the client about a secret value
+local function InMyGroup(unit)
+    if type(unit) ~= "string" then return false end
+    if unit == "player" or unit:find("^party%d+$") or unit:find("^raid%d+$") then return true end
+    if UnitInRaid and IsInRaid and IsInRaid() then
+        local ok, idx = pcall(UnitInRaid, unit)
+        return ok and SafeRead(idx) ~= nil and SafeRead(idx) ~= false
+    end
+    if UnitInParty then
+        local ok, inParty = pcall(UnitInParty, unit)
+        return ok and SafeRead(inParty) == true
+    end
+    return false
+end
+
+-- "ForeverRoll: <counter>" in the unit tooltip of a group member (the plaques do not exist in a raid). Only with a
+-- counter, only for members of the own group, raid and party by their own option.
+function PartyTracker:AddUnitTooltipLine(tooltip)
+    if tooltip ~= GameTooltip or not tooltip.GetUnit or not tooltip.AddLine then return end
+    local cfg = Addon:GetConfig()
+    if not cfg.enabled then return end
+    local numMembers = GetNumGroupMembers and GetNumGroupMembers() or 0
+    if numMembers <= 0 then return end
+    local inRaid = IsInRaid and IsInRaid() or false
+    if inRaid and not cfg.raidTooltip then return end
+    if not inRaid and not cfg.partyTooltip then return end
+
+    local okU, _, unit = pcall(tooltip.GetUnit, tooltip)
+    unit = okU and SafeRead(unit) or nil
+    if not InMyGroup(unit) then return end
+    local name = Addon:GetUnitNameSafe(unit)
+    if not name then return end
+    local stats = self.members[Addon:NormalizePlayerKey(name)]
+    if not stats or (stats.totalChoices == 0 and stats.wins == 0) then return end
+    tooltip:AddLine(Addon:L("RAID_TT_LINE", self:BadgeLabel(stats, cfg.badgeStyle)), 0.92, 0.94, 0.98)
+end
+
+local function OnUnitTooltip(tooltip)
+    pcall(PartyTracker.AddUnitTooltipLine, PartyTracker, tooltip)
+end
+
+-- one hook for the lifetime of the addon. Both clients ship TooltipDataProcessor (Blizzard_SharedXMLGame/Tooltip/
+-- TooltipDataHandler.lua) and Blizzard itself adds its unit rules with it; the script OnTooltipSetUnit (Era's
+-- GameTooltip.xml) is only the fallback when the processor is missing, never both (the line would stand twice).
+function PartyTracker:HookUnitTooltip()
+    if self.tooltipHooked then return end
+    local TDP = _G.TooltipDataProcessor
+    local unitType = _G.Enum and _G.Enum.TooltipDataType and _G.Enum.TooltipDataType.Unit
+    if TDP and TDP.AddTooltipPostCall and unitType ~= nil then
+        self.tooltipHooked = pcall(TDP.AddTooltipPostCall, unitType, OnUnitTooltip) and "PROCESSOR" or nil
+    end
+    if not self.tooltipHooked and GameTooltip and GameTooltip.HookScript then
+        self.tooltipHooked = pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetUnit", OnUnitTooltip) and "SCRIPT" or nil
+    end
 end
 
 function PartyTracker:RefreshAll()

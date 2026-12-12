@@ -1386,6 +1386,9 @@ if eventFrame then
             if Addon.RollStageUI then Addon.RollStageUI:Initialize() end
             -- D7: the options and the history window are built when they are opened for the first time
             if Addon.LootSource then Addon.LootSource:Initialize() end
+        elseif event == "ADDON_LOADED" then
+            -- 6a: Blizzard's Edit Mode may come after ours; its open/close is only observed
+            if arg1 == "Blizzard_EditMode" and Addon.EditMode then Addon.EditMode:Watch() end
         elseif event == "PLAYER_LOGIN" then
             Addon:RebuildRosterIndex()
             Addon:MigrateDB()
@@ -1397,6 +1400,7 @@ if eventFrame then
             if Addon.PartyTracker then Addon.PartyTracker:OnGroupRosterUpdate() end
             if Addon.Notes then Addon.Notes:OnRosterUpdate() end
             if Addon.RollStageUI then Addon.RollStageUI:SetCombatState(nil) end
+            if Addon.EditMode then Addon.EditMode:Watch() end
             RollEngine:RecoverOpenRolls()
             if Addon.Tournament then Addon.Tournament:OnEnterWorld() end -- C9b: its current duel is taken up again
             if Addon.MaybeAskRollOwner then Addon:MaybeAskRollOwner() end

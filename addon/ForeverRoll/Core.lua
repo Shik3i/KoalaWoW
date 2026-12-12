@@ -144,7 +144,10 @@ local DEFAULT_CONFIG = {
 
     -- Party Member Frame Counters
     showPartyCounters = true,
-    showPlayerCounter = false,
+    showOwnBalance = true,    -- 6a: the own session balance next to the own unit frame (alone, in a party, in a raid)
+    ownBalancePoint = nil,    -- 6a: where the free badge stands when no unit frame is found (placed in Edit Mode / after /fr move)
+    raidTooltip = true,       -- 6a: "ForeverRoll: <counter>" in the tooltip of a raid member
+    partyTooltip = false,     -- 6a: the same in the tooltip of a party member
     badgeStyle = "WINS_ROLLS", -- WINS_ROLLS | WINS | PERCENT
     partyCounterSide = "RIGHT", -- RIGHT | LEFT
     partyCounterOffsetX = 6,
@@ -1091,6 +1094,10 @@ local function HandleSlashCommand(rawMsg)
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
         if Addon.ConfigUI and Addon.ConfigUI.Refresh then Addon.ConfigUI:Refresh() end
         Addon:Print(Addon:L("STAGE_LOCKED_MSG"))
+    elseif msg == "move" then
+        if Addon.RollStageUI then Addon.RollStageUI:ToggleMoveMode() end -- 6a: shows the green bar until "Done" / ESC / /fr move
+    elseif msg == "owner" or msg:sub(1, 6) == "owner " then
+        Addon:HandleOwnerSlash(strtrim(msg:sub(7))) -- 6a: who shows the item rolls
     elseif msg == "unlock" then
         Addon:GetConfig().stageLocked = false
         if Addon.RollStageUI then Addon.RollStageUI:ApplyLayout() end
@@ -1142,6 +1149,8 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_DROPS"))
         Addon:Print(Addon:L("HELP_ACH"))
         Addon:Print(Addon:L("HELP_LOCK"))
+        Addon:Print(Addon:L("HELP_MOVE"))
+        Addon:Print(Addon:L("HELP_OWNER"))
         Addon:Print(Addon:L("HELP_TEST"))
         Addon:Print(Addon:L("HELP_RESET"))
         Addon:Print(Addon:L("HELP_RESETPARTY"))

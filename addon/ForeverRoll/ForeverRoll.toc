@@ -23,6 +23,7 @@ SoftRes.lua
 ItemRules.lua
 GroupChat.lua
 Recap.lua
+EditMode.lua
 PartyTracker.lua
 LootSource.lua
 PriceSource.lua
