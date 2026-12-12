@@ -1,4 +1,4 @@
-// Headless WoW environment for ForeverRoll: runs the real addon files in a Lua VM (fengari, Lua 5.3)
+// Headless WoW environment for the addons: runs the real addon files in a Lua VM (fengari, Lua 5.3)
 // on top of helpers/wow-mock.lua. Switches: client (forever | era), locale (enUS | deDE), Blizzard event order.
 import fs from "node:fs";
 import path from "node:path";
@@ -27,9 +27,9 @@ export function loadGlobalStrings(client, locale) {
   return JSON.parse(fs.readFileSync(path.join(FIXTURES, `globalstrings.${client}.${locale}.json`), "utf8"));
 }
 
-function tocFiles(addonDir) {
+function tocFiles(addonDir, addonName) {
   return fs
-    .readFileSync(path.join(addonDir, "ForeverRoll.toc"), "utf8")
+    .readFileSync(path.join(addonDir, `${addonName}.toc`), "utf8")
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter((s) => s && !s.startsWith("#"));
@@ -42,8 +42,18 @@ function tocFiles(addonDir) {
  * @param {boolean} [o.blizzLast] Blizzard's START_LOOT_ROLL handler runs after the addon's (default: before)
  * @param {string} [o.savedVariables] Lua table source assigned to ForeverRollDB before the addon loads
  * @param {string} [o.addonDir] other addon folder (e.g. an older revision for counter-checks)
+ * @param {string} [o.addonName] the addon (its TOC name, the first argument of every file); ForeverRoll by default
+ * @param {string} [o.savedVariablesName] the global of its SavedVariables
  */
-export function createWowEnv({ client, locale, blizzLast = false, savedVariables = null, addonDir = ADDON_DIR }) {
+export function createWowEnv({
+  client,
+  locale,
+  blizzLast = false,
+  savedVariables = null,
+  addonDir = ADDON_DIR,
+  addonName = "ForeverRoll",
+  savedVariablesName = "ForeverRollDB",
+}) {
   if (!fengari) throw new Error(SKIP_REASON);
   const { lua, lauxlib, lualib, to_luastring, to_jsstring } = fengari;
   const L = lauxlib.luaL_newstate();
@@ -158,7 +168,7 @@ export function createWowEnv({ client, locale, blizzLast = false, savedVariables
     pass: (s, step = 0.1) => env.run(`Pass(${s}, ${step})`),
     login: () => env.run("Login()"),
     /** Lua source of the current ForeverRollDB (to carry it into a fresh env = /reload) */
-    dumpSavedVariables: () => env.run("return Dump(ForeverRollDB)"),
+    dumpSavedVariables: () => env.run(`return Dump(${savedVariablesName})`),
     close: () => lua.lua_close(L),
   };
 
@@ -180,11 +190,11 @@ export function createWowEnv({ client, locale, blizzLast = false, savedVariables
   }
   // 2. mock, SavedVariables, addon files in TOC order
   env.run(fs.readFileSync(MOCK), "wow-mock.lua");
-  if (savedVariables) env.run(`ForeverRollDB = ${savedVariables}`, "savedVariables");
-  for (const file of tocFiles(addonDir)) {
+  if (savedVariables) env.run(`${savedVariablesName} = ${savedVariables}`, "savedVariables");
+  for (const file of tocFiles(addonDir, addonName)) {
     const top = lua.lua_gettop(L);
     const nargs = load(new Uint8Array(fs.readFileSync(path.join(addonDir, file))), file, () => {
-      lua.lua_pushstring(L, to_luastring("ForeverRoll"));
+      lua.lua_pushstring(L, to_luastring(addonName));
       lua.lua_getglobal(L, to_luastring("ADDON"));
       return 2;
     });

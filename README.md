@@ -26,6 +26,12 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
    - Tracks item rolls, `/roll` custom ranges, automatic **Deathroll** chains, and direct dungeon loot grouped per instance run (`/fr`, `/froll`, `/foreverroll`, `/rolls`).
    - Includes a 3-tab History & Statistics browser, a 4-tab customization UI (themes, scale, alpha, animation speed, sounds, position), and solo test simulators.
 
+5. **`/addon/GoldClock` — Gold per Hour (DE/EN)**
+   - Counts the money and items you pick up: passively per session (from login) and with a stopwatch (start, pause, reset) that takes your money and bags as they are at Start.
+   - Each item is worth its vendor price or its auction price (Auctionator, TSM or Auctioneer, when installed), whichever is higher; soulbound items only at the vendor price.
+   - Vendor, trade, mail, bank and auction windows do not count, so selling a picked-up item never counts twice.
+   - Small draggable window with gold per hour, time and total, and a breakdown into money and items (`/goldclock`, `/gclock`). Own saved variable `GoldClockDB`; no link to the other addons.
+
 ---
 
 ## Architecture
