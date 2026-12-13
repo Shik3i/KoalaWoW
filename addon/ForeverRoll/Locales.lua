@@ -463,8 +463,9 @@ local LOCALES = {
         -- Package 3
         PRICE_APPROX = "≈ %s",
         PRICE_APPROX_OLD = "≈ %s (%d d old)",
-        CFG_SHOW_PRICE = "Show auction value",
-        CFG_SHOW_PRICE_TT = "Shows the auction price from Auctionator or TSM when one of them is installed. Not for soulbound items.",
+        PRICE_VENDOR = "Vendor %s",
+        CFG_SHOW_PRICE = "Show item value",
+        CFG_SHOW_PRICE_TT = "Shows the vendor price and the auction value: the average sale price of TSM, otherwise Auctioneer's market value, otherwise Auctionator. No auction value for soulbound items.",
         TAB_ADVANCED = "Advanced",
         SEC_MOTION = "Motion & display",
         SEC_TIMES = "Times & limits",
@@ -1532,8 +1533,9 @@ local LOCALES = {
         -- Package 3
         PRICE_APPROX = "≈ %s",
         PRICE_APPROX_OLD = "≈ %s (%d Tage alt)",
-        CFG_SHOW_PRICE = "Auktionswert anzeigen",
-        CFG_SHOW_PRICE_TT = "Zeigt den Auktionspreis von Auctionator oder TSM, falls eines installiert ist. Nicht für seelengebundene Items.",
+        PRICE_VENDOR = "Händler %s",
+        CFG_SHOW_PRICE = "Item-Wert anzeigen",
+        CFG_SHOW_PRICE_TT = "Zeigt den Händlerpreis und den Auktionswert: den Durchschnitts-Verkaufspreis von TSM, sonst den Marktwert von Auctioneer, sonst Auctionator. Kein Auktionswert für seelengebundene Items.",
         TAB_ADVANCED = "Erweitert",
         SEC_MOTION = "Bewegung & Anzeige",
         SEC_TIMES = "Zeiten & Grenzen",

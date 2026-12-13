@@ -186,9 +186,11 @@ function PickColor(r, g, b) ColorPickerFrame.rgb = { r, g, b } PICKER_OPEN.swatc
 function CancelPicker() PICKER_OPEN.cancelFunc() end
 -- the tooltip remembers what it was given (TIP_LINES) so that tests can read it
 TIP_LINES, TIP_SHOWN = {}, false
-GameTooltip = { SetOwner = function() TIP_LINES = {} TIP_SHOWN = false end, SetText = function(_, t) TIP_LINES[#TIP_LINES + 1] = t end,
+-- the item a tooltip shows: TIP_LINK (from a link), TIP_ROLL (from a loot roll); TIP_LINK_EMPTY: a link gives no lines
+GameTooltip = { SetOwner = function() TIP_LINES = {} TIP_SHOWN = false TIP_LINK = nil TIP_ROLL = nil end, SetText = function(_, t) TIP_LINES[#TIP_LINES + 1] = t end,
   AddLine = function(_, t) TIP_LINES[#TIP_LINES + 1] = t end, Show = function() TIP_SHOWN = true end, Hide = function() TIP_SHOWN = false end,
-  SetLootRollItem = function() end, SetHyperlink = function() end }
+  SetLootRollItem = function(_, r) TIP_ROLL = r end, SetHyperlink = function(_, l) TIP_LINK = l end,
+  NumLines = function() return #TIP_LINES + ((TIP_LINK and not TIP_LINK_EMPTY) and 1 or 0) + (TIP_ROLL and 1 or 0) end }
 GameTooltip_ShowCompareItem = function() COMPARED = COMPARED + 1 end
 CLICKED_LINKS = {}
 HandleModifiedItemClick = function(l) CLICKED_LINKS[#CLICKED_LINKS + 1] = l return false end

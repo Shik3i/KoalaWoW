@@ -279,10 +279,16 @@ end
 local function ShowItemTooltip(card, owner)
     if not GameTooltip or not GameTooltip.SetOwner or not card.session then return end
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    if card.session.rollID and not card.session.isSimulated and GameTooltip.SetLootRollItem then
-        pcall(GameTooltip.SetLootRollItem, GameTooltip, card.session.rollID)
-    elseif card.session.itemLink and GameTooltip.SetHyperlink then
-        pcall(GameTooltip.SetHyperlink, GameTooltip, card.session.itemLink)
+    -- the item's own link first: the roll item of the client answers nothing once the roll is over (and on some
+    -- clients not even while it runs), the link always gives the normal item tooltip
+    local s = card.session
+    local shown = false
+    if type(s.itemLink) == "string" and GameTooltip.SetHyperlink then
+        shown = pcall(GameTooltip.SetHyperlink, GameTooltip, s.itemLink)
+        if shown and GameTooltip.NumLines then shown = (tonumber(GameTooltip:NumLines()) or 0) > 0 end
+    end
+    if not shown and s.rollID and not s.isSimulated and GameTooltip.SetLootRollItem then
+        pcall(GameTooltip.SetLootRollItem, GameTooltip, s.rollID)
     end
     -- F5: Shift next to the item shows the equipped one (Blizzard's own compare tooltip)
     if IsShiftKeyDown and IsShiftKeyDown() and GameTooltip_ShowCompareItem then
@@ -1143,7 +1149,7 @@ function RollStageUI:BuildCardModel(session)
         m.sub = "|cffcbd5e1" .. Addon:L("ROLL_PENDING") .. "|r"
     end
 
-    -- C13: optional auction value next to the status line (BoP items have none)
+    -- C13: the vendor price and the auction value next to the status line (BoP items have no auction value)
     if Addon.PriceSource and session.itemID and not session.isSimulated then
         local price = Addon.PriceSource:CardText(session.itemID, m.count, m.bop)
         if price and m.sub then

@@ -679,18 +679,13 @@ local function ItemInfo(id)
 end
 GC.ItemInfo = ItemInfo
 
+-- the average sale price of TSM first (what the item really sold for), then Auctioneer's market value, then
+-- Auctionator: a scan is a snapshot, a single cheap or dear auction moves it a lot
 local AUCTION_SOURCES = {
-    function(id) -- Auctionator
-        local api = _G.Auctionator
-        local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
-        if type(v1) ~= "table" or type(v1.GetAuctionPriceByItemID) ~= "function" then return nil end
-        local ok, p = pcall(v1.GetAuctionPriceByItemID, addonName, id)
-        return ok and Sane(p) or nil
-    end,
-    function(id) -- TradeSkillMaster
+    function(id) -- TradeSkillMaster: average sale price
         local api = _G.TSM_API
         if type(api) ~= "table" or type(api.GetCustomPriceValue) ~= "function" then return nil end
-        local ok, p = pcall(api.GetCustomPriceValue, "DBMinBuyout", "i:" .. id)
+        local ok, p = pcall(api.GetCustomPriceValue, "DBRegionSaleAvg", "i:" .. id)
         return ok and Sane(p) or nil
     end,
     function(id) -- Auctioneer
@@ -699,6 +694,13 @@ local AUCTION_SOURCES = {
         if type(api) ~= "table" or type(api.GetMarketValue) ~= "function" then return nil end
         local _, link = ItemInfo(id)
         local ok, p = pcall(api.GetMarketValue, link or ("item:" .. id))
+        return ok and Sane(p) or nil
+    end,
+    function(id) -- Auctionator
+        local api = _G.Auctionator
+        local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
+        if type(v1) ~= "table" or type(v1.GetAuctionPriceByItemID) ~= "function" then return nil end
+        local ok, p = pcall(v1.GetAuctionPriceByItemID, addonName, id)
         return ok and Sane(p) or nil
     end,
 }

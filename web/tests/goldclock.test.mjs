@@ -196,12 +196,16 @@ gmatrix("GoldClock/4: soulbound items never get an auction price; items without 
     CK("quest item has no value", ItemOf(r, 5555).unit, nil)
     CK("one without value", r.noValue, 1)
     CK("total", r.total, 2000)
-    -- TSM and Auctioneer as well, the highest auction source in the order Auctionator, TSM, Auctioneer
-    Auctionator = nil
-    TSM_API = { GetCustomPriceValue = function(_, s) if s == "i:7909" then return 7777 end end }
+    -- the auction sources in the order TSM (average sale price), Auctioneer, Auctionator: the first with a price counts
+    local asked
+    TSM_API = { GetCustomPriceValue = function(src, s) asked = src if s == "i:7909" then return 7777 end end }
+    AucAdvanced = { API = { GetMarketValue = function() return 99999 end } }
     GC:InvalidatePrices()
     Put(0, 3, 7909, 1)
-    CK("TSM", ItemOf(R(), 7909).value, 7777)
+    CK("TSM before Auctioneer and Auctionator", ItemOf(R(), 7909).value, 7777)
+    CK("the average sale price", asked, "DBRegionSaleAvg")
+    AucAdvanced = nil
+    Auctionator = nil
     TSM_API = nil
     AucAdvanced = { API = { GetMarketValue = function(link) if tostring(link):find("item:7909", 1, true) then return 6666 end end } }
     GC:InvalidatePrices()

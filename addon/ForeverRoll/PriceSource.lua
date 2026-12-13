@@ -2,6 +2,9 @@ local addonName, Addon = ...
 
 -- C13/G7: optional auction value of an item. Nothing here is required: without any price addon every call
 -- answers nil and the UI shows nothing. Answers of other addons are never trusted blindly.
+-- The order: the average sale price of TSM (what items really sold for), then Auctioneer's market value, then
+-- Auctionator (a scan is a snapshot: a single cheap or dear auction moves it a lot). The vendor price comes from the
+-- client itself.
 local PriceSource = {}
 Addon.PriceSource = PriceSource
 
@@ -35,15 +38,42 @@ end
 local function FromTSM(itemID)
     local api = _G["TSM_API"]
     if type(api) ~= "table" or type(api.GetCustomPriceValue) ~= "function" then return nil end
-    local ok, price = pcall(api.GetCustomPriceValue, "DBMinBuyout", "i:" .. itemID)
+    local ok, price = pcall(api.GetCustomPriceValue, "DBRegionSaleAvg", "i:" .. itemID)
+    price = ok and Sane(price) or nil
+    return price, nil
+end
+
+local function ItemLinkOf(itemID)
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not get then return nil, nil end
+    local ok, _, link, _, _, _, _, _, _, _, _, sell = pcall(get, "item:" .. itemID)
+    if not ok then return nil, nil end
+    return Addon.SafeRead(link), Addon.SafeRead(sell)
+end
+
+local function FromAuctioneer(itemID)
+    local auc = _G["AucAdvanced"]
+    local api = type(auc) == "table" and auc.API
+    if type(api) ~= "table" or type(api.GetMarketValue) ~= "function" then return nil end
+    local link = ItemLinkOf(itemID)
+    local ok, price = pcall(api.GetMarketValue, type(link) == "string" and link or ("item:" .. itemID))
     price = ok and Sane(price) or nil
     return price, nil
 end
 
 local SOURCES = {
-    { "Auctionator", FromAuctionator },
     { "TSM", FromTSM },
+    { "Auctioneer", FromAuctioneer },
+    { "Auctionator", FromAuctionator },
 }
+
+-- the vendor price of one piece from the client (nil: none, or the item is not loaded yet)
+function PriceSource:VendorPrice(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return nil end
+    local _, sell = ItemLinkOf(itemID)
+    return Sane(sell)
+end
 
 -- copper, ageInSeconds (nil = unknown), sourceName; nil when there is no usable price
 function PriceSource:GetPrice(itemID)
@@ -87,17 +117,27 @@ function PriceSource:Format(copper)
     return format("%dc", copper)
 end
 
--- text for a card: "≈ 12g" (greyed and with the age when the price is old); nil without a price
+-- text for a card: the vendor price, then "≈ 12g" from the auction house (greyed and with the age when the price
+-- is old; none for soulbound items); nil without any price
 function PriceSource:CardText(itemID, count, isBoP)
-    if isBoP then return nil end
-    local price, age = self:GetPrice(itemID)
-    if not price then return nil end
-    local text = self:Format(price * (tonumber(count) or 1))
-    if not text then return nil end
-    if self:IsStale(age) then
-        return "|cff94a3b8" .. Addon:L("PRICE_APPROX_OLD", text, floor(age / 86400)) .. "|r"
+    if not Addon:GetConfig().showItemPrice then return nil end
+    local n = tonumber(count) or 1
+    local parts = {}
+    local vendor = self:VendorPrice(itemID)
+    local vtext = vendor and self:Format(vendor * n)
+    if vtext then parts[#parts + 1] = "|cffcbd5e1" .. Addon:L("PRICE_VENDOR", vtext) .. "|r" end
+    local price, age = nil, nil
+    if not isBoP then price, age = self:GetPrice(itemID) end
+    local text = price and self:Format(price * n)
+    if text then
+        if self:IsStale(age) then
+            parts[#parts + 1] = "|cff94a3b8" .. Addon:L("PRICE_APPROX_OLD", text, floor(age / 86400)) .. "|r"
+        else
+            parts[#parts + 1] = "|cffffd24d" .. Addon:L("PRICE_APPROX", text) .. "|r"
+        end
     end
-    return "|cffffd24d" .. Addon:L("PRICE_APPROX", text) .. "|r"
+    if #parts == 0 then return nil end
+    return table.concat(parts, " |cff64748b·|r ")
 end
 
 -- value of the items the run's own character won (copper) and how many of them had a price

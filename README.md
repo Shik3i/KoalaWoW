@@ -25,11 +25,12 @@ A high-performance, 100% local, dual-component Auction House analytics, arbitrag
    - Full replacement for Blizzard's default Need/Greed/Disenchant/Pass roll frames with custom animated d100 dice (`AnimationGroup` + custom 128×128 `.tga` textures).
    - Tracks item rolls, `/roll` custom ranges, automatic **Deathroll** chains, and direct dungeon loot grouped per instance run (`/fr`, `/froll`, `/foreverroll`, `/rolls`).
    - Split stage (default, can be switched off): the roll that waits for your choice stands alone in an action field in the middle, the others wait behind it as a "+N" mark or as small rows; after your choice the card goes to a results list in a top corner. Both parts are moved apart (`/fr move`, Edit Mode).
+   - Item value on the card: the vendor price and the auction value (TSM's average sale price, otherwise Auctioneer, otherwise Auctionator); the icon shows the normal item tooltip.
    - Includes a 3-tab History & Statistics browser, a 4-tab customization UI (themes, scale, alpha, animation speed, sounds, position), and solo test simulators.
 
 5. **`/addon/GoldClock` — Gold per Hour (DE/EN)**
    - Counts the money and items you pick up: passively per session (from login) and with a stopwatch (start, pause, reset) that takes your money and bags as they are at Start.
-   - Each item is worth its vendor price or its auction price (Auctionator, TSM or Auctioneer, when installed), whichever is higher; soulbound items only at the vendor price.
+   - Each item is worth its vendor price or its auction price, whichever is higher; soulbound items only at the vendor price. The auction price is TSM's average sale price, otherwise Auctioneer's market value, otherwise Auctionator (a scan is only a snapshot).
    - Money counts only where it was picked up: from a loot window, with a loot line in the chat, or at a quest. Money from a vendor, the mail, a trade or the auction house never counts, also when the client sends no window event. Vendor, trade, mail, bank and auction windows (also through the interaction manager of newer clients) hold the items still, and a moment after closing: selling a picked-up item never counts twice. `/goldclock status` says what holds the items and how the last money was counted.
    - Loot money and quest money are counted apart, junk (grey items) is one part of its own; a profession window does not count either (crafted items were not picked up).
    - Settings behind the gear next to the close button (or `/goldclock settings`): money as coin symbols, letters or coloured letters, silver and copper shown or hidden, idle pause, lock.
