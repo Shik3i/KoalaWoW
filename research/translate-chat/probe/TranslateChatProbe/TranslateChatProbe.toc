@@ -1,0 +1,7 @@
+## Interface: 16001, 11503
+## Title: |cff38bdf8TranslateChat Probe|r
+## Notes: Answers the four make-or-break questions for live chat translation. Prints [PROBE] lines to chat.
+## Author: KoalaWoW
+## Version: 0.1.0
+
+Probe.lua
