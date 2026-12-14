@@ -1,10 +1,8 @@
 # TranslateChat — live in-game chat translation (PoC + design notes)
 
-**Status (2026-12-14): the plain chat log is rejected as the live outbound channel** — see
-[§0](#0-test-result-the-chat-log-is-not-live-2026-12-14). **Two open questions decide whether the
-project continues at all** — see [§0.1](#01-gating-questions-and-design-verdict-2026-12-14): chat
-visibility and slot refill. Sections 1–11 below are the original design notes, kept for reference;
-where they contradict §0 or §0.1, those win.
+**Status (2026-12-14, 13:46): the outbound channel works — chat log plus filler**, see
+[§0.2](#02-in-game-result-filler-makes-the-log-live-2026-12-14). §0 (plain log is not live) still
+holds; where older sections contradict §0.2, §0.2 wins.
 
 ---
 
@@ -152,6 +150,29 @@ bridge; run sheet and decision matrix are in [`probe/README.md`](probe/README.md
   outbound channel that is not the bottleneck, 1–2 s is the right window for chat.
 - **The end result stays a dev tool**, not a polished product: it has a visible edge and a per-client
   budget. If that is not acceptable, cancelling is the honest option.
+
+---
+
+## 0.2 In-game result: filler makes the log live (2026-12-14)
+
+Measured on Windows, WoW: Forever, in a real dungeon group, with [`probe/`](probe):
+
+- `/probe fill` (249 `SendSystemMessage` lines, ~55 KB) at 13:43:33: eleven seconds later the file
+  had grown by ~48 KiB and contained all earlier lines. Only the player sees the filler.
+- With `/probe auto` (filler after each chat event, at most every 5 s), other players' party lines
+  were in the file when checked; the newest (13:45:48) was there at 13:45:54 at the latest.
+- Filtering system messages out of the active chat tab did not stop the filler reaching the log.
+- Party chat was readable to the addon (`InChatMessagingLockdown: false`). Not tested during a boss
+  encounter. The log route does not need to read it anyway.
+- Line format: `12/14 13:45:48.187  |Hchannel:PARTY|h[Gruppe]|h Perni Sup: pat`. The PoC parser
+  handled all 6 party lines. Names contain spaces and carry no realm suffix.
+
+For the real addon:
+
+- Filler after the *last* line needs a trailing timer: the probe's 5 s throttle drops the fill for a
+  line that arrives inside the window.
+- Each fill adds ~55 KB to the log (roughly 0.5-2 MB per hour at 10-40 bursts).
+- Not measured: exact latency, a hitch from printing 249 lines, say/whisper formats, leader lines.
 
 ---
 
