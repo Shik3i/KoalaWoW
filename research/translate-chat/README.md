@@ -176,6 +176,31 @@ For the real addon:
 
 ---
 
+## Current state and next steps
+
+| part | state |
+|---|---|
+| out: chat log + filler | **works in game** (§0.2) |
+| chat text readable by addons in a dungeon | yes outside encounters; boss fight untested, not needed for the log route |
+| in: sound file as signal (`/probe sound`) | untested |
+| in: slot load and refill, also after `/reload` (`/probe slots`) | untested |
+| translation backend | `gtx` only; unofficial endpoint, sends other players' chat to Google |
+| real addon sends filler itself | not built, only the probe does it |
+
+Next:
+
+1. Install `TranslateChat` and the slots (`make-slots.py --addons-dir <AddOns>`, game closed), restart,
+   run `/probe sound` and `/probe slots`.
+2. Move the filler into `TranslateChat`, with a trailing timer so the last line is never left behind.
+3. Fix the open PoC points: Follower drops half lines, backlog keeps only the current burst, polling
+   fallback never loads, language gate and glossary (see the review list in §0).
+4. Run bridge and addon together in a group.
+
+The probe's `match=` field always prints `err` (the pattern is `"%%a"` where `"%a"` was meant);
+harmless.
+
+---
+
 ## TL;DR
 
 - Goal: show foreign-language party chat **live in game**, translated — no overlay, no `/reload`.

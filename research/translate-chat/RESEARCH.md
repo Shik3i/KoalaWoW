@@ -1,8 +1,11 @@
 # TranslateChat — research log
 
 Desk research from 2026-12-14. Only the chat log timing was measured by us (README §0); everything
-else is taken from the linked sources or inferred, and is marked that way. Nothing here was tried
-in game.
+else is taken from the linked sources or inferred, and is marked that way.
+
+**Update 13:46:** method A (chat log plus filler) was then tested in game and works — results in
+[README §0.2](README.md#02-in-game-result-filler-makes-the-log-live-2026-12-14). The text below is
+the research as it stood before that test.
 
 ## 1. The constraint that decides: chat is secret inside instances
 
@@ -78,10 +81,6 @@ The alternative without that machinery is an overlay outside the game (ruled out
   [WoWInterface](https://www.wowinterface.com/forums/showthread.php?t=43380),
   [Warmane](https://forum.warmane.com/showthread.php?t=432732).
 
-## 5. Next tests (in this order, the first two work without a group)
+## 5. Next tests
 
-1. `/console addonChatRestrictionsForced 1`, then check with a small addon whether `/say` text is
-   secret. Set it back to `0` afterwards.
-2. Small addon: write ~50 KB of filler and watch whether the log grows right away.
-3. In a real dungeon: does the party line appear in the log after the filler?
-4. Only if A fails: screenshot a chat window with PL/RU text and try OCR on it.
+Open list: [README, current state](README.md#current-state-and-next-steps).
