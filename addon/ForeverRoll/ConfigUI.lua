@@ -1204,6 +1204,7 @@ local function BuildPages(X)
         L:Check("winEffectOthers", "CFG_WIN_OTHERS")
         L:Check("showDieSpin", "CFG_DIE_SPIN", { dep = "!reducedMotion" })
         L:Check("showGlowEffects", "CFG_GLOW")
+        L:Check("rollCallouts", "CFG_CALLOUTS", { dep = "!reducedMotion" })
         L:Slider("animDuration", "CFG_ANIM_DUR", 0.20, 2.50, 0.05, function(v) return format("%.2fs", v) end, { dep = "!reducedMotion" })
         L:Check("reducedMotion", "CFG_REDUCED_MOTION", { onChanged = function()
             if Addon.RollStageUI then Addon.RollStageUI:ApplyMotionSetting() end

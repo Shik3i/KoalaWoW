@@ -168,6 +168,7 @@ local DEFAULT_CONFIG = {
     colorblind = false,  -- E7: blue/yellow/purple plus symbols; a win is not shown by green alone
     retainDays = 0,        -- E18: runs older than this many days are removed (0 = never; a removal can be undone)
     keepEpicWins = true,   -- E18: runs with an epic win of yours are never removed automatically
+    rollCallouts = true,   -- short words on the card: RARE!/EPIC!, CLOSE!, 100!, BOOM!
     reducedMotion = false, -- no spin, bounce, fades, slides or reveal: results appear at once
 
     -- Position & Minimap

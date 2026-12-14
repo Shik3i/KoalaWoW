@@ -446,6 +446,45 @@ local function CreateLineButtons(card)
     end
 end
 
+-- A short word ("EPIC!", "CLOSE!") that pops up over the die, drifts up and is gone after about a second. It stays
+-- inside its own card (a stack of cards is never covered), below the close button and above the button row. It takes
+-- no mouse and leaves the layout alone.
+local function CreateCallout(card)
+    local frame = CreateFrame("Frame", nil, card)
+    frame:SetSize(112, 18)
+    frame:SetPoint("RIGHT", card, "TOPRIGHT", -6, -36)
+    frame:SetFrameLevel(card:GetFrameLevel() + 20) -- above the die and the buttons
+    frame:Hide()
+    local text = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    text:SetPoint("CENTER", frame, "CENTER", 0, 0)
+    local face, size = text:GetFont()
+    if face then text:SetFont(face, size, "OUTLINE") end
+    local group = frame:CreateAnimationGroup()
+    local pop = group:CreateAnimation("Scale")
+    pop:SetOrder(1)
+    pop:SetDuration(0.18)
+    pop:SetSmoothing("OUT")
+    Addon.SetAnimScale(pop, 1.35, 1.0, 1.0)
+    local fadeIn = group:CreateAnimation("Alpha")
+    fadeIn:SetOrder(1)
+    fadeIn:SetDuration(0.12)
+    fadeIn:SetFromAlpha(0)
+    fadeIn:SetToAlpha(1)
+    local rise = group:CreateAnimation("Translation")
+    rise:SetOrder(2)
+    rise:SetStartDelay(0.55)
+    rise:SetDuration(0.35)
+    rise:SetOffset(0, 10)
+    local fadeOut = group:CreateAnimation("Alpha")
+    fadeOut:SetOrder(2)
+    fadeOut:SetStartDelay(0.55)
+    fadeOut:SetDuration(0.35)
+    fadeOut:SetFromAlpha(1)
+    fadeOut:SetToAlpha(0)
+    group:SetScript("OnFinished", function() frame:Hide() end)
+    card.callout = { frame = frame, text = text, group = group }
+end
+
 local function CreateCard(parent)
     local card = CreateFrame("Frame", nil, parent, BACKDROP_TPL)
     card:SetSize(360, 118)
@@ -705,6 +744,7 @@ local function CreateCard(parent)
         end
     end)
     card.fadeOut = fadeOut
+    CreateCallout(card)
 
     return card
 end
@@ -2177,9 +2217,98 @@ local function WinOwner(session)
     return nil
 end
 
+-- The words on a card. Returns the key of the moment (said once per roll), the word and its colour.
+local CLOSE_COLOR = { 1.00, 0.55, 0.15 }
+local QUALITY_CALLOUT = { [3] = "CALLOUT_RARE", [4] = "CALLOUT_EPIC", [5] = "CALLOUT_LEGENDARY" }
+
+-- Greed and disenchant roll against each other
+local function Tier(rollType) return rollType == "DE" and "GREED" or rollType end
+
+-- did the winner lead the best other roll of the same kind by exactly one?
+local function WonByOne(rolls, winValue, counts)
+    local second
+    for _, r in ipairs(rolls or {}) do
+        local v = counts(r)
+        if v and (not second or v > second) then second = v end
+    end
+    return winValue ~= nil and second ~= nil and winValue - second == 1
+end
+
+local function ResultCallout(s)
+    local k = s.kind
+    if k == "ITEM" then
+        if not s.settled or not s.winner or s.inferred or s.outcome ~= "WON" then return nil end
+        if s.winRoll == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100 end
+        if WonByOne(s.participants, s.winRoll, function(p)
+            return not p.isWinner and Tier(p.rollType) == Tier(s.winType) and p.rollValue or nil
+        end) then
+            return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+        end
+    elseif k == "RAID" then
+        if not s.finished or not s.winnerKey then return nil end
+        if s.winValue == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100 end
+        if WonByOne(s.rolls, s.winValue, function(r)
+            return r.spec == s.winSpec and r.key ~= s.winnerKey and not r.ignored and r.value or nil
+        end) then
+            return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+        end
+    elseif k == "DEATHROLL" then
+        local last = s.rolls and s.rolls[#s.rolls]
+        if not last or s.aborted then return nil end
+        if s.finished then
+            if last.value == 1 then return "result", Addon:L("ROLL_BOOM") .. "!", Addon.ROLL_COLORS.FAIL1 end
+        elseif last.value == 2 then
+            return "roll" .. #s.rolls, Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+        end
+    elseif k == "CUSTOM" then
+        -- an open round has no end: the word is about the roll that has just come in
+        local rolls = s.rolls or {}
+        local last = rolls[#rolls]
+        if not last or last.ignored or last.tie then return nil end
+        if last.value == last.maxVal and last.maxVal >= 100 then
+            return "roll" .. #rolls, last.value .. "!", Addon.ROLL_COLORS.CRIT100
+        end
+        local best
+        for i = 1, #rolls - 1 do
+            local r = rolls[i]
+            if not r.ignored and not r.tie and (not best or r.value > best) then best = r.value end
+        end
+        if best and math.abs(last.value - best) == 1 then
+            return "roll" .. #rolls, Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+        end
+    end
+    return nil
+end
+
+local function Say(card, key, word, color)
+    local s = card.session
+    s.callouts = s.callouts or {}
+    if s.callouts[key] then return end
+    s.callouts[key] = true
+    Addon.WinFx:Callout(card, word, color)
+end
+
+-- The quality of an item as soon as its roll is offered; a result only once it is on the card (die at rest, lines in).
+function RollStageUI:TryCallout(card)
+    local s = card.session
+    local cfg = Addon:GetConfig()
+    if not s or not card.inUse or not cfg.rollCallouts or cfg.reducedMotion or Dense(s) or not card:IsVisible() then return end
+    if s.kind == "ITEM" and not s.settled then
+        local q = min(s.quality or 0, 5)
+        if QUALITY_CALLOUT[q] and not s.minimized and not self.queuedMini[s.id] then
+            Say(card, "quality", Addon:L(QUALITY_CALLOUT[q]), { Addon:GetQualityColor(q) })
+        end
+        return
+    end
+    if card.revealing or card.inBegin or card.deferResult or card.dice.scrambleActive then return end
+    local key, word, color = ResultCallout(s)
+    if key then Say(card, key, word, color) end
+end
+
 -- The win animation of a card, once per roll: when the result is there (die at rest, lines in). Own wins always,
 -- the wins of others only with the option. Reduced motion plays none (WinFx).
 function RollStageUI:TryWinEffect(card)
+    self:TryCallout(card) -- the same moments, with a guard of its own
     local s = card.session
     if not s or not card.inUse or card.winFxFor == s or card.revealing or card.inBegin or card.deferResult then return end
     if card.dice.scrambleActive or not card:IsVisible() then return end

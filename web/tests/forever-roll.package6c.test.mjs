@@ -12,7 +12,8 @@ const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat showItemRolls showCustomRolls showDeathrolls trackDirectLoot logOpenWorld showRivalLine masterLootHelp showAchievements yieldRollsToFlareUI autoHideSeconds deathrollTimeoutSec soundEnabled soundOnWin soundOnCrit100 soundOnFail1 soundOwnOnly scale alpha cardWidth maxVisibleCards compactMode animDuration showDieSpin showGlowEffects showClassColors showParticipantList stageLocked minimapButtonEnabled showPartyCounters showOwnBalance partyCounterOffsetX partyCounterOffsetY raidTooltip partyTooltip maxRuns maxCustomRolls retainDays keepEpicWins wishlistEnabled showUpgradeHint passHints classHints showRecap playerTooltips groupJoinHint softResShow reducedMotion showPassAllButton autoHideLost autoHideAllPassed deathrollMinMax customRollWindow soundNewRoll soundWarn flashTaskbar showItemPrice fontScale colorblind winEffectOthers minDirectLootQuality theme growDirection cardBorder partyCounterSide locale showDisenchantButton badgeStyle soundChannel fontFace diceSkin rollAnimation winAnimation minCardQuality contextModes.WORLD contextModes.DUNGEON contextModes.RAID soundChoices.NEWROLL soundChoices.WARN soundChoices.ROLL soundChoices.WIN soundChoices.CRIT100 soundChoices.FAIL1 soundChoices.WISH`.split(" ")
   // package 7 (second audit): new options of the window
   .concat(["streamerMode", "speakWins", "cardTexture"]) // package 8: cardTexture
-  .concat(["splitStage", "queueStyle"]); // the split stage: action field and results list
+  .concat(["splitStage", "queueStyle"]) // the split stage: action field and results list
+  .concat(["rollCallouts"]); // the pop-up words on the cards
 
 // DEFAULT_CONFIG fields that are deliberately NOT an option of the window
 //   schemaVersion, contextMigrated, groupModeFilter   internal data/migration state

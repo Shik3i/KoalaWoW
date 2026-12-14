@@ -91,9 +91,19 @@ local function EnsureBeam(card)
     return beam
 end
 
+-- a short word on the card (the frame is made with the card, RollStageUI)
+function WinFx:Callout(card, word, color)
+    local callout = card.callout
+    if callout.group:IsPlaying() then callout.group:Stop() end
+    callout.text:SetText(word)
+    callout.text:SetTextColor(color[1], color[2], color[3], 1)
+    callout.frame:Show()
+    callout.group:Play()
+end
+
 -- everything of the card's win animation ends on the spot and is out of sight (a card that is released or reused,
 -- reduced motion, a change of the option)
-function WinFx:Stop(card)
+local function StopWin(card)
     local dice = card.dice
     if dice and dice.winPulse and dice.winPulse:IsPlaying() then dice.winPulse:Stop() end
     local fx = card.fx
@@ -108,6 +118,15 @@ function WinFx:Stop(card)
     if fx.beam then
         if fx.beam.group:IsPlaying() then fx.beam.group:Stop() end
         fx.beam.tex:Hide()
+    end
+end
+
+-- the win animation and the word on the card
+function WinFx:Stop(card)
+    StopWin(card)
+    if card.callout then
+        if card.callout.group:IsPlaying() then card.callout.group:Stop() end
+        card.callout.frame:Hide()
     end
 end
 
@@ -153,7 +172,7 @@ end
 
 -- the win of a card: mode = the player's choice (glow, pulse, confetti, shimmer, off)
 function WinFx:Play(card)
-    self:Stop(card)
+    StopWin(card) -- the word on the card belongs to the same moment and keeps running
     local cfg = Addon:GetConfig()
     if cfg.reducedMotion then return end
     local mode = Addon.Look:GetWinAnim()

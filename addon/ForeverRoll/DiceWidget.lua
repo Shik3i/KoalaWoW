@@ -19,6 +19,8 @@ local function SetAnimScale(anim, fromScale, toScale, legacyFactor)
     end
 end
 
+Addon.SetAnimScale = SetAnimScale
+
 -- the same for a scale that differs in x and y (the flip turns the die over its vertical axis)
 local function SetAnimScaleXY(anim, fromX, fromY, toX, toY, legacyX, legacyY)
     if anim.SetScaleFrom and anim.SetScaleTo then

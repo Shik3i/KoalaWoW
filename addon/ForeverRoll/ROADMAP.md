@@ -42,6 +42,7 @@ Effort: S up to about 1 day, M 2–4 days, L more than a week.
 ## Open in-game checks
 
 - Edit mode and `/fr move`.
+- Pop-up words (RARE!/EPIC!, CLOSE!): position over the die, readability on the light theme, the pop on Era.
 - The badge with FlareUI and `/fr owner`.
 - The raid tooltip.
 - Dice skins, animations and sounds.
