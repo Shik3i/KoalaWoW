@@ -3,9 +3,10 @@
 ## Title-deDE: |cffffd24dGoldClock|r — Gold pro Stunde
 ## Notes: Counts the money and items you pick up, per session and with a stopwatch, and shows gold per hour with a breakdown. Item value: vendor price or auction price (Auctionator, TSM, Auctioneer), whichever is higher.
 ## Notes-deDE: Zählt aufgehobenes Geld und Items, je Sitzung und mit Stoppuhr, und zeigt Gold pro Stunde mit Aufschlüsselung. Item-Wert: Händler- oder Auktionspreis (Auctionator, TSM, Auctioneer), je nachdem was höher ist.
-## Author: KoalaWoW Team
+## Author: KoalaWoW (Shik3i)
 ## Version: 1.0.0
 ## OptionalDeps: Auctionator, TradeSkillMaster, Auc-Advanced
+## X-Website: https://github.com/Shik3i/KoalaWoW
 ## SavedVariables: GoldClockDB
 
 Locales.lua

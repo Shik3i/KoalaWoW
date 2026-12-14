@@ -1,50 +1,58 @@
-# ForeverRoll – Roadmap
+# ForeverRoll — Roadmap
 
-Offene Features aus dem zweiten Audit. Q1–Q9 sind umgesetzt, aus Phase 1 auch M2, M6 und M8.
+Open features from the second audit. Q1–Q9 are done, and from phase 1 also M2, M6 and M8.
 
-Regeln wie bisher:
-- Kein Auto-Würfeln.
-- Kein Inspizieren anderer Spieler (M5 „Upgrade für wen?“ ist deshalb gestrichen).
-- Chat nur per Klick über `GroupChat:Send`.
-- Daten nur lokal, kein Gruppen-Sync.
+Standing rules:
+- No auto-rolling.
+- No inspecting other players (that is why M5 "upgrade for whom?" was dropped).
+- Chat only on click, through `GroupChat:Send`.
+- Local data only, no group sync.
 
-Aufwand: S bis ca. 1 Tag, M 2–4 Tage, L über 1 Woche.
+Effort: S up to about 1 day, M 2–4 days, L more than a week.
 
-## Als Nächstes (mittel)
+## Next (medium)
 
-- [ ] **M1 Set-Fortschritt auf der Karte** (M): „Teil 3/8 von Set X – du hast 2“. Verwendet `setID` aus `GetItemInfo` (Rückgabe 16). *Im Spiel prüfen, ob beide Clients es füllen.*
-- [x] **M2 Alt-Übersicht** *(erledigt: Statistik → „Charaktere vergleichen“)* (M): alle eigenen Charaktere nebeneinander mit Würfen, Gewinnen, Glück und letzten Runs. Die Daten liegen schon vor (`run.char`).
-- [ ] **M3 Statistik je Raid-ID und Woche** (M): Grundlage ist `GetSavedInstanceInfo`. Der Wochenvergleich beginnt am Reset-Tag. *Instanz-IDs und Reset-Zeiten auf Forever im Spiel prüfen.*
-- [ ] **M4 Handelsfenster-Erinnerung für gebundene Beute** (M):
-  - Liest `BIND_TRADE_TIME_REMAINING` aus dem Tooltip und zeigt beim Handel mit der Person den Hinweis „Noch 1:42 h handelbar“.
-  - Ins Fenster legt der Spieler selbst, das Addon legt nie etwas hinein.
-  - *Im Spiel prüfen, ob der Client gebundene Beute überhaupt handeln lässt.*
-- [x] **M6 Aussehen-Presets und LibSharedMedia** *(erledigt: Vorlagen auf „Aussehen“, Kartentextur, Sounds je Ereignis)* (M): fertige Kombinationen „Klassisch“, „Kompakt“, „Minimal“ und „Bunt“. Dazu Texturen und Sounds aus LibSharedMedia, wenn es geladen ist.
-- [x] **M8 Deathroll-Saisons** *(erledigt: Saison-Knopf in der Statistik, Monatsbilanz auf der Deathroll-Karte)* (S–M): Bilanz und Bestenliste je Monat, daneben „Allzeit“.
-- [ ] **M9 Daten-Archiv** (M):
-  - Alte Runs werden zu Monatszusammenfassungen verdichtet.
-  - Vorher wird ein Export angeboten, das Verdichten braucht zwei Klicks.
-  - Gegenprobe mit den Zahlen des Dry-Runs.
+- [ ] **M1 Set progress on the card** (M): "part 3/8 of set X — you have 2". Uses `setID` from
+  `GetItemInfo` (return value 16). *Verify in game that both clients fill it.*
+- [x] **M2 Alt overview** *(done: Statistics → "compare characters")* (M): all your characters side
+  by side with rolls, wins, luck and recent runs. The data is already there (`run.char`).
+- [ ] **M3 Statistics per raid ID and week** (M): based on `GetSavedInstanceInfo`. The weekly
+  comparison starts on the reset day. *Verify instance IDs and reset times on Forever in game.*
+- [ ] **M4 Trade-window reminder for bind-on-trade loot** (M):
+  - Reads `BIND_TRADE_TIME_REMAINING` from the tooltip and shows "1:42 h left to trade" when
+    trading with that player.
+  - The player puts items into the window; the addon never does.
+  - *Verify in game whether the client lets bound loot be traded at all.*
+- [x] **M6 Look presets and LibSharedMedia** *(done: presets on "Look", card texture, sounds per
+  event)* (M): ready-made combinations "Classic", "Compact", "Minimal" and "Colorful", plus
+  textures and sounds from LibSharedMedia when it is loaded.
+- [x] **M8 Deathroll seasons** *(done: season button in statistics, monthly balance on the Deathroll
+  card)* (S–M): balance and leaderboard per month, next to "all time".
+- [ ] **M9 Data archive** (M):
+  - Old runs are condensed into monthly summaries.
+  - An export is offered first; condensing takes two clicks.
+  - Cross-check against the numbers of the dry run.
 
-## Später (groß)
+## Later (large)
 
-- [ ] **V1 Lokale Punkte-Light** (DKP-Ersatz für Gildenleiter, L)
-- [ ] **V2 Run-Planer:** „Wo lohnt sich der nächste Run?“ (M, baut auf Q5 auf)
-- [ ] **V3 BiS-Listen-Import** in die Wunschliste (L)
+- [ ] **V1 Local points light** (DKP replacement for guild leaders, L)
+- [ ] **V2 Run planner:** "where is the next run worth it?" (M, builds on Q5)
+- [ ] **V3 BiS list import** into the wish list (L)
 
-## Offene Prüfungen im Spiel
+## Open in-game checks
 
-- Edit Mode und `/fr move`.
-- Das Badge mit FlareUI und `/fr owner`.
-- Der Raid-Tooltip.
-- Würfel-Skins, Animationen und Sounds.
-- Die Breite der Reiter im Personen-Reiter, die Filter für Gilde und Freunde.
-- Das Optionsfenster: Textbreiten, Scrollen, der Eintrag im Spielmenü, Taint.
-- Die Plündermeister-Vergabe.
-- Paket 8: Wirken die Vorlagen? Gibt es LibSharedMedia-Texturen und -Sounds? Ist die Alt-Ansicht lesbar?
-- Paket 7:
-  - Erkennt Q1 die ElvUI-Einstellung `lootRoll`?
-  - Wie sieht die Tour aus?
-  - Erscheint die Datenleiste in Titan Panel oder ElvUI?
-  - Erkennt Q4 „Bereits bekannt“ auf Era über den Scan-Tooltip?
-  - Funktioniert die Sprachausgabe (Q9) auf beiden Clients?
+- Edit mode and `/fr move`.
+- The badge with FlareUI and `/fr owner`.
+- The raid tooltip.
+- Dice skins, animations and sounds.
+- The width of the tabs in the people tab, the guild and friend filters.
+- The options window: text widths, scrolling, the entry in the game menu, taint.
+- Master looter assignment.
+- Package 8: do the presets work? Are LibSharedMedia textures and sounds found? Is the alt view
+  readable?
+- Package 7:
+  - Does Q1 detect ElvUI's `lootRoll` setting?
+  - What does the tour look like?
+  - Does the data bar show up in Titan Panel or ElvUI?
+  - Does Q4 recognise "already known" on Era through the scan tooltip?
+  - Does the text-to-speech output (Q9) work on both clients?

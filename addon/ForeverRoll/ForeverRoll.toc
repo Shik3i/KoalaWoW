@@ -3,9 +3,10 @@
 ## Title-deDE: |cff34d399ForeverRoll|r — Animierter Loot- & Würfel-Tracker
 ## Notes: Animated d100 roll stage, full Blizzard roll-frame replacement, Deathroll tracker, dungeon loot history, and deep customization for WoW: Forever.
 ## Notes-deDE: Animiertes d100-Roll-Overlay, kompletter Ersatz der Blizzard-Rollfenster, Deathroll-Tracker, Dungeon-Loot-Historie und umfangreiche Anpassung für WoW: Forever.
-## Author: KoalaWoW Team
+## Author: KoalaWoW (Shik3i)
 ## Version: 1.0.0
 ## OptionalDeps: Auctionator, TSM
+## X-Website: https://github.com/Shik3i/KoalaWoW
 ## SavedVariables: ForeverRollDB
 
 Locales.lua

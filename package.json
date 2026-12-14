@@ -1,7 +1,7 @@
 {
   "name": "wow-forever-ah-profit",
   "version": "1.0.0",
-  "description": "WoW: Forever AH Profit, Risk & Arbitrage Suite (Web Cockpit + ToS-Compliant Lua Addon)",
+  "description": "KoalaWoW: Auction House analytics, animated loot rolls, gold-per-hour and clam addons for World of Warcraft: Forever (web cockpit + Lua addons)",
   "type": "module",
   "scripts": {
     "start": "node web/server.mjs",
