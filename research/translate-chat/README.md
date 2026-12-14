@@ -45,16 +45,15 @@ inside an instance.
 
 ### Alternatives for the outbound channel
 
-| option | latency | catch |
-|---|---|---|
-| **pixel strip** — the addon draws the text as coloured pixels, the bridge captures them (preferred next step) | < 1 s expected | strip is visible, game window must not be minimised |
-| chat log plus padding to fill the buffer (rdimascio/wow-ai#32) | seconds, unverified on Windows | ~48 KB of filler per message; unknown whether addon lines reach the log |
-| overlay outside the game | — | does not solve outbound; ruled out by the owner |
-| reading game memory | — | rejected: ToS and anti-cheat risk |
+Full notes and sources: [RESEARCH.md](RESEARCH.md). Short version: inside dungeons chat text is
+reportedly a secret value for addons, so a pixel strip would probably only work outside instances.
 
-With a pixel strip the addon reads channel, name and text from the chat events, so the log parser
-is no longer needed. **Open question:** can an addon read party chat inside an instance, or is it a
-[secret value](https://warcraft.wiki.gg/wiki/Secret_Values) on Forever? Check this first.
+1. **Chat log plus padding** — the addon only reacts to the chat event and writes filler so the
+   client flushes its own log. Test this first.
+2. **OCR of the chat window** — fallback, independent of addon restrictions.
+3. Pixel strip — open world only. Memory reading — rejected (ToS, anti-cheat).
+
+---
 
 ### Code review findings (static review, not tested in game)
 
