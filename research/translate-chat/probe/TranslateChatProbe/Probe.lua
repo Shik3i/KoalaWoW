@@ -18,7 +18,16 @@ end
 
 -- ------------------------------------------------------------------ Q1: is chat readable
 -- Secret values (if this client has them) refuse length, comparison and pattern matching.
+local function isSecret(v)
+  local check = rawget(_G, "issecretvalue")
+  if not check then return false end
+  local ok, secret = pcall(check, v)
+  return ok and secret and true or false
+end
+
 local function readable(v)
+  -- ask first: some string functions accept a secret and just return another secret
+  if isSecret(v) then return "SECRET" end
   if v == nil then return "nil" end
   local ok, n = try(string.len, v)
   if not ok then return "SECRET/error (" .. tostring(n) .. ")" end
@@ -26,20 +35,68 @@ local function readable(v)
   return "readable len=" .. tostring(n) .. " match=" .. tostring(ok2 and (hit ~= nil) or "err")
 end
 
+-- ------------------------------------------------------------------ Q5: filler flushes the log
+-- The log is written in ~48 KiB blocks. Print that much filler and see whether the
+-- block (with the chat line before it) reaches the disk.
+local FILL_KB = 55
+local hideFill, filterAdded = false, false
+
+local function addFilter()
+  if filterAdded then return true end
+  local add = rawget(_G, "ChatFrame_AddMessageEventFilter")
+  if not add and ChatFrameUtil then add = ChatFrameUtil.AddMessageEventFilter end
+  if not add then return false end
+  filterAdded = pcall(add, "CHAT_MSG_SYSTEM", function(_, _, text)
+    if not hideFill or isSecret(text) or type(text) ~= "string" then return false end
+    return text:find("^TCFILL ") ~= nil
+  end)
+  return filterAdded
+end
+
+local function fill(kb)
+  if not SendSystemMessage then out("|cffff5555SendSystemMessage does not exist|r") return end
+  kb = math.max(1, math.min(tonumber(kb) or FILL_KB, 200))
+  local line = "TCFILL " .. string.rep("x", 200)
+  local lines = math.ceil(kb * 1024 / (#line + 20)) -- 20: timestamp and line break
+  local failed
+  for _ = 1, lines do
+    local ok, _, err = try(SendSystemMessage, line)
+    if not ok then failed = err break end
+  end
+  if failed then
+    out("|cffff5555SendSystemMessage failed: " .. failed .. "|r")
+  else
+    out("filler: " .. lines .. " lines (~" .. kb .. " KB) at " .. date("%H:%M:%S") ..
+        " — did the log file grow now?")
+  end
+end
+
 local armed = false
+local auto, lastFill = false, 0
 local last = nil
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnEvent", function(_, event, text, author, ...)
+  -- auto fill needs only the event, never the content
+  if auto and GetTime() - lastFill > 5 then
+    lastFill = GetTime()
+    C_Timer.After(0.5, function() fill() end)
+  end
   if not armed then return end
   local chan = tostring(event):gsub("^CHAT_MSG_", "")
+  local lock = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+  if lock then
+    local ok, v = try(lock)
+    out(chan .. " chat lockdown: " .. (ok and tostring(v) or "error"))
+  end
   out(chan .. " text: " .. readable(text))
   out(chan .. " author: " .. readable(author))
-  local lenOk, len = try(string.len, text)
+  local lenOk, len = false, nil
+  if not isSecret(text) then lenOk, len = try(string.len, text) end
   if lenOk and (len or 0) > 0 then
     local ok, sub = try(string.sub, text, 1, 12)
     out(chan .. " first12: " .. (ok and ("|cffffffff" .. sub .. "|r") or "unreadable"))
   end
-  last = chan .. " <- " .. (type(author) == "string" and author or "?")
+  last = chan .. " <- " .. ((not isSecret(author) and type(author) == "string") and author or "?")
 end)
 for _, e in ipairs({ "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_INSTANCE_CHAT",
                      "CHAT_MSG_INSTANCE_CHAT_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_SAY",
@@ -164,9 +221,23 @@ SlashCmdList["TRANSLATECHPROBE"] = function(msg)
     logctl()
   elseif cmd == "api" then
     api()
+  elseif cmd == "fill" then
+    fill(rest ~= "" and rest or nil)
+  elseif cmd == "auto" then
+    auto = not auto
+    out("auto filler " .. (auto and "|cff55ff55on|r — every chat line (max. one per 5 s)" or "off"))
+  elseif cmd == "hide" then
+    hideFill = not hideFill
+    if hideFill and not addFilter() then
+      hideFill = false
+      out("no chat filter API on this client")
+    else
+      out("hide filler lines: " .. tostring(hideFill))
+    end
   else
     out("commands: |cffffffff/probe api|r, |cffffffff/probe chat|r (toggle), " ..
         "|cffffffff/probe sound|r, |cffffffff/probe slots TC_S001|r, |cffffffff/probe log|r")
+    out("log flush: |cffffffff/probe fill [KB]|r, |cffffffff/probe auto|r, |cffffffff/probe hide|r")
     out("start with /probe api, then /probe chat on and type in party")
   end
 end

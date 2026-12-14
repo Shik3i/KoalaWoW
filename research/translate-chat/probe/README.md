@@ -27,9 +27,9 @@ What you want to see:
 [PROBE] PARTY first12: hej, moge ta
 ```
 - `readable len=…` → chat text is normal data, the whole project is viable.
-- `SECRET/error (…)` or `nil` → the client hands out secret values. Then the addon cannot see the
-  text, and **no channel can save it**: pixel strip, chat log and translation all need the string.
-  Stop here and pick a different idea.
+- `SECRET`, `SECRET/error (…)` or `nil` → the client hands out secret values. The addon cannot see
+  the text, so a pixel strip cannot work there. Chat log filler (Test 5) and OCR do not read the
+  string in Lua.
 
 Repeat the same test **inside a dungeon/raid group** — that is the case where secret values would
 show up first. Also test a whisper.
@@ -74,9 +74,26 @@ It calls `LoggingChat()` off/on/on and adds one padding line to the chat frame. 
 - size jumps after `/probe log` → the log is a usable (slow) channel after all,
 - nothing moves → the 48 KiB block behaviour is confirmed, the log stays dead as a live channel.
 
+## Test 5 — does filler push the chat log to disk?
+
+Outside a group, with the PowerShell size watcher from §0 running and `/chatlog` on:
+
+1. `/probe fill` → does the file grow **immediately** by about 48 KiB? Then filler reaches the log.
+2. `/say testzeile`, then `/probe fill` → is `testzeile` in the file right away?
+3. `/probe auto` → filler follows every incoming chat line without reading it.
+4. `/probe hide` hides the filler in the chat window; repeat step 1, because hidden lines may not be
+   logged.
+
+To simulate the dungeon restriction in town (reported by
+[WhatsAHanzi](https://github.com/ParogDev/WhatsAHanzi), not verified by us):
+`/console addonChatRestrictionsForced 1`, then `/probe chat`. Set it back to `0` afterwards.
+
+If Test 5 works, a failed Test 1 is **not** the end: the client writes the chat line into the log
+itself and the addon only needs the event. See [`../RESEARCH.md`](../RESEARCH.md).
+
 ## What the answers mean
 
-- **Test 1 fails** → stop. Live translation is impossible, no workaround exists.
+- **Test 1 fails** → the pixel strip is out in that place. Check Test 5 (or OCR) before giving up.
 - **Test 1 ok, Test 3 shows a fresh read** → the slot mailbox works as designed; build the outbound
   channel (pixel strip) next.
 - **Test 1 ok, Test 3 shows a cached read** → inbound is capped per client start; decide whether

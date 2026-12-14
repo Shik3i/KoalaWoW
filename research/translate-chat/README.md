@@ -110,6 +110,12 @@ Nothing else gets built until these four answers exist. They are cheap to measur
 the architecture — or kill the idea. The probe addon in [`probe/`](probe) measures them without the
 bridge; run sheet and decision matrix are in [`probe/README.md`](probe/README.md).
 
+> **Correction (2026-12-14, after [RESEARCH.md](RESEARCH.md)):** a "no" on question 1 does not end
+> the project, and the pixel strip is not the only live candidate. Chat log filler and OCR never read
+> the string in Lua: the client renders and logs the line itself. Both are untested. The probe got a
+> fifth test (`/probe fill`) for the filler; test that before building a pixel strip, which probably
+> fails inside dungeons.
+
 ### The four questions
 
 1. **Is incoming chat readable data?** `/probe chat` in party and inside a dungeon. If the client
