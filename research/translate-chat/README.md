@@ -1,8 +1,79 @@
 # TranslateChat — live in-game chat translation (PoC + design notes)
 
-**Status:** proof of concept. The bridge side is built and tested end to end; the client side
-(inside the game) has **not** been tested yet. This folder is the handoff package: everything
-needed to finish the verification on a machine that has the game installed.
+**Status (2026-12-14): the plain chat log is rejected as the live outbound channel** — see
+[§0](#0-test-result-the-chat-log-is-not-live-2026-12-14). Sections 1–11 below are the original
+design notes and are kept for reference; where they contradict §0, §0 wins.
+
+---
+
+## 0. Test result: the chat log is not live (2026-12-14)
+
+### Setup
+
+WoW: Forever on Windows 11, `_forever_\Logs\WoWChatLog.txt`, logging switched on with `/chatlog`.
+A PowerShell loop read the file size every 500 ms through a shared read handle:
+
+```powershell
+$f='D:\Games\World of Warcraft\_forever_\Logs\WoWChatLog.txt'; $last=0; while($true){ if(Test-Path $f){ $s=[IO.File]::Open($f,'Open','Read','ReadWrite'); $n=$s.Length; $s.Close(); if($n -ne $last){ '{0:HH:mm:ss}  +{1} Bytes  (total {2})' -f (Get-Date),($n-$last),$n; $last=$n } }; Start-Sleep -Milliseconds 500 }
+```
+
+### Measured
+
+| time | observation |
+|---|---|
+| 10:16:08 | `/chatlog` on, file created, 0 bytes |
+| 10:19:30 | first write, **+49157 bytes** (778 lines, the oldest 3 min 22 s old) |
+| 10:21:52 – 10:21:57 | `/chatlog` off and on again (visible as a gap in the line timestamps) |
+| 10:22:10 | file unchanged: **the toggle flushed nothing** |
+| 10:22:13 | second write, **+49156 bytes** |
+
+### Conclusion
+
+- The client writes the log in blocks of about **48 KiB**. The expected 1–2 s latency is wrong.
+- This was a best case: a busy spot full of profession spam (about 250–300 B/s). Only two of the
+  first 778 lines were actual player chat. In a quiet dungeon group a block can easily take half
+  an hour or more to fill (estimate, not measured).
+- `/chatlog` off/on does not force a write.
+- **Rejected:** tailing the plain chat log, i.e. step 1 of the test plan (§8) fails.
+- The same 48 KiB figure was reported earlier for Forever on macOS
+  ([rdimascio/wow-ai#32](https://github.com/rdimascio/wow-ai/pull/32)).
+
+Not tested: `LoggingChat()` called from Lua, `/reload` as a flush, padding the log, anything
+inside an instance.
+
+### Alternatives for the outbound channel
+
+| option | latency | catch |
+|---|---|---|
+| **pixel strip** — the addon draws the text as coloured pixels, the bridge captures them (preferred next step) | < 1 s expected | strip is visible, game window must not be minimised |
+| chat log plus padding to fill the buffer (rdimascio/wow-ai#32) | seconds, unverified on Windows | ~48 KB of filler per message; unknown whether addon lines reach the log |
+| overlay outside the game | — | does not solve outbound; ruled out by the owner |
+| reading game memory | — | rejected: ToS and anti-cheat risk |
+
+With a pixel strip the addon reads channel, name and text from the chat events, so the log parser
+is no longer needed. **Open question:** can an addon read party chat inside an instance, or is it a
+[secret value](https://warcraft.wiki.gg/wiki/Secret_Values) on Forever? Check this first.
+
+### Code review findings (static review, not tested in game)
+
+Still relevant for the inbound side:
+
+- Slot addons are nested in `AddOns/TranslateChatSlots/`. The client only discovers addons directly
+  under `Interface/AddOns`, so they must be generated as siblings of `TranslateChat/`.
+- `Inbox.lua` runs before SavedVariables are loaded; with entries in it, `ns.Add` →
+  `BuildDisplay` indexes a nil `TranslateChatDB` at login.
+- Prior art says loaded files and raised sound signals stay cached until the client restarts, even
+  across `/reload`
+  ([wow-ai architecture](https://github.com/chelinho139/wow-ai/blob/main/docs/ARCHITECTURE.md)).
+  `/tc reload` would then not refill the pool, and already raised signals would be consumed again.
+- `seq` is never synchronised between bridge and addon: after a bridge restart new messages are
+  dropped as stale.
+- The backlog keeps only the current burst, not the last 25 lines.
+- The polling fallback still requires the signal, so it never loads a slot without one.
+- `publish()` has no error handling; one locked file ends the bridge.
+- Script gate and glossary misfire (Swedish with `ä` treated as German, `procent` → `proc`,
+  no Cyrillic terms).
+- Paths in docs and config say `_retail_`; Forever installs to `_forever_`.
 
 ---
 
