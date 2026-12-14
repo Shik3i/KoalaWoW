@@ -1,0 +1,12 @@
+## Interface: 16001, 11503
+## Title: |cff38bdf8TranslateChat|r
+## Title-deDE: |cff38bdf8TranslateChat|r — Chat-Übersetzungen
+## Notes: Displays chat translations delivered by the companion bridge (LoadOnDemand slots).
+## Notes-deDE: Zeigt Chat-Übersetzungen aus der Bridge an (LoadOnDemand-Slots).
+## Author: KoalaWoW
+## Version: 0.1.0
+## SavedVariables: TranslateChatDB
+
+Slots.lua
+Core.lua
+Inbox.lua

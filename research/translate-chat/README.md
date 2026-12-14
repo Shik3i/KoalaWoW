@@ -1,0 +1,325 @@
+# TranslateChat — live in-game chat translation (PoC + design notes)
+
+**Status:** proof of concept. The bridge side is built and tested end to end; the client side
+(inside the game) has **not** been tested yet. This folder is the handoff package: everything
+needed to finish the verification on a machine that has the game installed.
+
+---
+
+## TL;DR
+
+- Goal: show foreign-language party chat **live in game**, translated — no overlay, no `/reload`.
+- A WoW addon has no network, no `io`, no `loadfile`. The only live inbound channel is addon
+  loading: **load-on-demand slots as a mailbox**.
+- Outbound is the client's own chat log (`Logs/WoWChatLog.txt`, `/chatlog`).
+- 200 slots = 200 publishes per session, **not** 200 messages: one publish carries every line of a
+  burst. Coalescing window 4–6 s (`min_publish_interval`; 5 s as suggested is fine).
+- Built and measured: Python bridge (stdlib only), addon `TranslateChat`, 200 slot addons
+  `TranslateChatSlots/TC_S001…S200`, generator `make-slots.py`.
+- Open and **only verifiable in game**: (1) does the client write incoming party lines to the log,
+  (2) does `PlaySoundFile` return the 0-byte/valid difference (signal channel), (3) does
+  `C_AddOns.LoadAddOn` read the rewritten `Inbox.lua` fresh from disk.
+- Test plan: §8. Font-metric encoding was considered and dropped as too fiddly (owner decision).
+
+---
+
+## 1. What this is
+
+`TranslateChat` translates chat lines that are not in the player's language and shows them in
+a small movable in-game window. Party and instance chat by default; other channels are enabled
+in the bridge config. The addon itself never touches the network — a companion process on the
+same machine (the *bridge*) does the translation and hands the result back into the game.
+
+Target client: **WoW: Forever** (TOC `16001`), Classic Era (`11503`) as a secondary target.
+
+## 2. Why a companion process is required
+
+The WoW Lua sandbox is Lua 5.1 with the standard library cut down:
+
+- no `io`, no sockets, no `os.execute`, no `require`, no `loadfile`, no `package`;
+- SavedVariables are written by the client **only** on `/reload`, logout or exit, and read only
+  at login — they are not a live channel in either direction;
+- nothing an addon writes reaches the disk except those SavedVariables.
+
+So the addon cannot fetch anything. Two things *do* cross the boundary:
+
+1. **Outbound:** the client writes its own chat log (`Logs/WoWChatLog.txt`) including incoming
+   and outgoing lines, once `/chatlog` is active.
+2. **Inbound:** the client reads addon code from disk when it loads an addon. Load-on-demand
+   addons are loaded at runtime, so a file that the bridge rewrites becomes the carrier.
+
+That second channel is the whole trick. It reads no memory, patches no client and injects
+nothing — the client only reads its own addon files, which is exactly what it is designed to do.
+
+## 3. The inbound channel: a LoadOnDemand mailbox
+
+`TranslateChatSlots/TC_S001 … TC_S200` are minimal addons:
+
+```
+TC_S001/
+  TC_S001.toc        ## Interface: 16001, 11503
+                     ## Title: TranslateChat slot 001
+                     ## LoadOnDemand: 1
+  Inbox.lua          -- overwritten by the bridge
+```
+
+Rules that the design depends on (see §11 for prior art):
+
+- **`## LoadWith:` must never be used.** With it, all slots would load at login and the budget
+  would be gone before the first message. Slots must stay load-on-demand only.
+- A slot can be loaded **once per UI session**; `/reload` refills the whole pool. That is why
+  the pool is finite and why a publish costs one slot.
+- The client reads the file **at load time**, so the bridge can rewrite `Inbox.lua` while the
+  game runs, as long as the file (and the folder) existed when the client started. Folders
+  created after start are not discovered.
+- A sound that was played once stays "playable" for the rest of the client process even if the
+  file is emptied again. A 0-byte WAV is not playable. So *"file exists but is empty"* vs
+  *"bridge wrote a valid silent WAV"* is a free one-way signal that costs no slot.
+- The bridge writes the **same payload into all slots** and raises one signal file, so it does
+  not matter which index the addon happens to read.
+
+Payload written by the bridge:
+
+```lua
+TranslateChatSlot = { seq = 7, left = 193, entries = {
+  {chan="PARTY", name="Grzmot", text="<translated>", orig="<original>"} } }
+if TranslateChat_OnSlot then TranslateChat_OnSlot(TranslateChatSlot) end
+TranslateChatSlot = nil
+```
+
+`seq` lets the addon ignore stale payloads, `left` lets it warn before the pool is empty.
+
+## 4. The outbound channel: the chat log
+
+Format (German client locale):
+
+```
+12/14 21:03:11.456  [Gruppe] Grzmot: hej, moge tankowac ale potrzebuje dispella
+```
+
+Channel names are localized — `[Gruppe]`, `[Schlachtzug]`, `[Gilde]`, `[Sagen]`, `[Flüstern]`,
+`[Instanz]`. The parser maps them to canonical names (`PARTY`, `RAID`, `GUILD`, `SAY`,
+`WHISPER`, `INSTANCE_CHAT`) and also accepts the English spelling, because the client locale
+decides.
+
+## 5. Architecture and files
+
+```
+poc/
+  TranslateChat/                 the addon (window, slot polling, slash commands)
+  TranslateChatSlots/            generated by make-slots.py (not committed)
+  make-slots.py                  creates the slot pool, the signal wavs and Slots.lua
+  bridge.py                      chat log tailer + translator + slot publisher
+  config.example.json            copy to config.json and fill in the paths
+  testdata/WoWChatLog.txt        sample log in client format (PL/RU/DE/EN mix)
+```
+
+Data flow:
+
+```
+chat line ──> WoWChatLog.txt ──> bridge: parse, filter, gate
+                                        │
+                                        ├─ cache hit?  ── yes ──> reuse
+                                        └─ no ──> mask jargon ──> translate ──> unmask
+                                        │
+                         coalesce burst (4–6 s) ──> one publish
+                                        │
+                     Inbox.lua in all 200 slots + silent WAV signal
+                                        │
+              addon ticker (0.4 s) ──> PlaySoundFile? ──> LoadAddOn("TC_Sxxx")
+                                        │
+                              TranslateChat window shows the line
+```
+
+Measured latency from log line to window is expected to be 1–2 s; unverified in-game.
+
+## 6. Best practices
+
+### 6.1 Batch bursts, never publish per message
+
+One publish costs one slot, regardless of how many lines it carries. So the unit of cost is the
+*burst*, not the message.
+
+- Coalesce with a quiet window (`min_publish_interval`, default 4.0 s, the owner's suggestion was
+  5 s — that is fine, it only trades ~1 s of latency for fewer publishes).
+- Publish **only when the payload differs** from the last one (signature over `name`+`text`).
+  Re-publishing identical content burns slots for nothing.
+- Measured on the PoC: 18 foreign-language lines in 25 s — one line every 1.4 s, far denser than
+  any real party — produced **4 publishes**. A normal group produces one publish per burst,
+  realistically 10–40 per hour.
+- Keep a `backlog_max` of ~25 entries: the bridge also writes the newest entries into
+  `TranslateChat/Inbox.lua`, which the addon loads at login and on `/reload`. Nothing is ever
+  lost, it can only be late.
+
+### 6.2 Budget policy
+
+- Track the remaining budget in the bridge and ship it in every payload (`left`).
+- Stretch the interval when the pool runs low: ×1.5 below 80 slots left, ×2.5 below 30. The last
+  slots should go to the lines that matter.
+- At 0 the bridge switches to **reload mode**: it keeps the backlog file fresh and stops spending
+  slots. In-game `/tc reload` (a slash handler calling `ReloadUI()`, which is hardware-gated the
+  same way the built-in `/reload` is) refills the pool in about a second and keeps the window
+  position.
+- Pool size is a config choice: `python make-slots.py --slots 1000` (game must be closed). Each
+  slot is two tiny files; 1000 slots ≈ 2000 files, ~1.2 MB, 5× budget. Costs: startup scan time
+  and 1000 entries in the addon list — Forever does not know `ShowInAddOnList`, so they cannot be
+  hidden.
+- Do not silently spend slots on polling. Polling without a signal that a slot holds data costs
+  one slot per poll (20 s polling = 66 minutes per 200 slots).
+
+### 6.3 Jargon masking is mandatory
+
+Free engines mangle WoW vocabulary, and it is not subtle. Verified against
+`translate.googleapis.com` (PL→DE):
+
+| input | raw translation | verdict |
+|---|---|---|
+| `potrzebuje dispella` | „ich brauche eine **Bannung**" | wrong |
+| `moge tankowac` | „ich kann **auftanken**" | wrong |
+| `кто идет в подземелье` | „wer geht in den **Kerker**" | wrong |
+
+Fix: replace known terms with a neutral token before the request and restore them afterwards.
+`XQ1`, `XQ2`, … survive translation untouched, and the engine still inflects the article around
+them correctly („ich brauche einen **XQ1**").
+
+- match stems with up to 4 extra word characters, otherwise inflected forms slip through
+  (`tankowac`, `dispella`, `bossa`);
+- restore by index (`XQ(\d+)`), not by re-translating the token;
+- bracket variants (`<term>`, `{{term}}`) survive too, but private-use characters (U+E000) are
+  swallowed — do not use them;
+- keep the list short and WoW-specific (dispel, tank, healer, dps, pull, aggro, buff, debuff,
+  taunt, kite, proc, aoe, gcd, mana, threat, dungeon, raid, boss, mob, trash, wipe, loot, greed,
+  roll, stealth, interrupt, kick, summon, portal).
+
+### 6.4 Cost and noise control
+
+- Script gate: Cyrillic, Greek, CJK, Hangul, Thai, Arabic always qualify. Latin text needs
+  `min_words` (3) words and no German/English stop words.
+- After the translation, check the `detected` language from the API response and drop the line if
+  it is already the target language. Never touch `ok`, `gg`, `1`, `^^`.
+- Cache by SHA1 of the source text (chat is highly repetitive, expect 60–80 % hits).
+- Never translate the player's own lines (`self_name`) — the API would mangle the name too.
+
+### 6.5 Payload and I/O safety
+
+- Write atomically: temp file + `os.replace`, for `Inbox.lua` and for the signal WAV. A half
+  written Lua file would throw a load error inside the client.
+- Escape backslashes, double quotes and newlines when generating Lua; strip control characters.
+- In the addon, neutralise `|` in foreign text (`gsub("|", "¦")`) before handing it to a
+  font string — otherwise chat text can inject colour codes or item links into the UI.
+- Never read or write the game's memory, never inject, never patch the client, no external CDNs.
+  Everything here stays inside "the client reads its own addon files" and "the client writes its
+  own log".
+
+### 6.6 Failure policy
+
+- Timeout, 429, garbage response: skip that line and keep going. A missing translation must never
+  block the queue.
+- Three consecutive API errors: back off 30 s.
+- Slot exhaustion: reload mode, never an error dialog.
+- Chat log missing: say so and exit with the path it looked for, instead of running blind.
+
+### 6.7 Addon conventions (repo rules)
+
+- Pure Lua, no global namespace pollution beyond `TranslateChatDB` plus the
+  `TranslateChatSlotCount` / `TranslateChat_OnSlot` the bridge payload needs.
+- `## Interface: 16001, 11503`; slot TOCs `## Interface: 16001, 11503` and `## LoadOnDemand: 1`.
+- DE/EN localization for every user-visible string.
+- `ScrollingMessageFrame` instead of a tooltip/frame hack; colour textures instead of
+  `BackdropTemplate` (not available on 11503); `SetTimeVisible(0)`, `SetFading(false)`,
+  `SetMaxLines(400)`.
+- No `/run` based probes in this client: once an addon has touched the chat frame, `/run` is
+  blocked with `ADDON_ACTION_BLOCKED`. Slash handlers only.
+
+## 7. What is verified
+
+Bridge side, real runs (Python 3.14, real gtx API, sample log in client format):
+
+- channel whitelist: `PARTY` translated, `GUILD`/`SAY`/`RAID` skipped, own lines filtered;
+- DE/EN lines dropped, PL/RU translated;
+- jargon masking: before „ich brauche eine Bannung", after „ich brauche dispel";
+- batching: 18 lines / 25 s → 4 publishes (`#1/300` … `#4/300`, `Budget 296`);
+- budget: with `slots=3` and `slots=1` the counter, the interval stretch, the reload-mode switch
+  and the backlog file all behave as designed;
+- generated Lua compiles (checked with fengari, Lua 5.3 parser — the code itself stays 5.1
+  compatible).
+
+## 8. Not verified — the in-game test plan
+
+Run in this order, stop at the first failure and report which step died.
+
+**Step 1 — does the client write the log?**
+`/chatlog` in game, then have someone (or a second account) write into party chat.
+Expected: new line in `_retail_/Logs/WoWChatLog.txt` shaped like
+`MM/DD HH:MM:SS.mmm  [Gruppe] Name: text`, and it appears within a second.
+Failure ⇒ outbound channel dead; report the client locale and what the file does contain.
+
+**Step 2 — signal channel.**
+Install both addons, restart the client (mandatory: the slot folders must exist at start), log in,
+`/tc status`.
+Expected chat line: `TranslateChat geladen — 0/200 Slots, /tc help` and `sound=true`.
+If it says `Signal-Kanal nicht nutzbar (empty=…, valid=…)` the WAV trick does not work here ⇒
+fallback is polling (the ticker already drops to 20 s), but then the pool must be much larger
+(`--slots 1000`).
+
+**Step 3 — first publish.**
+With the bridge running (`python bridge.py --once` after one foreign party line), the bridge log
+must show `[publish] #1/200 -> sig/001.wav, N Zeile(n), Budget 199`.
+Expected in game within ~2 s: window appears with the translated line (plus the original below it,
+grey, `showOrig`).
+
+**Step 4 — freshness.** Write a second line. The bridge publishes `#2` and raises `sig/002.wav`.
+If the window shows the *old* text again, the client caches `Inbox.lua` content ⇒ report; the
+design needs a per-publish file then.
+
+**Step 5 — many messages.** Write 20 lines in a burst, 1 s apart.
+Expected: ~3–5 publishes, all lines visible, order preserved, no duplicates.
+
+**Step 6 — budget.** `/tc status` shows `geladen N/200` and `laut Bridge noch M`.
+Force exhaustion with `--slots 2` in `config.json`, then `/tc reload` and check the pool is full
+again, the window keeps its position and the backlog appears.
+
+**Step 7 — rough edges.** `/reload` while the bridge runs (must not break), client restart with a
+stale `Inbox.lua` on disk (must not spam the last story twice), combat (no protected-frame
+errors), Cyrillic/Chinese originals (font coverage — if boxes appear, bundle a font with the
+needed glyph range or hide `showOrig` by default).
+
+Report back: exact client version, `sound` flag, publish/`seq` numbers, what the window showed
+per step, and the client's own error output (`/console scriptErrors 1`).
+
+## 9. Config reference (`config.json` next to `bridge.py`)
+
+- `addons_dir` — `…/Interface/AddOns` (must contain `TranslateChat/`).
+- `chatlog` — full path to `WoWChatLog.txt`; auto-detected next to `addons_dir` if empty.
+- `channels` — `["PARTY", "INSTANCE_CHAT"]` by default; add `RAID`, `GUILD`, `WHISPER`,
+  `SAY`, `YELL`, `CHANNEL`, `OFFICER` as wanted.
+- `target` — `de`.
+- `self_name` — character name, so own lines are skipped.
+- `min_words` — 3 (latin script gate).
+- `min_publish_interval` — 4.0 s quiet/coalescing window (5.0 is fine).
+- `debounce` — 0.45 s, wait for a burst to finish before translating it.
+- `poll` — 0.4 s log polling.
+- `slots` — must match `make-slots.py --slots`.
+- `backlog_max` — 25 lines kept in `TranslateChat/Inbox.lua`.
+- `cache` / `max_cache` — SHA1 cache in `cache.json`.
+
+CLI: `python bridge.py [--addons-dir DIR] [--chatlog FILE] [--once] [--from-start]`.
+
+## 10. Open questions
+
+- Can a spent slot be recycled without `/reload` (e.g. `C_AddOns.DisableAddOn` + `LoadAddOn`)?
+  Untested. If yes, the pool limit disappears.
+- Does the client read a *modified* `Inbox.lua` for a slot it has never loaded? The design assumes
+  yes (content is read at load time).
+- Does the client pick up slot folders created while it is running? Assume no, hence "game closed".
+- Font-metric encoding (widths of a generated font as a data channel) would remove the pool limit
+  entirely; considered too fiddly, dropped by owner decision.
+
+## 11. Prior art
+
+- `chelinho139/wow-ai` — architecture notes on the sandbox, the load-on-demand slot mailbox and
+  the sound signal (the same 200-slot pool).
+- `rdimascio/wowgpt` — transport alternatives; same constraints, pixel-strip outbound channel.
+
+Both channels used here (chat log out, addon loading in) are the client's own documented
+behaviour; nothing is injected, hooked or patched.
