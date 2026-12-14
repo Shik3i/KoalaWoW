@@ -39,11 +39,11 @@ def main():
 
     addon = os.path.join(root, "TranslateChat")
     sig = os.path.join(addon, "sig")
-    slots_dir = os.path.join(root, "TranslateChatSlots")
+    # WoW only discovers addons directly under Interface/AddOns — one folder and TOC per slot
+    slots_dir = root
     if not os.path.isdir(addon):
         sys.exit("TranslateChat/ fehlt in %r" % root)
     os.makedirs(sig, exist_ok=True)
-    os.makedirs(slots_dir, exist_ok=True)
 
     if not os.path.exists(os.path.join(sig, "_valid.wav")):
         with open(os.path.join(sig, "_valid.wav"), "wb") as fh:
@@ -64,6 +64,12 @@ def main():
         wav = os.path.join(sig, "%03d.wav" % i)
         if not os.path.exists(wav):
             open(wav, "wb").close()
+
+    # drop the legacy nested layout of the first PoC, the client never saw those addons
+    legacy = os.path.join(root, "TranslateChatSlots")
+    if os.path.isdir(legacy):
+        shutil.rmtree(legacy, ignore_errors=True)
+        print("removed legacy TranslateChatSlots/ (nested, not discovered by the client)")
 
     # ueberzaehlige Slots und Signale entfernen (nur eigene Muster)
     for name in os.listdir(slots_dir):

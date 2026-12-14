@@ -1,6 +1,6 @@
 {
-  "addons_dir": "C:\\\\Program Files (x86)\\\\World of Warcraft\\\\_retail_\\\\Interface\\\\AddOns",
-  "chatlog": "C:\\\\Program Files (x86)\\\\World of Warcraft\\\\_retail_\\\\Logs\\\\WoWChatLog.txt",
+  "addons_dir": "C:\\\\Program Files (x86)\\\\World of Warcraft\\\\_forever_\\\\Interface\\\\AddOns",
+  "chatlog": "C:\\\\Program Files (x86)\\\\World of Warcraft\\\\_forever_\\\\Logs\\\\WoWChatLog.txt",
   "channels": [
     "PARTY",
     "INSTANCE_CHAT"

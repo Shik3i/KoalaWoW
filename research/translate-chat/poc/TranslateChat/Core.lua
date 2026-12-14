@@ -130,8 +130,15 @@ function ns.OnSlot(data)
       ns.warnedLow = false
     end
   end
-  if data.seq and translateChatLastSeq and data.seq <= translateChatLastSeq then return end
-  if data.seq then translateChatLastSeq = data.seq end
+  -- dedupe by content, not by seq: a restarted bridge starts at 1 again and every slot it
+  -- re-raises would otherwise be dropped as stale
+  local parts = {}
+  for i, e in ipairs(data.entries) do
+    parts[i] = tostring(e.name) .. "\30" .. tostring(e.text)
+  end
+  local sig = table.concat(parts, "\31")
+  if sig == "" or sig == translateChatLastSig then return end
+  translateChatLastSig = sig
   for _, e in ipairs(data.entries) do ns.Add(e) end
 end
 

@@ -229,7 +229,8 @@ class Publisher:
         self.addons_dir = addons_dir
         self.sig_dir = os.path.join(addons_dir, "TranslateChat", "sig")
         self.backlog_path = os.path.join(addons_dir, "TranslateChat", "Inbox.lua")
-        self.slot_root = os.path.join(addons_dir, "TranslateChatSlots")
+        # slot addons are siblings of TranslateChat/: the client only looks one level deep
+        self.slot_root = addons_dir
         self.slots = slots
         self.backlog_max = backlog_max
         self.seq = 0
@@ -277,11 +278,29 @@ class Publisher:
         self.seq += 1
         self.last_entries = signature
         body = self._slot_lua(entries)
+        written = 0
         for i in range(1, self.slots + 1):
-            self._atomic_write(os.path.join(self.slot_root, "TC_S%03d" % i, "Inbox.lua"), body)
+            d = os.path.join(self.slot_root, "TC_S%03d" % i)
+            if not os.path.isdir(d):
+                continue
+            try:
+                self._atomic_write(os.path.join(d, "Inbox.lua"), body)
+                written += 1
+            except OSError as exc:
+                # a locked or vanished folder must not end the session
+                print("[publish] Schreibfehler in %s: %s" % (d, exc))
+        if not written:
+            self.seq -= 1
+            self.last_entries = None
+            print("[publish] kein Slot-Ordner unter %s — make-slots.py laufen lassen"
+                  % self.slot_root)
+            return False
         # backlog: read by the addon at login and on /reload — nothing is lost when slots run out
         back = entries[-self.backlog_max:]
-        self._atomic_write(self.backlog_path, self._slot_lua(back))
+        try:
+            self._atomic_write(self.backlog_path, self._slot_lua(back))
+        except OSError as exc:
+            print("[publish] Backlog nicht geschrieben: %s" % exc)
         idx = ((self.seq - 1) % self.slots) + 1
         sig = os.path.join(self.sig_dir, "%03d.wav" % idx)
         tmp = sig + ".tmp"
@@ -313,6 +332,7 @@ def main():
     ap.add_argument("--chatlog")
     ap.add_argument("--from-start", action="store_true", help="bestehende Zeilen mitlesen")
     ap.add_argument("--once", action="store_true", help="nur einen Durchlauf (Test)")
+    ap.add_argument("--slots", type=int, help="Slot-Anzahl ueberschreiben (muss zu make-slots.py passen)")
     args = ap.parse_args()
 
     conf = dict(DEFAULTS)
@@ -321,6 +341,8 @@ def main():
         conf["addons_dir"] = args.addons_dir
     if args.chatlog:
         conf["chatlog"] = args.chatlog
+    if args.slots:
+        conf["slots"] = args.slots
     if not conf["addons_dir"] or not os.path.isdir(os.path.join(conf["addons_dir"], "TranslateChat")):
         sys.exit("addons_dir fehlt/falsch: %r (muss .../Interface/AddOns sein)" % conf["addons_dir"])
     if not conf["chatlog"]:

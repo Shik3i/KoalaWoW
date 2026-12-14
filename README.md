@@ -29,8 +29,8 @@ CurseForge releases: in preparation — the links will be added here and in each
 ## Installation
 
 **Manual (works today):** copy the addon folder you want into
-`<WoW>/_retail_/Interface/AddOns/` (or `_classic_era_` / `_classic_`, depending on the client you
-play Forever on), restart the client, enable the addon on the character-select screen. In game,
+`<WoW>/_forever_/Interface/AddOns/` (Forever's client folder; `_retail_`, `_classic_era_` or
+`_classic_` for other clients), restart the client, enable the addon on the character-select screen. In game,
 type the addon's command with `help` for its options, e.g. `/fr help`.
 
 **CurseForge:** addons will be published there as separate projects, so you can install and
