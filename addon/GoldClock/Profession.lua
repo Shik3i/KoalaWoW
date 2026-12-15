@@ -678,6 +678,78 @@ function GC:CraftEstimate(r, memo, key)
     return est
 end
 
+-- craft after craft through the offers: the k-th craft costs the next n pieces of every reagent (the ladder of its last
+-- listing, else its single price). Stops where one more craft would lose money ("price"), where the offers seen end
+-- ("stock"), where the money would not reach ("budget", only with a budget) or at BEST_MAX ("cap").
+-- Returns crafts, their profit, their cost, why it stopped.
+local function Walk(r, est, lists, budget)
+    local k, total, spent, why = 0, 0, 0, "cap"
+    while k < BEST_MAX do
+        local nextCost, outOfStock = 0, false
+        for i, rg in ipairs(r.reagents) do
+            local ladder = lists[i]
+            for j = k * rg.n + 1, (k + 1) * rg.n do
+                local p
+                if ladder then
+                    p = ladder[j]
+                    if not p then outOfStock = true end
+                else
+                    p = est.unit[rg.id] or 0
+                end
+                nextCost = nextCost + (p or 0)
+            end
+        end
+        if outOfStock then why = "stock" break end
+        local gain = est.value - nextCost
+        if gain <= 0 then why = "price" break end
+        if budget and spent + nextCost > budget then why = "budget" break end
+        total, spent, k = total + gain, spent + nextCost, k + 1
+    end
+    return k, total, spent, why
+end
+
+-- the ladders of the reagents of a recipe at a price source (nil where there is none: vendor reagents, no listing seen)
+local function Lists(r, memo, key)
+    local def = BY_KEY[key]
+    local buyKey = def and def.buy or key
+    local lists, any = {}, false
+    for i, rg in ipairs(r.reagents) do
+        if buyKey == "AUCTIONATOR" and not Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) then
+            lists[i] = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, BEST_MAX * rg.n) end)
+        end
+        if lists[i] then any = true end
+    end
+    return lists, any
+end
+
+-- what to make with `budget` copper: how many crafts of the recipe it buys, their cost, profit and time; nil when the
+-- recipe is not rated (cooldown, unknown price, slow seller) or loses money at the first craft
+function GC:CraftBudgetPlan(r, memo, key, budget)
+    local est = self:CraftEstimate(r, memo, key)
+    if not est.perHour or not est.value then return nil end
+    local lists = Lists(r, memo, key)
+    local k, profit, cost, why = Walk(r, est, lists, budget)
+    if k < 1 or profit <= 0 then return nil end
+    return { id = r.id, name = r.name, n = k, profit = profit, cost = cost, sec = est.sec * k, why = why,
+        roi = cost > 0 and floor(profit * 100 / cost + 0.5) or 0 }
+end
+
+-- the money the player may spend: what they carry less a buffer (percent)
+function GC:CraftBuffer()
+    local v = self.db and tonumber(self.db.craftBuffer)
+    if not v or v < 0 or v > 90 then v = 10 end
+    return v
+end
+
+function GC:CraftBudget()
+    local money = GetMoney and Num(Safe(GetMoney())) or 0
+    return floor(money * (100 - self:CraftBuffer()) / 100)
+end
+
+function GC:CraftMode()
+    return self.db and self.db.craftMode == "BUDGET" and "BUDGET" or "RATE"
+end
+
 -- the same recipe made `qty` times, buying through the offers that were seen: the cheapest pieces first, the dearer ones
 -- after (the ladder of the last listing that was looked at). Without a listing every piece costs the single price and
 -- the figure is marked as not exact. Fills est.bCost, est.bProfit, est.bExact, est.bShort and, where the offers show a
@@ -715,29 +787,8 @@ function GC:CraftBatch(r, memo, key, qty, est)
     est.bCost, est.bProfit, est.bExact, est.bShort = cost, est.value * qty - cost, exact, short
     -- how far it pays: the k-th craft costs the next n pieces of every reagent; stop when that is more than it brings
     if anyLadder then
-        local total, why = 0, nil
-        local k = 0
-        while k < BEST_MAX do
-            local nextCost, outOfStock = 0, false
-            for i, rg in ipairs(r.reagents) do
-                local ladder = lists[i]
-                for j = k * rg.n + 1, (k + 1) * rg.n do
-                    local p
-                    if ladder then
-                        p = ladder[j]
-                        if not p then outOfStock = true end
-                    else
-                        p = est.unit[rg.id] or 0
-                    end
-                    nextCost = nextCost + (p or 0)
-                end
-            end
-            if outOfStock then why = "stock" break end
-            local gain = est.value - nextCost
-            if gain <= 0 then why = "price" break end
-            total, k = total + gain, k + 1
-        end
-        est.bestN, est.bestProfit, est.bestWhy = k, total, why or "cap"
+        local k, total, _, why = Walk(r, est, lists)
+        est.bestN, est.bestProfit, est.bestWhy = k, total, why
     end
     return est
 end
@@ -745,9 +796,14 @@ end
 -- the best learned recipes of the open profession by profit per hour; the rate of each source on its own, ranked by
 -- the mean of the rates there are. A pass over the recipes is a job that works a few recipes at a time: all of them at
 -- once (some hundred recipes, each with its prices) would stall the frame.
-function GC:CraftBestJob(api, sources, memo)
+function GC:CraftBestJob(api, sources, memo, budget)
     sources = sources or self:CraftSources()
-    local job = { ids = api.All(), i = 0, list = {}, memo = memo or {} }
+    local job = { ids = api.All(), i = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {} }
+    -- the budget plan is made at one source: Safe where it exists, else Auctionator, else the first
+    local bkey = sources[1] and sources[1].key
+    for _, s in ipairs(sources) do if s.key == "SAFE" then bkey = "SAFE" end end
+    if bkey ~= "SAFE" then for _, s in ipairs(sources) do if s.key == "AUCTIONATOR" then bkey = "AUCTIONATOR" end end end
+    job.budgetKey = bkey
     function job.Step(j, count)
         for _ = 1, count do
             j.i = j.i + 1
@@ -768,6 +824,10 @@ function GC:CraftBestJob(api, sources, memo)
                     entry.score = sum / n
                     j.list[#j.list + 1] = entry
                 end
+                if j.budget and j.budgetKey and j.budget > 0 then
+                    local plan = GC:CraftBudgetPlan(r, j.memo, j.budgetKey, j.budget)
+                    if plan then j.budgetList[#j.budgetList + 1] = plan end
+                end
             end
         end
         return false
@@ -778,6 +838,11 @@ function GC:CraftBestJob(api, sources, memo)
             return (a.name or "") < (b.name or "")
         end)
         while #j.list > TOP_N do j.list[#j.list] = nil end
+        tsort(j.budgetList, function(a, b)
+            if a.profit ~= b.profit then return a.profit > b.profit end
+            return (a.name or "") < (b.name or "")
+        end)
+        while #j.budgetList > TOP_N do j.budgetList[#j.budgetList] = nil end
         return j.list
     end
     return job
@@ -1073,6 +1138,11 @@ function Panel:Build(parent)
     f.sep = Solid(f, "BORDER", 1, 1, 1, 0.10)
     f.sep:SetHeight(1)
     f.bestTitle = Text(f, "GameFontNormalSmall")
+    f.mode = Button(f, "", 120, function()
+        GC.db.craftMode = GC:CraftMode() == "BUDGET" and "RATE" or "BUDGET"
+        Panel.topAt, Panel.topBudget, Panel.dirty = nil, nil, true
+        Panel:Render()
+    end, function() return GC:L("CRAFT_MODE_TITLE"), GC:L("CRAFT_MODE_TT", GC:CraftBuffer()) end)
     f.best = {}
     for i = 1, TOP_N do
         local row = { name = Text(f, "GameFontHighlightSmall"), cells = {}, bars = {} }
@@ -1298,34 +1368,55 @@ function Panel:Render()
         y = y + ROW + 4
     end
 
-    -- the best recipes
+    -- the best recipes: per hour, or what the gold in the bags buys (the mode button)
     local top = self.top or {}
     if not fold and not self.job and (not self.top or not self.topAt or now - self.topAt >= self:TopSeconds()) then
-        self.job = GC:CraftBestJob(api, sources, self:Memo())
+        self.job = GC:CraftBestJob(api, sources, self:Memo(), GC:CraftMode() == "BUDGET" and GC:CraftBudget() or nil)
     end
     model.top = top
-    f.sep:Hide() f.bestTitle:Hide()
+    local budgetMode = GC:CraftMode() == "BUDGET"
+    local list = budgetMode and (self.topBudget or {}) or top
+    model.budget = budgetMode and list or nil
+    f.sep:Hide() f.bestTitle:Hide() f.mode:Hide()
     for _, row in ipairs(f.best) do
         row.hit:Hide()
         row.name:Hide()
         for c = 1, MAX_COLS do row.cells[c]:Hide() row.bars[c]:Hide() end
     end
-    if not fold and #top > 0 then
+    if not fold and (#top > 0 or (budgetMode and self.topBudget)) then
         y = y + 4
         f.sep:ClearAllPoints()
         f.sep:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
         f.sep:SetWidth(width - 2 * PAD)
         f.sep:Show()
         y = y + 5
-        f.bestTitle:SetText(GC:L("CRAFT_BEST"))
-        Place(f.bestTitle, f, PAD, y, width - 2 * PAD, "LEFT")
-        f.bestTitle:Show()
-        y = y + ROW + 2
-        local best = {}
-        for _, e in ipairs(top) do
-            for key, v in pairs(e.rates) do if v > (best[key] or 0) then best[key] = v end end
+        if budgetMode then
+            local srcLabel = ""
+            for _, s in ipairs(sources) do if s.key == self.budgetKey then srcLabel = Label(s) end end
+            f.bestTitle:SetText(GC:L("CRAFT_BUDGET_TITLE", GC:Money(self.budgetGold or GC:CraftBudget()), GC:CraftBuffer(), srcLabel))
+        else
+            f.bestTitle:SetText(GC:L("CRAFT_BEST"))
         end
-        for i, e in ipairs(top) do
+        Place(f.bestTitle, f, PAD, y, math.max(40, width - 2 * PAD - 124), "LEFT")
+        f.bestTitle:Show()
+        f.mode.text:SetText(GC:L(budgetMode and "CRAFT_MODE_BUDGET" or "CRAFT_MODE_RATE"))
+        f.mode:ClearAllPoints()
+        f.mode:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(y - 3))
+        f.mode:Show()
+        y = y + ROW + 4
+        if budgetMode and #list == 0 then
+            f.status:SetText(GREY .. GC:L("CRAFT_BUDGET_NONE") .. "|r")
+            Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
+            f.status:Show()
+            y = y + ROW + 4
+        end
+        local best = {}
+        if not budgetMode then
+            for _, e in ipairs(list) do
+                for key, v in pairs(e.rates) do if v > (best[key] or 0) then best[key] = v end end
+            end
+        end
+        for i, e in ipairs(list) do
             local row = f.best[i]
             row.hit.recipe = e.id
             row.hit:ClearAllPoints()
@@ -1335,12 +1426,19 @@ function Panel:Render()
             row.name:SetText(format("%d. %s", i, e.name or "?"))
             Place(row.name, f, PAD, y, LABEL_W - 6, "LEFT")
             row.name:Show()
-            for c, s in ipairs(sources) do
-                local v = e.rates[s.key]
-                row.cells[c]:SetText(v and ((e.approx[s.key] and "~" or "") .. Rate(v)) or (GREY .. "-|r"))
-                Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
-                row.cells[c]:Show()
-                if v then PlaceBar(row.bars[c], f, colX(c) + 6, y + ROW, colW - 12, v / (best[s.key] or v), s) end
+            if budgetMode then
+                local why = e.why and GREY .. " " .. GC:L("CRAFT_WHY_" .. string.upper(e.why)) .. "|r" or ""
+                row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, GC:Money(e.cost), Signed(e.profit), e.roi, Duration(e.sec)) .. why)
+                Place(row.cells[1], f, PAD + LABEL_W, y, math.max(60, width - 2 * PAD - LABEL_W), "LEFT")
+                row.cells[1]:Show()
+            else
+                for c, s in ipairs(sources) do
+                    local v = e.rates[s.key]
+                    row.cells[c]:SetText(v and ((e.approx[s.key] and "~" or "") .. Rate(v)) or (GREY .. "-|r"))
+                    Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
+                    row.cells[c]:Show()
+                    if v then PlaceBar(row.bars[c], f, colX(c) + 6, y + ROW, colW - 12, v / (best[s.key] or v), s) end
+                end
             end
             y = y + ROW + 4
         end
@@ -1398,6 +1496,8 @@ function Panel:StepJob()
         if job:Step(t0 and 1 or 15) then
             self.job = nil
             self.top, self.topAt = job:Result(), Now()
+            self.topBudget, self.budgetKey, self.budgetGold = job.budget and job.budgetList or nil, job.budgetKey, job.budget
+            if (GC:CraftMode() == "BUDGET") ~= (job.budget ~= nil) then self.topAt = nil end -- the mode changed meanwhile
             self:Render()
             return
         end
@@ -1482,6 +1582,25 @@ function GC:CraftCommand(arg)
     end
     if low == "scan" then
         self:CraftScan(false)
+        return
+    end
+    local buffer = low:match("^buffer%s+(%d+)") or low:match("^puffer%s+(%d+)")
+    if buffer then
+        self.db.craftBuffer = math.min(90, tonumber(buffer))
+        Panel.dirty, Panel.topAt, Panel.topBudget = true, nil, nil
+        self:Print(self:L("CRAFT_BUFFER_SET", self:CraftBuffer()))
+        return
+    end
+    if low == "budget" or low == "mode budget" then
+        self.db.craftMode = "BUDGET"
+        Panel.dirty, Panel.topAt, Panel.topBudget = true, nil, nil
+        self:Print(self:L("CRAFT_MODE_SET", self:L("CRAFT_MODE_BUDGET")))
+        return
+    end
+    if low == "mode rate" then
+        self.db.craftMode = "RATE"
+        Panel.dirty, Panel.topAt = true, nil
+        self:Print(self:L("CRAFT_MODE_SET", self:L("CRAFT_MODE_RATE")))
         return
     end
     if low == "prices clear" or low == "preise leeren" then

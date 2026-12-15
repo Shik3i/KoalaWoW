@@ -19,6 +19,8 @@ unlock | craft | report | status]`
 | `craft on` / `craft off` | show / hide the panel (also a switch in the settings) |
 | `craft cut N` | auction house cut in percent (default 5) |
 | `craft rate X` | minimum TSM sale rate, `0` shows everything (default 0.25) |
+| `craft budget` / `craft mode rate` | the list under the table shows the best use of your gold / the best recipes per hour (also the mode button) |
+| `craft buffer N` | share of your gold that stays untouched in the budget mode (default 10) |
 | `craft scan` | update prices, same as the button (auction house open, Auctionator only) |
 | `craft prices` / `craft prices clear` | how many prices the book holds for this realm and how old they are / delete them |
 
@@ -52,6 +54,13 @@ hour" with a bar per rate. Buttons: **x1** (amount of crafts), update prices, fo
   pieces of every reagent - and stops where one more craft would lose money (`price`) or where the offers seen end
   (`!`, `stock`). The TSM column has no ladder (flat market value) and shows no such amount. Not modelled:
   the sale price falling when you sell many pieces.
+- **List mode** (button at the title of the list): "per hour" (default) or "my gold". The gold mode takes the
+  money you carry less a buffer (`craft buffer`, 10 %), and for every learned recipe (priced at the Safe column,
+  else Auctionator) walks craft after craft through the offers (the same ladder as above) until the gold would
+  not reach, the offers seen end, or one more craft would lose money. It lists the five recipes with the most
+  profit for that money: amount, cost, profit (and % of the cost), time at the cast time, and why it stops
+  (`gold ends`, `price jump`, `offers end`, `limit` = 1000 crafts). One recipe per line, the budget is not split
+  between recipes, and the money coming back from selling is not reinvested. A click opens the recipe.
 - **Stale prices**: the update button turns amber when the oldest auction price among the selected recipe's
   product and reagents is 3 days old or more (or was never seen); its tooltip says how old. When you open the
   auction house and all saved prices are at least 3 days old, one chat line says so.

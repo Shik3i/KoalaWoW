@@ -1694,3 +1694,55 @@ gmatrix("GoldClock/35 (craft): many crafts buy through the offers seen, and the 
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/36 (craft): the budget mode lists what the gold in the bags buys, with a buffer", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    MONEY = 100000
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    local f = P.frame
+    CK("default mode: per hour", GC:CraftMode(), "RATE")
+    CK("buffer default", GC:CraftBuffer(), 10)
+    CK("budget is the money less 10%", GC:CraftBudget(), 90000)
+    f.mode._s.OnClick(f.mode)
+    CK("budget mode", GC:CraftMode(), "BUDGET")
+    P.topAt = nil
+    Pass(3)
+    local list = P.model.budget
+    CK("a list", list ~= nil and #list > 0, true)
+    -- Bolts: 100c a craft, 185 profit: the budget buys 900; the bar (300c a craft) would get 300
+    CK("the best use is Bolts", list[1].name, "Bolts")
+    CK("900 crafts", list[1].n, 900)
+    CK("they cost the whole budget", list[1].cost, 90000)
+    CK("profit", list[1].profit, 900 * 185)
+    CK("stopped by the gold", list[1].why, "budget")
+    local bar
+    for _, e in ipairs(list) do if e.name == "Bronze Bar" then bar = e end end
+    CK("the bar gets 300", bar and bar.n, 300)
+    CK("row shows the amount", f.best[1].cells[1]:GetText():find("x900", 1, true) ~= nil, true)
+    CK("title names the money", f.bestTitle:GetText():find("10%", 1, true) ~= nil, true)
+    CK("click opens the recipe", f.best[1].hit.recipe, list[1].id)
+    -- the buffer is a setting
+    SlashCmdList.GOLDCLOCK("craft buffer 50")
+    CK("buffer 50", GC:CraftBuffer(), 50)
+    CK("budget half", GC:CraftBudget(), 50000)
+    Pass(3)
+    CK("500 bolts now", P.model.budget[1].n, 500)
+    -- nothing affordable
+    MONEY = 50
+    SlashCmdList.GOLDCLOCK("craft buffer 10")
+    Pass(3)
+    CK("empty list", #P.model.budget, 0)
+    CK("says so", f.status:IsShown(), true)
+    -- back to per hour
+    f.mode._s.OnClick(f.mode)
+    CK("per hour again", GC:CraftMode(), "RATE")
+    Pass(3)
+    CK("best list again", P.model.budget, nil)
+    CK("per-hour rows", #P.model.top > 0, true)
+  `);
+  noFails(env);
+});
