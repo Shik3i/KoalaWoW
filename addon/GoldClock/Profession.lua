@@ -20,6 +20,8 @@ local SCAN_MAX = 150          -- items of one search at the auction house
 local SCAN_WINDOW = 600       -- seconds after a search in which the best list refreshes faster
 local PRICE_SECONDS = 30      -- how long prices asked of the price addons are kept
 local BOOK_DELAYS = { 4, 12, 30, 90 } -- seconds after a search at which the book reads Auctionator again
+local QTYS = { 1, 5, 10, 20, 50, 100 } -- the amounts the button cycles through
+local STALE_DAYS = 3        -- prices older than this make the update button amber and the auction house tell
 local DEPTH_UNITS = 10       -- a buying price counts the cheapest this many pieces, not just the cheapest one
 local DEPTH_DAYS = 7         -- a depth reading older than this is not trusted any more
 local GUARD_FRACTION = 0.6   -- the safe column: an Auctionator price below this share of TSM's market value is not believed
@@ -142,6 +144,13 @@ function Retail.Selected()
     return nil
 end
 
+-- open a recipe in the window (for a click in the best list)
+function Retail.Select(id)
+    local T = _G.C_TradeSkillUI
+    if type(T) == "table" and type(T.OpenRecipe) == "function" then return pcall(T.OpenRecipe, id) end
+    return false
+end
+
 local Classic = {}
 
 function Classic.Available()
@@ -178,6 +187,11 @@ function Classic.All()
     local n = Num(_G.GetNumTradeSkills()) or 0
     for i = 1, n do list[#list + 1] = i end
     return list
+end
+
+function Classic.Select(i)
+    if type(_G.SelectTradeSkill) == "function" then return pcall(_G.SelectTradeSkill, i) end
+    return false
 end
 
 function Classic.Selected()
@@ -537,6 +551,23 @@ function GC:CraftMinRate()
     return v
 end
 
+-- how many crafts the panel multiplies by (the button cycles through QTYS)
+function GC:CraftQty()
+    local q = self.db and tonumber(self.db.craftQty)
+    for _, v in ipairs(QTYS) do if v == q then return q end end
+    return 1
+end
+
+function GC:CraftQtyNext()
+    local q = self:CraftQty()
+    local nxt = QTYS[1]
+    for i, v in ipairs(QTYS) do if v == q then nxt = QTYS[i + 1] or QTYS[1] end end
+    self.db.craftQty = nxt
+    local P = self.CraftPanel
+    if P then P.dirty = true end
+    return nxt
+end
+
 -- a price asked once per pass: the list of the best recipes meets the same items again and again, and the price
 -- addons are slow
 local function Memo(memo, key, id, fn)
@@ -626,7 +657,7 @@ function GC:CraftBestJob(api, sources, memo)
             if not id or j.i > MAX_RECIPES then return true end
             local r = api.Recipe(id)
             if r and r.learned then
-                local entry, sum, n = { name = r.name, rates = {}, approx = {} }, 0, 0
+                local entry, sum, n = { id = r.id, name = r.name, rates = {}, approx = {} }, 0, 0
                 for _, s in ipairs(sources) do
                     local est = GC:CraftEstimate(r, j.memo, s.key)
                     if est.perHour and est.perHour > 0 then
@@ -715,7 +746,7 @@ end
 
 -- the client knows the name of an item only once it has seen it: of the reagents of the recipes most are unknown
 -- until asked for. Asks, and the search follows when the names have come (or after a few seconds with those that did).
-function GC:CraftScan(selectedOnly, tries)
+function GC:CraftScan(selectedOnly, tries, qty)
     tries = tries or 0
     if tries == 0 and self.scanPending then return nil end
     local ok, why = self:CanScan()
@@ -724,14 +755,28 @@ function GC:CraftScan(selectedOnly, tries)
         self:Print(self:L(why))
         return nil
     end
-    local ids, kinds = self:CraftScanIds(selectedOnly)
+    local ids, kinds, need
+    if qty then
+        -- the reagents of the selected recipe for `qty` crafts, with the amounts to buy
+        ids, kinds, need = {}, {}, {}
+        local api = API()
+        local sel = api and api.Selected()
+        local r = sel and api.Recipe(sel)
+        for _, rg in ipairs(r and r.reagents or {}) do
+            if not need[rg.id] then ids[#ids + 1] = rg.id end
+            need[rg.id] = (need[rg.id] or 0) + rg.n * qty
+            kinds[rg.id] = "reagent"
+        end
+    else
+        ids, kinds = self:CraftScanIds(selectedOnly)
+    end
     local terms, missing, searched = {}, {}, {}
     local products, reagents = 0, 0
     for _, id in ipairs(ids) do
         local name = ItemName(id)
         if name then
             searched[#searched + 1] = id
-            terms[#terms + 1] = { searchString = name, isExact = true }
+            terms[#terms + 1] = { searchString = name, isExact = true, quantity = need and need[id] or nil }
             if kinds[id] == "product" then products = products + 1 else reagents = reagents + 1 end
         else
             missing[#missing + 1] = id
@@ -743,7 +788,7 @@ function GC:CraftScan(selectedOnly, tries)
         end
         if tries == 0 then self:Print(self:L("CRAFT_SCAN_LOADING", #missing)) end
         self.scanPending = true
-        C_Timer.After(SCAN_WAIT, function() self:CraftScan(selectedOnly, tries + 1) end)
+        C_Timer.After(SCAN_WAIT, function() self:CraftScan(selectedOnly, tries + 1, qty) end)
         return nil
     end
     self.scanPending = nil
@@ -764,7 +809,11 @@ function GC:CraftScan(selectedOnly, tries)
             C_Timer.After(delay, function() self:CraftRemember(searched, true) end)
         end
     end
-    self:Print(self:L("CRAFT_SCAN_STARTED", #terms, products, reagents, #missing))
+    if qty then
+        self:Print(self:L("CRAFT_BUY_STARTED", #terms, qty))
+    else
+        self:Print(self:L("CRAFT_SCAN_STARTED", #terms, products, reagents, #missing))
+    end
     return #terms
 end
 
@@ -791,6 +840,13 @@ end
 
 local function Seconds(s)
     return format("%.1f s", s)
+end
+
+local function Duration(sec)
+    sec = floor(sec + 0.5)
+    if sec >= 3600 then return format("%d h %d min", floor(sec / 3600), floor(sec % 3600 / 60)) end
+    if sec >= 60 then return format("%d min %d s", floor(sec / 60), sec % 60) end
+    return format("%d s", sec)
 end
 
 local function Hex(s)
@@ -871,7 +927,23 @@ function Panel:Build(parent)
     end, function()
         local ok, why = GC:CanScan()
         if not ok then return GC:L("CRAFT_BTN_SCAN"), GC:L(why) end
-        return GC:L("CRAFT_BTN_SCAN"), GC:L("CRAFT_TT_SCAN")
+        local line2 = GC:L("CRAFT_TT_SCAN")
+        local st = Panel.stale
+        if st and st >= STALE_DAYS then
+            line2 = (st == math.huge and GC:L("CRAFT_STALE_NONE") or GC:L("CRAFT_STALE_TT", floor(st))) .. "\n" .. line2
+        end
+        return GC:L("CRAFT_BTN_SCAN"), line2
+    end)
+    f.qty = Button(f, "x1", 36, function()
+        GC:CraftQtyNext()
+        Panel:Render()
+    end, function() return GC:L("CRAFT_QTY_TITLE"), GC:L("CRAFT_QTY_TT") end)
+    f.buy = Button(f, GC:L("CRAFT_BTN_BUY"), LABEL_W - 6, function()
+        GC:CraftScan(true, 0, GC:CraftQty())
+    end, function()
+        local ok, why = GC:CanScan()
+        if not ok then return GC:L("CRAFT_BTN_BUY"), GC:L(why) end
+        return GC:L("CRAFT_BTN_BUY"), GC:L("CRAFT_TT_BUY")
     end)
     -- the table
     f.head = {}
@@ -891,8 +963,9 @@ function Panel:Build(parent)
         hit:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
         f.hit[c] = hit
     end
-    local fonts = { "GameFontNormalLarge", "GameFontHighlightSmall", "GameFontHighlightSmall", "GameFontHighlightSmall" }
-    for r = 1, 4 do
+    local fonts = { "GameFontNormalLarge", "GameFontHighlightSmall", "GameFontHighlightSmall", "GameFontHighlightSmall",
+        "GameFontHighlightSmall", "GameFontHighlightSmall" }
+    for r = 1, 6 do
         local row = { label = Text(f, r == 1 and "GameFontNormal" or "GameFontDisableSmall"), cells = {} }
         for c = 1, MAX_COLS do row.cells[c] = Cell(f, fonts[r]) end
         f.rows[r] = row
@@ -905,6 +978,23 @@ function Panel:Build(parent)
     f.best = {}
     for i = 1, TOP_N do
         local row = { name = Text(f, "GameFontHighlightSmall"), cells = {}, bars = {} }
+        -- a click opens the recipe in the window
+        row.hit = CreateFrame("Button", nil, f)
+        row.hit.bg = Solid(row.hit, "BACKGROUND", 1, 0.82, 0.30, 0)
+        row.hit.bg:SetAllPoints(row.hit)
+        row.hit:SetScript("OnClick", function(self) Panel:OpenRecipe(self.recipe) end)
+        row.hit:SetScript("OnEnter", function(self)
+            self.bg:SetColorTexture(1, 0.82, 0.30, 0.12)
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText(GC:L("CRAFT_BEST_TT"), 0.9, 0.9, 0.9)
+                GameTooltip:Show()
+            end
+        end)
+        row.hit:SetScript("OnLeave", function(self)
+            self.bg:SetColorTexture(1, 0.82, 0.30, 0)
+            if GameTooltip then GameTooltip:Hide() end
+        end)
         for c = 1, MAX_COLS do
             row.cells[c] = Cell(f, "GameFontHighlightSmall")
             row.bars[c] = Solid(f, "OVERLAY", 1, 1, 1, 0.55)
@@ -936,8 +1026,13 @@ local function PlaceBar(bar, f, x, y, w, share, s)
 end
 
 -- what the cell of a source says for the selected recipe
-local function CellText(est, row)
+local function CellText(est, row, qty)
     if not est then return GREY .. "-|r" end
+    if row == 5 or row == 6 then
+        if est.noValue then return GREY .. "-|r" end
+        if row == 5 then return est.missing and (GREY .. "?|r") or Signed(est.profit * qty) end
+        return GC:Money(est.cost * qty)
+    end
     if row == 1 then
         if est.slow then return GREY .. GC:L("CRAFT_SLOW", est.slow) .. "|r" end
         if est.noValue then return GREY .. GC:L("CRAFT_NO_PRICE") .. "|r" end
@@ -967,19 +1062,20 @@ function Panel:Render()
     local width = math.min(pw, PAD * 2 + LABEL_W + COL_W * n)
     f:SetWidth(width)
     local colW = math.max(60, floor((width - PAD * 2 - LABEL_W) / n))
-    local headW = math.max(40, width - 2 * PAD - 28 - 190) -- the name and the line under it, left of the buttons
+    local headW = math.max(40, width - 2 * PAD - 28 - 190 - 40) -- the name and the line under it, left of the buttons
     local colX = function(c) return PAD + LABEL_W + (c - 1) * colW end
 
     -- the selected recipe at every source
     local sel = api.Selected()
     local r = sel and api.Recipe(sel) or nil
+    local qty = GC:CraftQty()
     local ests, base = {}, nil
     if r then
         local memo = self:Memo()
         for c, s in ipairs(sources) do ests[c] = GC:CraftEstimate(r, memo, s.key) end
         base = ests[1]
     end
-    local model = { sources = sources, ests = ests, selected = r and r.name or nil }
+    local model = { sources = sources, ests = ests, selected = r and r.name or nil, qty = qty }
     self.model = model
 
     -- head
@@ -999,8 +1095,16 @@ function Panel:Render()
     f.fold.text:SetText(fold and "+" or "-")
     f.scan:ClearAllPoints()
     f.scan:SetPoint("RIGHT", f.fold, "LEFT", -4, 0)
+    f.qty:ClearAllPoints()
+    f.qty:SetPoint("RIGHT", f.scan, "LEFT", -4, 0)
+    f.qty.text:SetText("x" .. qty)
+    if r then f.qty:Show() else f.qty:Hide() end
     local canScan = GC:CanScan()
     f.scan:SetAlpha(canScan and 1 or 0.4)
+    -- amber when the prices of this recipe are old (or there are none)
+    local stale = r and Present("AUCTIONATOR") and self:StaleDays(r, self:Memo()) or nil
+    self.stale = stale
+    f.scan.text:SetText((stale and stale >= STALE_DAYS and ORANGE or "") .. GC:L("CRAFT_BTN_SCAN"))
 
     local y = 42
     for c = 1, MAX_COLS do f.head[c]:Hide() f.hit[c]:Hide() end
@@ -1009,6 +1113,7 @@ function Panel:Render()
         for c = 1, MAX_COLS do row.cells[c]:Hide() end
     end
     f.status:Hide()
+    f.buy:Hide()
 
     local state = base and (base.noOutput and "CRAFT_NO_ITEM" or base.cooldown and "CRAFT_COOLDOWN") or nil
     if not r then
@@ -1053,18 +1158,31 @@ function Panel:Render()
             hit:Show()
         end
         y = y + ROW + 2
-        local labels = { "CRAFT_ROW_RATE", "CRAFT_ROW_PROFIT", "CRAFT_ROW_COST", "CRAFT_ROW_VALUE" }
+        local labels = { "CRAFT_ROW_RATE", "CRAFT_ROW_PROFIT", "CRAFT_ROW_COST", "CRAFT_ROW_VALUE", "CRAFT_ROW_QTY_PROFIT", "CRAFT_ROW_QTY_COST" }
         for i, row in ipairs(f.rows) do
-            local h = i == 1 and 20 or ROW
-            row.label:SetText(GC:L(labels[i]))
-            Place(row.label, f, PAD, y + (i == 1 and 3 or 0), LABEL_W - 6, "LEFT")
-            row.label:Show()
-            for c = 1, n do
-                row.cells[c]:SetText(CellText(ests[c], i))
-                Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
-                row.cells[c]:Show()
+            if i <= 4 or qty > 1 then
+                local h = i == 1 and 20 or ROW
+                if i == 5 then
+                    row.label:SetText(GC:L(labels[i], qty, base and base.sec and Duration(base.sec * qty) or "?"))
+                elseif i == 6 then
+                    row.label:SetText("")
+                    f.buy:ClearAllPoints()
+                    f.buy:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
+                    f.buy:SetSize(LABEL_W - 6, ROW + 2)
+                    f.buy:SetAlpha(canScan and 1 or 0.4)
+                    f.buy:Show()
+                else
+                    row.label:SetText(GC:L(labels[i]))
+                end
+                Place(row.label, f, PAD, y + (i == 1 and 3 or 0), LABEL_W - 6, "LEFT")
+                row.label:Show()
+                for c = 1, n do
+                    row.cells[c]:SetText(CellText(ests[c], i, qty))
+                    Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
+                    row.cells[c]:Show()
+                end
+                y = y + h
             end
-            y = y + h
         end
     end
     if not r then
@@ -1082,6 +1200,7 @@ function Panel:Render()
     model.top = top
     f.sep:Hide() f.bestTitle:Hide()
     for _, row in ipairs(f.best) do
+        row.hit:Hide()
         row.name:Hide()
         for c = 1, MAX_COLS do row.cells[c]:Hide() row.bars[c]:Hide() end
     end
@@ -1102,6 +1221,11 @@ function Panel:Render()
         end
         for i, e in ipairs(top) do
             local row = f.best[i]
+            row.hit.recipe = e.id
+            row.hit:ClearAllPoints()
+            row.hit:SetPoint("TOPLEFT", f, "TOPLEFT", PAD - 4, -(y - 1))
+            row.hit:SetSize(width - 2 * PAD + 8, ROW + 3)
+            if e.id ~= nil and api.Select ~= nil then row.hit:Show() else row.hit:Hide() end
             row.name:SetText(format("%d. %s", i, e.name or "?"))
             Place(row.name, f, PAD, y, LABEL_W - 6, "LEFT")
             row.name:Show()
@@ -1117,6 +1241,30 @@ function Panel:Render()
     end
     f:SetHeight(y + 8)
     self.sel, self.at, self.dirty = sel, now, false
+end
+
+-- days since the oldest auction price among the product and the reagents (that no vendor sells) of a recipe; math.huge when
+-- one has never been seen
+function Panel:StaleDays(r, memo)
+    local oldest = 0
+    local function look(id)
+        if not id then return end
+        local age = Memo(memo, "AGE", id, function(_, i) return PriceDays(i) end)
+        if not age then oldest = math.huge elseif age > oldest then oldest = age end
+    end
+    look(r.outId)
+    for _, rg in ipairs(r.reagents) do
+        if not VendorBuy(rg.id) then look(rg.id) end
+    end
+    return oldest
+end
+
+function Panel:OpenRecipe(id)
+    local api = API()
+    if not id or not api or not api.Select then return false end
+    local ok = api.Select(id)
+    self.dirty = true
+    return ok and true or false
 end
 
 -- while a search of the auction house is running the best recipes follow the new prices faster
@@ -1264,12 +1412,18 @@ end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED",
-    "TRADE_SKILL_UPDATE", "GET_ITEM_INFO_RECEIVED", "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_RECEIVED" }) do
+    "TRADE_SKILL_UPDATE", "GET_ITEM_INFO_RECEIVED", "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_RECEIVED", "AUCTION_HOUSE_SHOW" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_RECEIVED" then
         GC:CraftNoteListing(arg1)
+    elseif event == "AUCTION_HOUSE_SHOW" then
+        -- once per visit: say so when the saved prices are old
+        if GC.db and GC.db.craft ~= false and Present("AUCTIONATOR") then
+            local n, newest = GC:CraftBookInfo()
+            if n > 0 and newest and newest >= STALE_DAYS then GC:Print(GC:L("CRAFT_STALE_HINT", n, floor(newest))) end
+        end
     elseif event == "TRADE_SKILL_SHOW" then
         Panel:Open()
     elseif event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" or event == "TRADE_SKILL_UPDATE" then

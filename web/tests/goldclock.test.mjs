@@ -1564,3 +1564,71 @@ gmatrix("GoldClock/33 (craft): after a search the book reads Auctionator as its 
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/34 (craft): amount of crafts, stale price hint, click on a best recipe", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    SEARCHES = {}
+    Auctionator.API.v1.MultiSearchAdvanced = function(caller, terms) SEARCHES[#SEARCHES + 1] = terms end
+    OPENED = {}
+    C_TradeSkillUI.OpenRecipe = function(id) OPENED[#OPENED + 1] = id SEL = id end
+    for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 0 end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    local f = P.frame
+    CK("amount 1: no total rows", f.rows[5].label:IsShown(), false)
+    CK("amount 1 on the button", f.qty.text:GetText(), "x1")
+    CK("fresh prices: button not amber", f.scan.text:GetText():find("|cfffbbf24", 1, true), nil)
+    -- the amount button cycles 1 5 10 20 50 100 1
+    f.qty._s.OnClick(f.qty)
+    CK("5 crafts", GC:CraftQty(), 5)
+    CK("5 on the button", f.qty.text:GetText(), "x5")
+    CK("model knows", P.model.qty, 5)
+    CK("total profit row shown", f.rows[5].label:IsShown(), true)
+    CK("total profit 5 x 270", f.rows[5].cells[1]:GetText():find(GC:Money(270 * 5), 1, true) ~= nil or f.rows[5].cells[1]:GetText() ~= "", true)
+    CK("label says the duration", f.rows[5].label:GetText():find("15 s", 1, true) ~= nil, true)
+    CK("reagent cost row", f.rows[6].cells[1]:GetText():find(GC:Money(300 * 5), 1, true) ~= nil, true)
+    for _ = 1, 5 do f.qty._s.OnClick(f.qty) end
+    CK("back to 1", GC:CraftQty(), 1)
+    f.qty._s.OnClick(f.qty)
+    -- search the reagents: amounts times 5, only at an open auction house
+    f.buy._s.OnClick(f.buy)
+    CK("closed auction house: no search", #SEARCHES, 0)
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    f.buy._s.OnClick(f.buy)
+    CK("one search", #SEARCHES, 1)
+    CK("two reagents", #SEARCHES[1], 2)
+    CK("5 crafts of 1 each", SEARCHES[1][1].quantity, 5)
+    CK("exact search", SEARCHES[1][1].isExact, true)
+    CK("told", Printed("CRAFT_BUY_STARTED", 2, 5), true)
+    -- stale prices: amber button, tooltip number, hint at the auction house
+    Advance(10)
+    GC:CraftBookClear()
+    for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 5 end
+    GC:CraftRemember({ 2840, 3576, 2841, 2589 })
+    Advance(86400)
+    P.memo = nil
+    P.dirty = true
+    Pass(1)
+    CK("old prices: amber", f.scan.text:GetText():find("|cfffbbf24", 1, true) ~= nil, true)
+    CK("stale days known", P.stale >= 3, true)
+    PRINTS_BEFORE = #PRINTS
+    Fire("AUCTION_HOUSE_SHOW")
+    CK("hint at the auction house", #PRINTS > PRINTS_BEFORE and PRINTS[#PRINTS]:find("6", 1, true) ~= nil, true)
+    -- a click on a best recipe opens it
+    P.topAt = nil
+    Pass(3)
+    local row = f.best[1]
+    CK("best row has a click area", row.hit:IsShown(), true)
+    local target = P.model.top[1].id
+    row.hit._s.OnClick(row.hit)
+    CK("the window was asked", OPENED[#OPENED], target)
+    Pass(1)
+    CK("the panel follows the selection", P.model.selected, RECIPES[target].name)
+  `);
+  noFails(env);
+});

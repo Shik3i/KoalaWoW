@@ -38,7 +38,17 @@ flips above the window when it would leave the screen). It reads the window and 
 and does not replace the cost/profit line of Auctionator or TSM — its numbers can differ from theirs.
 Header: product icon, name, time per craft, auction cut. Body: one **column per price source**, rows
 profit per hour (large) / profit per craft / reagent cost / sale value; below, "best learned recipes per
-hour" with a bar per rate. Buttons: update prices, fold.
+hour" with a bar per rate. Buttons: **x1** (amount of crafts), update prices, fold.
+
+- **Amount of crafts**: the `x1` button cycles 1, 5, 10, 20, 50, 100 (saved in `craftQty`). From 2 on the table
+  gets two rows - profit for that many crafts (with the total time at the cast time) and the reagent cost -
+  and a **Search reagents** button that hands the reagents of the selected recipe to Auctionator with the
+  amounts needed (`quantity` = reagent count x crafts), a plain search like "Update prices".
+- **Stale prices**: the update button turns amber when the oldest auction price among the selected recipe's
+  product and reagents is 3 days old or more (or was never seen); its tooltip says how old. When you open the
+  auction house and all saved prices are at least 3 days old, one chat line says so.
+- **Click in the best list** opens that recipe in the window (`C_TradeSkillUI.OpenRecipe` on the Retail-style
+  window, `SelectTradeSkill` on the Classic one).
 
 Columns (`SOURCES` in the file):
 
@@ -106,7 +116,7 @@ the search starts when they arrived (retry every 0.5 s, up to 10 times). The cha
 It is a plain Auctionator search (the same as its own shopping lists), started by the player's click or
 slash command; it buys, posts and automates nothing.
 
-Unverified in game: whether `COMMODITY_SEARCH_RESULTS_*` carries the listing on Forever the way it does in the Retail client (the depth check relies on it; Era's legacy listing is not read), whether the search refreshes Auctionator's price database on Forever (the legacy-AH
+Unverified in game: whether the click in the best list opens the recipe in the profession window (`OpenRecipe` is used by other Forever addons, not tried from here), whether `COMMODITY_SEARCH_RESULTS_*` carries the listing on Forever the way it does in the Retail client (the depth check relies on it; Era's legacy listing is not read), whether the search refreshes Auctionator's price database on Forever (the legacy-AH
 path writes it; the modern-AH path was only found for full and incremental scans), whether a search that
 starts from the name-loading timer instead of the click is accepted, and the Retail frame names. The
 Auctionator column shows the age of its price so a stale price is visible.
