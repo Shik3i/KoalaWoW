@@ -5,7 +5,9 @@ local _, GC = ...
 -- profit per hour. Prices are the auction prices GoldClock already reads (TSM, Auctioneer, Auctionator); without one
 -- of them nothing is shown, as a profit worked out from vendor prices alone says nothing.
 -- Both profession windows are served: the Retail-style one (C_TradeSkillUI) and the Classic one (GetTradeSkill*).
--- The panel reads, it never clicks or crafts anything, and it does not touch the windows or the price addons' lines.
+-- The panel reads: it never crafts, buys or posts anything, and it does not touch the windows or the price addons' lines.
+-- The one thing it starts is a search of the auction house with Auctionator, on a click of the player (a button or the
+-- slash command): it asks for prices, as the shopping lists of Auctionator itself do, and decides nothing for the player.
 
 local type, tonumber, pairs, ipairs, pcall, floor, format = type, tonumber, pairs, ipairs, pcall, math.floor, string.format
 local tsort, tinsert = table.sort, table.insert
@@ -16,6 +18,8 @@ local DEFAULT_CUT = 5         -- percent of the sale the auction house keeps
 local DEFAULT_RATE = 0.25     -- TSM: recipes selling slower than this (sale rate 0 to 1) are not shown
 local SCAN_MAX = 150          -- items of one search at the auction house
 local SCAN_WINDOW = 600       -- seconds after a search in which the best list refreshes faster
+local SCAN_WAIT = 0.5         -- seconds between two looks whether the item names have arrived
+local SCAN_WAIT_TRIES = 10    -- and how often it looks
 local COOLDOWN_MS = 30000     -- a recipe with a longer base cooldown (a transmute, Mooncloth) has no hourly rate
 local TOP_N = 5
 local MAX_RECIPES = 400
@@ -129,7 +133,7 @@ function Retail.Selected()
         local ok, info = pcall(form.GetRecipeInfo, form)
         if ok and type(info) == "table" and Num(info.recipeID) then return Num(info.recipeID) end
     end
-    return GC.craftSelected
+    return nil
 end
 
 local Classic = {}
@@ -173,6 +177,26 @@ end
 function Classic.Selected()
     local i = _G.GetTradeSkillSelectionIndex and Num(_G.GetTradeSkillSelectionIndex())
     return i or nil
+end
+
+-- a window of another player's linked recipes, of a guild, or an NPC crafting: not yours, nothing to rate
+local function Foreign()
+    local T = _G.C_TradeSkillUI
+    if type(T) == "table" then
+        for _, m in ipairs({ "IsTradeSkillLinked", "IsTradeSkillGuild", "IsNPCCrafting" }) do
+            if type(T[m]) == "function" then
+                local ok, v = pcall(T[m])
+                if ok and v == true then return true end
+            end
+        end
+    end
+    for _, g in ipairs({ "IsTradeSkillLinked", "IsTradeSkillGuild" }) do
+        if type(_G[g]) == "function" then
+            local ok, v = pcall(_G[g])
+            if ok and v then return true end
+        end
+    end
+    return false
 end
 
 local function API()
@@ -350,36 +374,50 @@ function GC:CraftEstimate(r, memo, key)
 end
 
 -- the best learned recipes of the open profession by profit per hour; the rate of each source on its own, ranked by
--- the mean of the rates there are
-function GC:CraftBest(api, sources)
+-- the mean of the rates there are. A pass over the recipes is a job that works a few recipes at a time: all of them at
+-- once (some hundred recipes, each with its prices) would stall the frame.
+function GC:CraftBestJob(api, sources)
     sources = sources or self:CraftSources()
-    local list, memo, seen = {}, {}, 0
-    for _, id in ipairs(api.All()) do
-        seen = seen + 1
-        if seen > MAX_RECIPES then break end
-        local r = api.Recipe(id)
-        if r and r.learned then
-            local entry, sum, n = { name = r.name, rates = {}, approx = {} }, 0, 0
-            for _, s in ipairs(sources) do
-                local est = self:CraftEstimate(r, memo, s.key)
-                if est.perHour and est.perHour > 0 then
-                    entry.rates[s.key] = est.perHour
-                    entry.approx[s.key] = (est.approxCost or est.approxTime) and true or false
-                    sum, n = sum + est.perHour, n + 1
+    local job = { ids = api.All(), i = 0, list = {}, memo = {} }
+    function job.Step(j, count)
+        for _ = 1, count do
+            j.i = j.i + 1
+            local id = j.ids[j.i]
+            if not id or j.i > MAX_RECIPES then return true end
+            local r = api.Recipe(id)
+            if r and r.learned then
+                local entry, sum, n = { name = r.name, rates = {}, approx = {} }, 0, 0
+                for _, s in ipairs(sources) do
+                    local est = GC:CraftEstimate(r, j.memo, s.key)
+                    if est.perHour and est.perHour > 0 then
+                        entry.rates[s.key] = est.perHour
+                        entry.approx[s.key] = (est.approxCost or est.approxTime) and true or false
+                        sum, n = sum + est.perHour, n + 1
+                    end
+                end
+                if n > 0 then
+                    entry.score = sum / n
+                    j.list[#j.list + 1] = entry
                 end
             end
-            if n > 0 then
-                entry.score = sum / n
-                list[#list + 1] = entry
-            end
         end
+        return false
     end
-    tsort(list, function(a, b)
-        if a.score ~= b.score then return a.score > b.score end
-        return (a.name or "") < (b.name or "")
-    end)
-    while #list > TOP_N do list[#list] = nil end
-    return list
+    function job.Result(j)
+        tsort(j.list, function(a, b)
+            if a.score ~= b.score then return a.score > b.score end
+            return (a.name or "") < (b.name or "")
+        end)
+        while #j.list > TOP_N do j.list[#j.list] = nil end
+        return j.list
+    end
+    return job
+end
+
+function GC:CraftBest(api, sources)
+    local job = self:CraftBestJob(api, sources)
+    while not job:Step(50) do end
+    return job:Result()
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -406,42 +444,68 @@ local function ItemName(id)
     return type(name) == "string" and name ~= "" and name or nil
 end
 
--- the names of what the recipes make and use (the selected recipe first), at most SCAN_MAX
-function GC:CraftScanTerms(selectedOnly)
+-- the items the recipes make and use, the selected recipe first, at most SCAN_MAX. What is made counts unless it is
+-- soulbound; the reagents always do: the prices of the reagents are what the cost is made of.
+function GC:CraftScanIds(selectedOnly)
     local api = API()
-    local terms, seen = {}, {}
-    local function add(id, bound)
-        if not id or seen[id] or bound or #terms >= SCAN_MAX then return end
+    local ids, seen, kinds = {}, {}, {}
+    local function add(id, bound, kind)
+        if not id or seen[id] or bound or #ids >= SCAN_MAX then return end
         seen[id] = true
-        local name = ItemName(id)
-        if name then terms[#terms + 1] = { searchString = name, isExact = true } end
+        kinds[id] = kind
+        ids[#ids + 1] = id
     end
     local function recipe(r)
         if not r then return end
         local _, bound = ItemMeta(r.outId or 0)
-        add(r.outId, bound)
-        for _, rg in ipairs(r.reagents) do add(rg.id) end
+        add(r.outId, bound, "product")
+        for _, rg in ipairs(r.reagents) do add(rg.id, nil, "reagent") end
     end
     local sel = api.Selected()
     if sel then recipe(api.Recipe(sel)) end
     if not selectedOnly then
         for _, id in ipairs(api.All()) do
-            if #terms >= SCAN_MAX then break end
+            if #ids >= SCAN_MAX then break end
             local r = api.Recipe(id)
             if r and r.learned then recipe(r) end
         end
     end
-    return terms
+    return ids, kinds
 end
 
--- returns the number of items searched, or nil and why not
-function GC:CraftScan(selectedOnly)
+-- the client knows the name of an item only once it has seen it: of the reagents of the recipes most are unknown
+-- until asked for. Asks, and the search follows when the names have come (or after a few seconds with those that did).
+function GC:CraftScan(selectedOnly, tries)
+    tries = tries or 0
+    if tries == 0 and self.scanPending then return nil end
     local ok, why = self:CanScan()
     if not ok then
+        self.scanPending = nil
         self:Print(self:L(why))
         return nil
     end
-    local terms = self:CraftScanTerms(selectedOnly)
+    local ids, kinds = self:CraftScanIds(selectedOnly)
+    local terms, missing = {}, {}
+    local products, reagents = 0, 0
+    for _, id in ipairs(ids) do
+        local name = ItemName(id)
+        if name then
+            terms[#terms + 1] = { searchString = name, isExact = true }
+            if kinds[id] == "product" then products = products + 1 else reagents = reagents + 1 end
+        else
+            missing[#missing + 1] = id
+        end
+    end
+    if #missing > 0 and tries < SCAN_WAIT_TRIES and C_Timer and C_Timer.After then
+        if C_Item and C_Item.RequestLoadItemDataByID then
+            for _, id in ipairs(missing) do pcall(C_Item.RequestLoadItemDataByID, id) end
+        end
+        if tries == 0 then self:Print(self:L("CRAFT_SCAN_LOADING", #missing)) end
+        self.scanPending = true
+        C_Timer.After(SCAN_WAIT, function() self:CraftScan(selectedOnly, tries + 1) end)
+        return nil
+    end
+    self.scanPending = nil
     if #terms == 0 then
         self:Print(self:L("CRAFT_SCAN_NONE"))
         return nil
@@ -452,8 +516,8 @@ function GC:CraftScan(selectedOnly)
         return nil
     end
     self.CraftPanel.scanAt = Now()
-    self.CraftPanel.top, self.CraftPanel.dirty = nil, true
-    self:Print(self:L("CRAFT_SCAN_STARTED", #terms))
+    self.CraftPanel.topAt, self.CraftPanel.dirty = nil, true
+    self:Print(self:L("CRAFT_SCAN_STARTED", #terms, products, reagents, #missing))
     return #terms
 end
 
@@ -589,7 +653,10 @@ function Panel:Build(parent)
         end
         f.best[i] = row
     end
-    f:SetScript("OnUpdate", function(_, dt) Panel:OnUpdate(dt) end)
+    -- the updates run on a frame of the window, not on the panel: a hidden frame gets no OnUpdate, and the panel must be
+    -- able to come back (a price addon loaded late, the switch turned on, a linked window closed)
+    f.driver = CreateFrame("Frame", nil, parent)
+    f.driver:SetScript("OnUpdate", function(_, dt) Panel:OnUpdate(dt) end)
     self.frame = f
     return f
 end
@@ -637,7 +704,8 @@ function Panel:Render()
     if type(pw) ~= "number" or pw <= 0 then pw = 9999 end
     local width = math.min(pw, PAD * 2 + LABEL_W + COL_W * n)
     f:SetWidth(width)
-    local colW = floor((width - PAD * 2 - LABEL_W) / n)
+    local colW = math.max(60, floor((width - PAD * 2 - LABEL_W) / n))
+    local headW = math.max(40, width - 2 * PAD - 28 - 190) -- the name and the line under it, left of the buttons
     local colX = function(c) return PAD + LABEL_W + (c - 1) * colW end
 
     -- the selected recipe at every source
@@ -656,14 +724,14 @@ function Panel:Render()
     f.icon:SetTexture(base and base.icon or nil)
     f.icon:SetShown(base and base.icon and true or false)
     f.name:SetText(r and (r.name or "?") or (ACCENT .. GC:L("CRAFT_TITLE") .. "|r"))
-    Place(f.name, f, PAD + 28, 9, width - 2 * PAD - 28 - 190)
+    Place(f.name, f, PAD + 28, 9, headW)
     local sub
     if not r then sub = GC:L("CRAFT_PICK")
     elseif base and base.sec then
         sub = GC:L("CRAFT_SUB", (base.approxTime and "~" or "") .. Seconds(base.sec), GC:CraftCut())
     end
     f.sub:SetText(sub or "")
-    Place(f.sub, f, PAD + 28, 24, width - 2 * PAD - 28 - 190)
+    Place(f.sub, f, PAD + 28, 24, headW)
     f.fold:ClearAllPoints()
     f.fold:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -9)
     f.fold.text:SetText(fold and "+" or "-")
@@ -685,7 +753,7 @@ function Panel:Render()
         state = nil
     elseif state then
         f.status:SetText(GREY .. GC:L(state) .. "|r")
-        Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
+        Place(f.status, f, PAD, y, math.max(40, width - 2 * PAD), "LEFT")
         f.status:Show()
         y = y + ROW + 4
     else
@@ -724,9 +792,8 @@ function Panel:Render()
 
     -- the best recipes
     local top = self.top or {}
-    if not fold and (not self.top or not self.topAt or now - self.topAt >= self:TopSeconds()) then
-        self.top, self.topAt = GC:CraftBest(api, sources), now
-        top = self.top
+    if not fold and not self.job and (not self.top or not self.topAt or now - self.topAt >= self:TopSeconds()) then
+        self.job = GC:CraftBestJob(api, sources)
     end
     model.top = top
     f.sep:Hide() f.bestTitle:Hide()
@@ -774,16 +841,48 @@ function Panel:TopSeconds()
     return TOP_SECONDS
 end
 
+-- a few recipes of the running pass per frame, at most about 4 ms; the list shows when the pass is done
+function Panel:StepJob()
+    local job = self.job
+    local t0 = debugprofilestop and debugprofilestop()
+    repeat
+        if job:Step(t0 and 1 or 15) then
+            self.job = nil
+            self.top, self.topAt = job:Result(), Now()
+            self:Render()
+            return
+        end
+    until not t0 or debugprofilestop() - t0 > 4
+end
+
+-- under the window; above it where the bottom of the screen would cut the panel
+function Panel:Reposition()
+    local f, parent = self.frame, self.frame and self.frame.parentFrame
+    if not f or not parent then return end
+    local bottom, pbottom, h = f:GetBottom(), parent:GetBottom(), f:GetHeight()
+    if not self.above and type(bottom) == "number" and bottom < 0 then
+        self.above = true
+        f:ClearAllPoints()
+        f:SetPoint("BOTTOMLEFT", parent, "TOPLEFT", 0, -2)
+    elseif self.above and type(pbottom) == "number" and type(h) == "number" and pbottom - h + 2 >= 0 then
+        self.above = false
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", 0, 2)
+    end
+end
+
 function Panel:OnUpdate(dt)
+    if self.job then self:StepJob() end
     self.acc = (self.acc or 0) + (dt or 0)
     if self.acc < POLL then return end
     self.acc = 0
     local api = API()
-    if not api or not GC.db or GC.db.craft == false or #GC:CraftSources() == 0 then
+    if not api or not GC.db or GC.db.craft == false or #GC:CraftSources() == 0 or Foreign() then
         if self.frame then self.frame:Hide() end
         return
     end
     self.frame:Show()
+    self:Reposition()
     if self.dirty or api.Selected() ~= self.sel or not self.at or Now() - self.at >= RENDER_SECONDS then
         self:Render()
     end
@@ -810,7 +909,7 @@ function Panel:Open(tries)
         return
     end
     if not self.frame then self:Build(parent) end
-    if #GC:CraftSources() == 0 then self.frame:Hide() return end
+    if #GC:CraftSources() == 0 or Foreign() then self.frame:Hide() return end
     self.frame:Show()
     self:Render()
 end
@@ -821,14 +920,14 @@ function GC:CraftCommand(arg)
     local cut = low:match("^cut%s+(%d+)")
     if cut then
         self.db.craftCut = math.min(50, tonumber(cut))
-        Panel.dirty, Panel.top = true, nil
+        Panel.dirty, Panel.topAt = true, nil
         self:Print(self:L("CRAFT_CUT_SET", self:CraftCut()))
         return
     end
     local rate = low:match("^rate%s+([%d%.,]+)")
     if rate then
         self.db.craftRate = math.min(1, tonumber((rate:gsub(",", "."))) or DEFAULT_RATE)
-        Panel.dirty, Panel.top = true, nil
+        Panel.dirty, Panel.topAt = true, nil
         self:Print(self:L("CRAFT_RATE_SET", self:CraftMinRate()))
         return
     end
@@ -861,22 +960,10 @@ for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_
 end
 ev:SetScript("OnEvent", function(_, event)
     if event == "TRADE_SKILL_SHOW" then
-        GC.craftSelected = nil
         Panel:Open()
-    elseif event == "TRADE_SKILL_CLOSE" then
-        GC.craftSelected = nil
     elseif event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" or event == "TRADE_SKILL_UPDATE" then
         Panel.dirty = true
     elseif Panel.frame and Panel.frame:IsShown() then
         Panel.dirty = true -- an item name or price arrived
     end
 end)
-
--- the Retail recipe list tells which recipe was picked
-if type(_G.EventRegistry) == "table" and type(_G.EventRegistry.RegisterCallback) == "function" then
-    pcall(_G.EventRegistry.RegisterCallback, _G.EventRegistry, "ProfessionsRecipeListMixin.Event.OnRecipeSelected",
-        function(_, info)
-            if type(info) == "table" then GC.craftSelected = Num(info.recipeID) end
-            Panel.dirty = true
-        end, Panel)
-end

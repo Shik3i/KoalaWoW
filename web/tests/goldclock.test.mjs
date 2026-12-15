@@ -1201,9 +1201,8 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
     -- the limit is a setting; 0 shows everything
     Slash("craft rate 0")
     CK("rate off", GC:CraftMinRate(), 0)
-    Pass(1)
-    P.top = nil
-    P:Render()
+    P.topAt = nil
+    Pass(2)
     bolts = nil
     for _, e in ipairs(P.model.top) do if e.name == "Bolts" then bolts = e end end
     CK("bolts back at TSM", bolts.rates.TSM ~= nil, true)
@@ -1213,7 +1212,8 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
     C_TradeSkillUI.GetAllRecipeIDs = function() return { 1008 } end
     local approx = GC:CraftBest(GC:CraftAPI())
     CK("approximate flag in the list", approx[1].approx.AUCTIONATOR, true)
-    P.top = nil P.dirty = true P:Render()
+    P.topAt = nil
+    Pass(2)
     CK("tilde in the cell", P.frame.best[1].cells[2]:GetText():sub(1, 1), "~")
     -- the status says whether TSM has a sale rate for the selected result
     PRINTS = {}
@@ -1272,6 +1272,105 @@ gmatrix("GoldClock/27 (craft): the update button searches the items of the recip
     CK("the best list follows the new prices faster", P:TopSeconds(), 8)
     Slash("craft scan")
     CK("the slash command searches too", #SEARCHES, 3)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/28 (craft): reagent names the client does not know yet are asked for; the search waits for them", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    SEARCHES = {}
+    Auctionator.API.v1.MultiSearchAdvanced = function(caller, terms) SEARCHES[#SEARCHES + 1] = terms end
+    UNKNOWN = { [2840] = true, [3576] = true } -- the reagents: never seen as an item yet
+    local info = C_Item.GetItemInfo
+    C_Item.GetItemInfo = function(id)
+      if UNKNOWN[tonumber(tostring(id):match("(%d+)"))] then return nil end
+      return info(id)
+    end
+    REQUESTED = {}
+    C_Item.RequestLoadItemDataByID = function(id) REQUESTED[id] = true end
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local btn = GC.CraftPanel.frame.scan
+    PRINTS = {}
+    btn._s.OnClick(btn)
+    CK("not yet searched", #SEARCHES, 0)
+    CK("the names are asked for", REQUESTED[2840] and REQUESTED[3576] and true, true)
+    CK("says so", Printed("CRAFT_SCAN_LOADING", 2), true)
+    btn._s.OnClick(btn)
+    CK("a second click meanwhile does nothing", #SEARCHES, 0)
+    UNKNOWN = {}
+    Advance(0.6)
+    CK("then one search", #SEARCHES, 1)
+    local names = {}
+    for _, t in ipairs(SEARCHES[1]) do names[t.searchString] = true end
+    CK("with the reagents", names["Copper Bar"] and names["Tin Bar"] and true, true)
+    CK("and the products", names["Bronze Bar"], true)
+    -- the names never come: after a few seconds the search goes with what is there
+    UNKNOWN = { [2840] = true }
+    SEARCHES = {}
+    PRINTS = {}
+    btn._s.OnClick(btn)
+    Advance(6)
+    CK("late search", #SEARCHES, 1)
+    CK("five names: three products, two reagents", #SEARCHES[1], 5)
+    CK("the breakdown is told", Printed("CRAFT_SCAN_STARTED", 5, 3, 2, 1), true)
+    CK("the click works again", GC.scanPending, nil)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/29 (craft, audit): not for linked windows, off-screen placement, work spread over frames, a settings switch", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    LINKED = false
+    C_TradeSkillUI.IsTradeSkillLinked = function() return LINKED end
+    ProfessionsFrame:SetSize(800, 500)
+    ProfessionsFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 100, 600)
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    CK("shown for your own recipes", P.frame:IsShown(), true)
+    CK("under the window", P.above, nil)
+    -- the window low on the screen: the panel would be cut off, so it goes above
+    ProfessionsFrame:ClearAllPoints()
+    ProfessionsFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 100, 20)
+    Pass(1)
+    CK("above the window at the screen's bottom", P.above, true)
+    ProfessionsFrame:ClearAllPoints()
+    ProfessionsFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 100, 600)
+    Pass(1)
+    CK("back under the window", P.above, false)
+    -- another player's linked recipes: nothing to rate
+    LINKED = true
+    Pass(1)
+    CK("hidden for a linked window", P.frame:IsShown(), false)
+    LINKED = false
+    Pass(1)
+    CK("shown again", P.frame:IsShown(), true)
+    -- the best list is worked a few recipes at a time
+    local job = GC:CraftBestJob(GC:CraftAPI())
+    CK("a few recipes do not finish the pass", job:Step(2), false)
+    CK("many do", job:Step(50), true)
+    -- the old list stays while a new pass runs
+    local before = P.model.top
+    P.topAt = nil
+    P.dirty = true
+    Pass(0.6)
+    CK("the old list stays", P.model.top ~= nil, true)
+    -- the switch in the settings
+    Slash("settings")
+    local b = GC.UI.setButtons
+    CK("six switches", #b, 6)
+    b[6]._s.OnClick(b[6])
+    CK("panel off", GC.db.craft, false)
+    Pass(1)
+    CK("panel hidden by the switch", P.frame:IsShown(), false)
+    b[6]._s.OnClick(b[6])
+    CK("panel on", GC.db.craft, true)
   `);
   noFails(env);
 });

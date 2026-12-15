@@ -87,10 +87,12 @@ update them individually.
 - TSM column: today's market value (`DBMarket`, else the region sale average); recipes whose result
   has a TSM sale rate below 0.25 are not rated (`/goldclock craft rate 0.5`, `rate 0` shows all).
 - "Update prices" button (or `/goldclock craft scan`, at an open auction house, Auctionator only):
-  searches every item of your recipes with Auctionator so its prices are current; Shift-click only
+  searches every item of your recipes (results and reagents; names the client does not know yet are
+  loaded first) with Auctionator so its prices are current (the chat line says how many results, reagents and unnamed items); Shift-click only
   the selected recipe. Auctionator's column shows how old its price of the result is.
 - Cooldown recipes (transmutes, Mooncloth) get no hourly rate; with no price addon the panel stays
-  hidden (`/goldclock craft off` hides it, `/goldclock craft` tells what it found). It reads the
+  hidden, as it is for linked, guild and NPC crafting windows (`/goldclock craft off` or the switch in the
+  settings hides it, `/goldclock craft` tells what it found). It reads the
   window and does not replace the cost and profit line of Auctionator or TSM; its numbers can differ
   from theirs. Supports the Retail-style (`C_TradeSkillUI`) and the Classic window.
 - Own saved variable (`GoldClockDB`), no link to the other addons.

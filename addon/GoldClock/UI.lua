@@ -461,7 +461,7 @@ end
 -- settings: one flat button per setting, a click switches it on to the next value
 -- ---------------------------------------------------------------------------------------------------------------------
 local SET_BUTTON_H, SET_GAP = 18, 3
-local SETTINGS_HEIGHT = 5 * (SET_BUTTON_H + SET_GAP) + 2 * ROW + 10
+local SETTINGS_HEIGHT = 6 * (SET_BUTTON_H + SET_GAP) + 2 * ROW + 10
 
 function UI:ToggleSettings()
     self.settingsOpen = not self.settingsOpen or nil
@@ -491,6 +491,7 @@ function UI:BuildSettings()
         function() GC.db.showCopper = not GC.db.showCopper UI:Refresh() end,
         function() GC:SetIdlePause(not GC.db.idlePause) end,
         function() GC.db.locked = not GC.db.locked UI:Refresh() end,
+        function() GC.db.craft = (GC.db.craft == false) UI:Refresh() end,
     }
     self.setButtons = {}
     for i, fn in ipairs(actions) do
@@ -522,6 +523,7 @@ function UI:RenderSettings(open)
     Usable(b[3], db.showSilver ~= false) -- without silver there is no copper either
     b[4]:SetText(Line("SET_IDLE", GC:L(db.idlePause and "SET_ON" or "SET_OFF")))
     b[5]:SetText(Line("SET_LOCK", GC:L(db.locked and "SET_ON" or "SET_OFF")))
+    b[6]:SetText(Line("SET_CRAFT", GC:L(db.craft ~= false and "SET_ON" or "SET_OFF")))
     self.setExample:SetText(GC:L("SET_EXAMPLE", GC:Money(1234567) .. "   " .. GC:Money(4567) .. "   " .. GC:Money(89)))
     self.setHint:SetText(GC:L("SET_GOAL_HINT"))
     self.settingsFrame:Show()
