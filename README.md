@@ -17,7 +17,7 @@ touch what the client offers an addon — its frames, its events and its `SavedV
 | [**ForeverAHProfit**](addon/ForeverAHProfit) | Auction-house profit, deposit risk, stack splitting and arbitrage analysis, with a cached tooltip overlay and a vendor-price learner. | `/fah` |
 | [**ForeverRoll**](addon/ForeverRoll) | Animated d100 roll stage that replaces the Blizzard loot-roll frames, plus Deathroll tournaments, soft reserve, dungeon loot history, statistics and achievements. | `/fr`, `/froll`, `/foreverroll`, `/rolls` |
 | [**GoldClock**](addon/GoldClock) | Gold per hour: counts picked-up money and items per session and with a stopwatch, with a loot/quest/junk breakdown and a per-zone history. | `/goldclock`, `/gclock` |
-| [**Shut the Clam Up!**](addon/ShutTheClamUp) | Automatic clam shucker, bag unclogger and pearl counter, with interaction safety guards and an optional pun generator. | `/stcu`, `/shuttheclamup`, `/clam`, `/shuck` |
+| [**Shut the Clam Up!**](addon/ShutTheClamUp) | Clam shucker, bag unclogger and pearl counter — one click per clam, with interaction safety guards and an optional pun generator. | `/stcu`, `/shuttheclamup`, `/clam`, `/shuck` |
 
 Each addon is self-contained: its own folder, its own `.toc`, its own saved variable, no required
 dependencies on the others. Optional integrations (TSM, Auctionator, Auctioneer) are only read when
@@ -121,9 +121,11 @@ Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
 
 ## Shut the Clam Up!
 
-- Shucks clams, unclogs the bags and counts pearls; on by default.
-- Strict interaction guards: pauses in combat and while the merchant, auction house, bank, mail,
-  trade or profession frame is open, with double-loot deduplication.
+- Shucks clams, unclogs the bags and counts pearls. One click opens one clam (HUD button, settings
+  button, `/stcu shuck`); the automatic mode is an explicit opt-in (`/stcu auto on`) and capped per session.
+- Strict interaction guards: never in combat, and never while the merchant, auction house, bank, mail,
+  trade or profession frame is open; pearls are counted from the bags, so the client's auto-loot does not
+  break the statistics.
 - Draggable mini HUD, selectable persona themes, toggleable pun mode.
 
 ## Web cockpit (`/web`)

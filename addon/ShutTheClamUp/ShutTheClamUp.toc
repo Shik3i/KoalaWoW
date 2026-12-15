@@ -1,10 +1,12 @@
 ## Interface: 11503, 16001
 ## Title: |cff38bdf8Shut the Clam Up!|r
 ## Title-deDE: |cff38bdf8Shut the Clam Up!|r — Klappe zu, Muschel tot!
-## Notes: ToS-compliant automatic clam shucker, bag unclogger, pearl tracker & pun generator for WoW: Forever.
-## Notes-deDE: ToS-konformer Auto-Muschel-Knacker, Rucksack-Entstopfer, Perlen-Tracker & Flachwitz-Generator für WoW: Forever.
+## Notes: Clam shucker, bag unclogger and pearl counter for WoW: Forever. One click opens one clam; the automatic mode is an opt-in and capped per session.
+## Notes-deDE: Muschelknacker, Rucksack-Entstopfer und Perlenzähler für WoW: Forever. Ein Klick öffnet eine Muschel; der Automatikmodus ist ein Opt-in und je Sitzung begrenzt.
 ## Author: KoalaWoW (Shik3i)
-## Version: 1.0.0
+## Version: 1.1.0
+## Category: Inventory
+## IconTexture: Interface\Icons\inv_misc_shell_03
 ## X-Website: https://github.com/Shik3i/KoalaWoW
 ## SavedVariables: ShutTheClamUpDB
 

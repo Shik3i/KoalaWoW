@@ -96,8 +96,9 @@ check locally.
 
 - **No automation of play.** Nothing rolls, passes, buys, posts, sells, crafts or casts for the player.
   Chat is written only on a click (ForeverRoll: only through `GroupChat:Send`, one message per click).
-  The one exception is Shut the Clam Up!, which is an opt-out automation by design (on by default,
-  `/stcu` toggles it) with strict safety guards; it stays confined to that addon.
+  Shut the Clam Up! opens a clam on a click as well (HUD button, its settings button, `/stcu shuck`); its
+  automatic mode exists but is an explicit opt-in (`autoOpen`, off by default) and capped per session
+  (`autoOpenLimit`), with combat, busy-window and per-slot retry guards. It stays confined to that addon.
 - **No inspecting other players** (that is why ForeverRoll's "upgrade for whom?" was dropped).
 - **Local data only**: no network, no telemetry, no group sync, no external CDN or font. Data leaves
   the game only as the client's own `SavedVariables` file.

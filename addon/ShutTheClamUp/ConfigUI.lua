@@ -49,6 +49,17 @@ local function CreateCheckbox(parent, x, y, labelKey, configKey, tooltipKey, onC
         end
     end)
 
+    -- the label is a font string and takes no mouse input: without a hit area over it, only the 22x22 box
+    -- would switch the option
+    local hit = CreateFrame("Button", nil, parent)
+    hit:SetPoint("LEFT", cb, "RIGHT", 0, 0)
+    hit:SetSize(250, 22)
+    hit:SetScript("OnClick", function() cb:Click() end)
+    if tooltipKey then
+        hit:SetScript("OnEnter", function() cb:GetScript("OnEnter")(cb) end)
+        hit:SetScript("OnLeave", function() cb:GetScript("OnLeave")(cb) end)
+    end
+
     if tooltipKey then
         cb:SetScript("OnEnter", function(self)
             if GameTooltip and GameTooltip.SetOwner then
@@ -106,19 +117,24 @@ function ConfigUI:UpdateHUD()
         return
     end
     local cfg = ShutTheClamUpDB.config
+    -- the count costs a whole bag sweep: do it only when the HUD is actually visible
+    if not cfg.hudEnabled then
+        self.hud:Hide()
+        return
+    end
     local stats = ShutTheClamUpDB.stats or {}
     local inBags = Addon.AutoClam and Addon.AutoClam:CountClamsInBags() or 0
 
-    if not cfg.hudEnabled or (cfg.hudHideWhenEmpty and inBags == 0) then
+    if cfg.hudHideWhenEmpty and inBags == 0 then
         self.hud:Hide()
         return
     end
     self.hud:Show()
     self.hud:SetScale(cfg.hudScale or 1.0)
-    self.hud:SetAlpha(cfg.hudAlpha or 0.92)
+    self.hud:SetAlpha(math.max(0.8, tonumber(cfg.hudAlpha) or 0.92)) -- below 0.8 the text stops being readable
     self.hud:SetMovable(not cfg.hudLocked)
 
-    if cfg.hudPoint and type(cfg.hudPoint) == "table" and cfg.hudPoint[1] then
+    if type(cfg.hudPoint) == "table" and cfg.hudPoint[1] then
         self.hud:ClearAllPoints()
         self.hud:SetPoint(
             cfg.hudPoint[1],
@@ -131,8 +147,14 @@ function ConfigUI:UpdateHUD()
         self.hud:ClearAllPoints()
         self.hud:SetPoint("TOP", UIParent, "TOP", 0, -90)
     end
+    if self.hud.SetClampedToScreen then
+        self.hud:SetClampedToScreen(true) -- a HUD dragged off the screen could not be dragged back
+    end
 
     local statusTag = cfg.enabled and ("|cff10b981" .. Addon:L("ON") .. "|r") or ("|cfff43f5e" .. Addon:L("OFF") .. "|r")
+    if cfg.autoOpen then
+        statusTag = statusTag .. "|cfff59e0b · " .. Addon:L("AUTO_TAG") .. "|r"
+    end
     if self.hud.label then
         self.hud.label:SetText(Addon:L("HUD_LABEL", inBags, stats.totalPearls or 0, statusTag))
     end
@@ -150,6 +172,9 @@ function ConfigUI:BuildHUD()
     hud:SetFrameStrata("MEDIUM")
     hud:SetMovable(true)
     hud:EnableMouse(true)
+    if hud.SetClampedToScreen then
+        hud:SetClampedToScreen(true)
+    end
     hud:RegisterForDrag("LeftButton")
     hud:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
@@ -198,13 +223,9 @@ function ConfigUI:BuildHUD()
             ConfigUI:Refresh()
             return
         end
+        -- one click opens one clam; a click with nothing to open never flips the engine
         if Addon.AutoClam then
-            local opened = Addon.AutoClam:ScanAndOpenNext(true)
-            if not opened and Addon.AutoClam:CountClamsInBags() == 0 then
-                ShutTheClamUpDB.config.enabled = not ShutTheClamUpDB.config.enabled
-                ConfigUI:UpdateHUD()
-                ConfigUI:Refresh()
-            end
+            Addon.AutoClam:ScanAndOpenNext(true)
         end
     end)
     hud:SetScript("OnEnter", function(self)
@@ -299,11 +320,21 @@ function ConfigUI:BuildFrame()
     end
 
     local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-    f:SetSize(610, 410)
+    f:SetSize(610, 430)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetMovable(true)
     f:EnableMouse(true)
+    if f.SetClampedToScreen then
+        f:SetClampedToScreen(true) -- a window dragged off the screen could not be reached again
+    end
+    f:EnableKeyboard(true)
+    f:SetScript("OnKeyDown", function(frame, key)
+        -- Escape closes it, like every other window
+        if key == "ESCAPE" then
+            frame:Hide()
+        end
+    end)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
@@ -356,24 +387,32 @@ function ConfigUI:BuildFrame()
     CreateSectionHeader(f, 16, -56, "CFG_SEC_AUTO")
 
     CreateCheckbox(f, 16, -78, "CFG_ENABLE", "enabled", "CFG_ENABLE_TT", function(enabled)
-        if enabled and Addon.AutoClam then
+        if enabled and Addon.AutoClam and ShutTheClamUpDB.config.autoOpen then
             Addon.AutoClam:ScheduleScan(0.15)
         end
     end)
-    CreateCheckbox(f, 16, -100, "CFG_AUTOLOOT", "autoLootContents", "CFG_AUTOLOOT_TT")
-    CreateCheckbox(f, 16, -122, "CFG_COMBAT", "pauseInCombat", "CFG_COMBAT_TT")
-    CreateCheckbox(f, 16, -144, "CFG_PEARLS", "announcePearls", "CFG_PEARLS_TT")
-    CreateCheckbox(f, 16, -166, "CFG_VERBOSE", "announceOpen", "CFG_VERBOSE_TT")
-    CreateCheckbox(f, 16, -188, "CFG_PUNS", "punMode", "CFG_PUNS_TT")
-    CreateCheckbox(f, 16, -210, "CFG_SOUND", "soundOnPearl", "CFG_SOUND_TT")
+    CreateCheckbox(f, 16, -100, "CFG_AUTO_OPEN", "autoOpen", "CFG_AUTO_OPEN_TT", function(on)
+        if on then
+            Addon.AutoClam.opens = 0
+            Addon.AutoClam:ScheduleScan(0.2)
+        end
+    end)
+    CreateCycleButton(f, 18, -122, 190, "CFG_AUTO_LIMIT", "autoOpenLimit", { 10, 25, 40, 100 }, function(v)
+        return tostring(tonumber(v) or 40)
+    end)
+    CreateCheckbox(f, 16, -146, "CFG_AUTOLOOT", "autoLootContents", "CFG_AUTOLOOT_TT")
+    CreateCheckbox(f, 16, -168, "CFG_PEARLS", "announcePearls", "CFG_PEARLS_TT")
+    CreateCheckbox(f, 16, -190, "CFG_VERBOSE", "announceOpen", "CFG_VERBOSE_TT")
+    CreateCheckbox(f, 16, -212, "CFG_PUNS", "punMode", "CFG_PUNS_TT")
+    CreateCheckbox(f, 16, -234, "CFG_SOUND", "soundOnPearl", "CFG_SOUND_TT")
 
-    CreateCycleButton(f, 18, -240, 146, "CFG_MIN_SLOTS", "minFreeSlots", { 0, 1, 2, 3, 4 }, function(v)
+    CreateCycleButton(f, 18, -262, 190, "CFG_MIN_SLOTS", "minFreeSlots", { 0, 1, 2, 3, 4 }, function(v)
         return tostring(v or 1)
     end)
 
     local shuckBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    shuckBtn:SetSize(130, 22)
-    shuckBtn:SetPoint("LEFT", f, "TOPLEFT", 172, -251)
+    shuckBtn:SetSize(155, 22)
+    shuckBtn:SetPoint("LEFT", f, "TOPLEFT", 218, -273)
     shuckBtn.labelKey = "CFG_SHUCK_NOW"
     shuckBtn:SetText(Addon:L("CFG_SHUCK_NOW"))
     shuckBtn:SetScript("OnClick", function()
@@ -384,7 +423,7 @@ function ConfigUI:BuildFrame()
     self.actionButtons[#self.actionButtons + 1] = shuckBtn
 
     CreateCycleButton(
-        f, 18, -270, 284,
+        f, 18, -292, 386,
         "CFG_PERSONA_BTN",
         "persona",
         Addon.SupportedPersonas or { "STCU", "SILENCE", "CLAMSLAM", "CLAMAGEDDON", "MOTHER", "SHUCK" },
@@ -396,12 +435,17 @@ function ConfigUI:BuildFrame()
     )
 
     local statsText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    statsText:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -304)
+    statsText:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -326)
     self.statsText = statsText
 
     -- ================= RIGHT COLUMN: WHITELIST & MINI-HUD UI/UX =================
     CreateSectionHeader(f, 336, -56, "CFG_SEC_WHITELIST")
-    local clamIDs = { 5523, 5524, 7973, 15874, 24476 }
+    -- one list for everything: the catalogue is the source of the whitelist default as well
+    local clamIDs = {}
+    for itemID in pairs(Addon.CLAM_CATALOG or {}) do
+        clamIDs[#clamIDs + 1] = itemID
+    end
+    table.sort(clamIDs)
     for idx, itemID in ipairs(clamIDs) do
         local wcb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
         wcb:SetSize(20, 20)
