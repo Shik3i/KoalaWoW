@@ -1184,7 +1184,8 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
     Pass(1)
     local P = GC.CraftPanel
     local m = P.model
-    CK("two columns", #m.sources, 2)
+    CK("TSM, Auctionator and the safe column", #m.sources, 3)
+    CK("the safe column last", m.sources[3].key, "SAFE")
     CK("TSM first", m.sources[1].key, "TSM")
     CK("Auctionator second", m.sources[2].key, "AUCTIONATOR")
     -- TSM: 700 less 5% = 665, reagents 230, 435 a craft, 3 s
@@ -1371,6 +1372,58 @@ gmatrix("GoldClock/29 (craft, audit): not for linked windows, off-screen placeme
     CK("panel hidden by the switch", P.frame:IsShown(), false)
     b[6]._s.OnClick(b[6])
     CK("panel on", GC.db.craft, true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/30 (craft): the safe column buys at Auctionator's price now and sells at TSM's average; prices are asked once", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    TSMP = { DBMarket = { [2841] = 700, [2840] = 80, [3576] = 150, [2589] = 100 }, DBRegionSaleAvg = { [2841] = 800, [2589] = 90 },
+      DBRegionSaleRate = { [2841] = 0.6, [2589] = 0.9 }, DBHistorical = { [2589] = 77 } }
+    TSM_API = { GetCustomPriceValue = function(src, key)
+      local id = tonumber(key:match("i:(%d+)"))
+      return TSMP[src] and TSMP[src][id]
+    end }
+    ASKED = 0
+    local real = Auctionator.API.v1.GetAuctionPriceByItemID
+    Auctionator.API.v1.GetAuctionPriceByItemID = function(...) ASKED = ASKED + 1 return real(...) end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    local m = P.model
+    CK("safe is there", m.sources[3].key, "SAFE")
+    -- reagents 100 + 200 at Auctionator, the bar at TSM's average 800 less 5% = 760: 460 a craft
+    local safe = m.ests[3]
+    CK("safe cost", safe.cost, 300)
+    CK("safe value", safe.value, 760)
+    CK("safe profit", safe.profit, 460)
+    CK("safe per hour", safe.perHour, 460 * 1200)
+    CK("the header says how old the buying prices are", P.frame.head[3]:GetText():find(GC:L("CRAFT_SAFE"), 1, true) ~= nil, true)
+    CK("the header explains itself when pointed at", P.frame.hit[3].tip, "CRAFT_TT_SAFE")
+    CK("the safe cell is filled", P.frame.rows[1].cells[3]:GetText():find("/h", 1, true) ~= nil, true)
+    -- with no TSM average the realm's long-run value stands in
+    local e = GC:CraftEstimate({ id = 1, name = "Linen", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "SAFE")
+    CK("average sale price first", e.value, 85)
+    TSMP.DBRegionSaleAvg[2589] = nil
+    e = GC:CraftEstimate({ id = 1, name = "Linen", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "SAFE")
+    CK("historical value after that", e.value, 73)
+    -- a slow seller is not rated here either
+    TSMP.DBRegionSaleRate[2589] = 0.05
+    e = GC:CraftEstimate({ id = 1, name = "Linen", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "SAFE")
+    CK("slow seller", e.slow, 0.05)
+    CK("slow seller: no rate", e.perHour, nil)
+    -- the same prices are asked once, for all columns and recipes, and kept for a while
+    ASKED = 0
+    P.dirty = true
+    P:Render()
+    CK("kept: a new drawing asks nothing", ASKED, 0)
+    P.memo = nil
+    P.topAt = nil
+    local job = GC:CraftBestJob(GC:CraftAPI(), nil, {})
+    while not job:Step(20) do end
+    CK("Auctionator asked once per item over all recipes and columns", ASKED <= 6 and ASKED > 0, true)
   `);
   noFails(env);
 });

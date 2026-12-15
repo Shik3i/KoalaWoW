@@ -86,6 +86,13 @@ update them individually.
   the auction price. The auction house cut is 5% (`/goldclock craft cut 15`).
 - TSM column: today's market value (`DBMarket`, else the region sale average); recipes whose result
   has a TSM sale rate below 0.25 are not rated (`/goldclock craft rate 0.5`, `rate 0` shows all).
+- "Safe" column (when TSM and Auctionator are both installed): reagents at Auctionator's price now
+  (update the prices first; its heading shows how old they are), the result at TSM's average sale
+  price (`DBRegionSaleAvg`, else `DBHistorical`) - what you make buying today's cheapest and selling
+  at the long-run price. Slow sellers are not rated there either. Keep in mind that the cheapest
+  offer is the price of the first few pieces only. Each heading explains itself when pointed at.
+- Prices are asked of the price addons once per item and kept for 30 seconds, shared by the columns,
+  the selected recipe and the best list (recipes share reagents).
 - "Update prices" button (or `/goldclock craft scan`, at an open auction house, Auctionator only):
   searches every item of your recipes (results and reagents; names the client does not know yet are
   loaded first) with Auctionator so its prices are current (the chat line says how many results, reagents and unnamed items); Shift-click only
