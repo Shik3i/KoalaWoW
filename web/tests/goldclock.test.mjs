@@ -1746,3 +1746,73 @@ gmatrix("GoldClock/36 (craft): the budget mode lists what the gold in the bags b
   `);
   noFails(env);
 });
+
+// The cases the audit found: a cache key that did not meet itself, a goal that cost a full valuation on every coin, a
+// damaged run in the history, a best list that hid its own mode button, and a pass that ran while the panel was hidden.
+gmatrix("GoldClock/37: price cache key, goal without valuation, damaged run, empty best list, hidden panel", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    -- 1) a price is cleared by the same key it was written with (a number key never met the string one)
+    AH[7909] = 4000
+    Put(0, 3, 7909, 1)
+    CK("auction price", ItemOf(R(), 7909).value, 4000)
+    AH[7909] = 9000
+    CK("the cache keeps it for a minute", ItemOf(R(), 7909).value, 4000)
+    GC:InvalidatePrices(7909)
+    CK("cleared by item id", ItemOf(R(), 7909).value, 9000)
+    -- 2) a goal the money alone covers needs no valuation; one only the items reach is said on the first check
+    Slash("goal 1g")
+    PRINTS = {}
+    Earn(10000)
+    CK("money covers the goal", Printed("GOAL_DONE", GC:Money(10000)), true)
+    Slash("goal 10g")
+    Advance(10)
+    PRINTS = {}
+    AH[4306] = 1000000
+    Put(1, 3, 4306, 1)
+    CK("items reach the goal", Printed("GOAL_DONE", GC:Money(100000)), true)
+    -- 3) a damaged run in the history does not break the window
+    Slash("show")
+    GoldClockDB.history = { 42, { at = "nope", zone = "Westfall", secs = 60, total = 100, perHour = 6000 },
+      { zone = "Duskwood", secs = 600, total = 5000, perHour = 30000 } }
+    GC.UI.tabHistory._s.OnClick(GC.UI.tabHistory)
+    GC.UI:Refresh()
+    local runs = 0
+    for _, l in ipairs(GC.UI.lines) do if l.run then runs = runs + 1 end end
+    CK("only the readable runs are listed", runs, 2)
+    CK("the window is up", F():IsShown(), true)
+    -- 4) without any auction price the list keeps its head and its mode button, and the value carries a tilde
+    local P = GC.CraftPanel
+    Fire("TRADE_SKILL_SHOW") Pass(1)
+    AH[2841], AH[2589], AH[4000] = nil, nil, nil
+    P.top, P.topAt, P.job, P.memo, P.memoAt = nil, nil, nil, nil, nil
+    P.dirty = true -- the poll redraws within half a second, a full redraw is five
+    Pass(2)
+    CK("the list title stays", P.frame.bestTitle:GetText():find(GC:L("CRAFT_BEST"), 1, true) ~= nil, true)
+    CK("the mode button stays", P.frame.mode:IsShown(), true)
+    CK("it says nothing is rated", P.frame.status:GetText():find(GC:L("CRAFT_BEST_NONE"), 1, true) ~= nil, true)
+    CK("pass finished", P.job == nil, true)
+    CK("no rows", #(P.model.top or {}), 0)
+    CK("status shown", P.frame.status:IsShown(), true)
+    CK("the sale value carries a tilde", P.frame.rows[4].cells[1]:GetText():find("~", 1, true) ~= nil, true)
+    -- the same rule in "my gold" mode: a vendor-only value is nothing to plan with either
+    GC.db.craftMode = "BUDGET"
+    P.topBudget, P.topAt, P.dirty = nil, nil, true
+    Pass(2)
+    CK("budget list empty", #(P.model.budget or {}), 0)
+    GC.db.craftMode = "RATE"
+    -- 5) the pass stands still while the panel is hidden
+    local job = GC:CraftBestJob(GC:CraftAPI())
+    P.job = job
+    local i0 = job.i
+    P.frame:Hide()
+    P:OnUpdate(0.1)
+    CK("no step while hidden", job.i, i0)
+    P.frame:Show()
+    P:OnUpdate(0.1)
+    CK("steps again when shown", job.i > i0, true)
+    P.job = nil
+  `);
+  noFails(env);
+});

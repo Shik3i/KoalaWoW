@@ -27,12 +27,13 @@ local LADDER_ROWS = 120      -- and how many rows of it are read
 local BEST_MAX = 1000        -- the most crafts the "worth it up to" search goes through
 local DEPTH_UNITS = 10       -- a buying price counts the cheapest this many pieces, not just the cheapest one
 local DEPTH_DAYS = 7         -- a depth reading older than this is not trusted any more
+local BOOK_ITEMS = 600       -- the most items the price book keeps per realm and faction (oldest seen goes first)
 local GUARD_FRACTION = 0.6   -- the safe column: an Auctionator price below this share of TSM's market value is not believed
 local SCAN_WAIT = 0.5         -- seconds between two looks whether the item names have arrived
 local SCAN_WAIT_TRIES = 10    -- and how often it looks
 local COOLDOWN_MS = 30000     -- a recipe with a longer base cooldown (a transmute, Mooncloth) has no hourly rate
 local TOP_N = 5
-local MAX_RECIPES = 400
+local MAX_RECIPES = 1200
 local POLL = 0.5
 local RENDER_SECONDS = 5
 local TOP_SECONDS = 30
@@ -59,6 +60,8 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- vendor sell price, whether the item binds when picked up (an auction price means nothing then) and its icon
 local function ItemMeta(id)
+    id = Num(id) -- 0 and a missing id are not items: no lookup and no load request for them
+    if not id then return nil end
     local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     if not get then return nil end
     local ok, name, _, _, _, _, _, _, _, _, icon, sell, _, _, bind = pcall(get, id)
@@ -451,7 +454,18 @@ function GC:CraftNoteListing(itemID)
     if not book then return false end
     local now = Epoch()
     local e = Entry(itemID)
-    if not e then e = { rows[1][1], now } book[itemID] = e end
+    if not e then
+        e = { rows[1][1], now }
+        book[itemID] = e
+        -- the book is kept for good, so it needs a bound: beyond BOOK_ITEMS the item that was seen longest ago goes
+        local count, oldestId, oldestAt = 0, nil, math.huge
+        for id, x in pairs(book) do
+            count = count + 1
+            local at = type(x) == "table" and tonumber(x[2]) or nil
+            if x ~= e and at and at < oldestAt then oldestId, oldestAt = id, at end
+        end
+        if count > BOOK_ITEMS and oldestId then book[oldestId] = nil end
+    end
     e[1], e[2], e[3], e[4], e[5] = rows[1][1], now, d, got, now
     -- the ladder: price, pieces, price, pieces ... cheapest first, merged where the price is the same
     local ladder, last = {}, nil
@@ -634,6 +648,9 @@ function GC:CraftEstimate(r, memo, key)
     if net and (not vendor or net > vendor) then unit, source = net, "AUCTION"
     elseif vendor then unit, source = vendor, "VENDOR" end
     if not unit then est.noValue = true return est end
+    -- the vendor price is only a stand-in when no auction price is known at all: a rate built on it says nothing
+    -- (a bound result has no auction price by design, so it is not marked)
+    est.noAuction = (source == "VENDOR" and not auction and not bound)
     est.value, est.source, est.made = floor(unit * made + 0.5), source, made
     local cost = 0
     est.unit = {}
@@ -726,7 +743,8 @@ end
 -- recipe is not rated (cooldown, unknown price, slow seller) or loses money at the first craft
 function GC:CraftBudgetPlan(r, memo, key, budget)
     local est = self:CraftEstimate(r, memo, key)
-    if not est.perHour or not est.value then return nil end
+    -- a value that rests on the vendor price alone is no value to plan with (same rule as the per-hour list)
+    if not est.perHour or not est.value or est.noAuction then return nil end
     local lists = Lists(r, memo, key)
     local k, profit, cost, why = Walk(r, est, lists, budget)
     if k < 1 or profit <= 0 then return nil end
@@ -798,7 +816,7 @@ end
 -- once (some hundred recipes, each with its prices) would stall the frame.
 function GC:CraftBestJob(api, sources, memo, budget)
     sources = sources or self:CraftSources()
-    local job = { ids = api.All(), i = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {} }
+    local job = { ids = api.All(), i = 0, rated = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {} }
     -- the budget plan is made at one source: Safe where it exists, else Auctionator, else the first
     local bkey = sources[1] and sources[1].key
     for _, s in ipairs(sources) do if s.key == "SAFE" then bkey = "SAFE" end end
@@ -808,13 +826,18 @@ function GC:CraftBestJob(api, sources, memo, budget)
         for _ = 1, count do
             j.i = j.i + 1
             local id = j.ids[j.i]
-            if not id or j.i > MAX_RECIPES then return true end
+            if not id then return true end
+            -- the limit counts recipes that were looked at, not list entries: the Forever client lists hundreds of
+            -- unlearned recipes too, and those used to eat the whole pass before the learned ones were reached
+            if j.rated >= MAX_RECIPES then j.truncated = true return true end
+            j.rated = j.rated + 1
             local r = api.Recipe(id)
             if r and r.learned then
                 local entry, sum, n = { id = r.id, name = r.name, rates = {}, approx = {} }, 0, 0
                 for _, s in ipairs(sources) do
                     local est = GC:CraftEstimate(r, j.memo, s.key)
-                    if est.perHour and est.perHour > 0 then
+                    -- a rate that rests on the vendor price alone is no rate: it does not enter the list
+                    if est.perHour and est.perHour > 0 and not est.noAuction then
                         entry.rates[s.key] = est.perHour
                         entry.approx[s.key] = (est.approxCost or est.approxTime or est.thin or est.guarded) and true or false
                         sum, n = sum + est.perHour, n + 1
@@ -959,13 +982,16 @@ function GC:CraftScan(selectedOnly, tries, qty)
         self:Print(self:L("CRAFT_SCAN_NONE"))
         return nil
     end
-    local okCall, err = pcall(_G.Auctionator.API.v1.MultiSearchAdvanced, CALLER, terms)
-    if not okCall then
-        self:Print(self:L("CRAFT_SCAN_FAIL", tostring(err)))
+    local okCall, res = pcall(_G.Auctionator.API.v1.MultiSearchAdvanced, CALLER, terms)
+    -- a decline of Auctionator itself (false) is a failure too: the window is not open for it, the list is empty
+    if not okCall or res == false then
+        self:Print(self:L("CRAFT_SCAN_FAIL", tostring(okCall and "declined" or res)))
         return nil
     end
     self.CraftPanel.scanAt = Now()
     self.CraftPanel.topAt, self.CraftPanel.dirty, self.CraftPanel.memo = nil, true, nil
+    -- the new prices change what the items picked up so far are worth
+    self:InvalidatePrices()
     -- the results come in over a while: write what Auctionator knows into the book as they arrive
     if C_Timer and C_Timer.After then
         for _, delay in ipairs(BOOK_DELAYS) do
@@ -1210,7 +1236,7 @@ local function CellText(est, row, qty)
         if est.slow then return GREY .. GC:L("CRAFT_SLOW", est.slow) .. "|r" end
         if est.noValue then return GREY .. GC:L("CRAFT_NO_PRICE") .. "|r" end
         if est.missing then return GREY .. GC:L("CRAFT_NO_COST") .. "|r" end
-        if est.perHour then return Rate(est.perHour) end
+        if est.perHour then return (est.noAuction and ORANGE .. "~" or "") .. Rate(est.perHour) end
         return GREY .. "-|r"
     end
     if est.noValue then return GREY .. "-|r" end
@@ -1219,7 +1245,9 @@ local function CellText(est, row, qty)
         local marks = (est.unchecked and ORANGE .. "?|r" or "") .. (est.thin and RED .. "!|r" or "") .. (est.guarded and ORANGE .. "^|r" or "")
         return (est.approxCost and "~" or "") .. GC:Money(est.cost) .. marks
     end
-    return GC:Money(est.value)
+    -- a value that rests on the vendor price because no auction price is known carries a tilde, like an
+    -- approximate cost
+    return (est.noAuction and ORANGE .. "~" or "") .. GC:Money(est.value)
 end
 
 function Panel:Render()
@@ -1383,7 +1411,9 @@ function Panel:Render()
         row.name:Hide()
         for c = 1, MAX_COLS do row.cells[c]:Hide() row.bars[c]:Hide() end
     end
-    if not fold and (#top > 0 or (budgetMode and self.topBudget)) then
+    -- the list head and its mode button stay even when the list is empty: otherwise the mode could not be switched
+    -- from the panel at all when nothing is rated
+    if not fold then
         y = y + 4
         f.sep:ClearAllPoints()
         f.sep:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
@@ -1404,8 +1434,9 @@ function Panel:Render()
         f.mode:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(y - 3))
         f.mode:Show()
         y = y + ROW + 4
-        if budgetMode and #list == 0 then
-            f.status:SetText(GREY .. GC:L("CRAFT_BUDGET_NONE") .. "|r")
+        if #list == 0 and not self.job then
+            local key = budgetMode and "CRAFT_BUDGET_NONE" or "CRAFT_BEST_NONE"
+            f.status:SetText(GREY .. GC:L(key) .. "|r")
             Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
             f.status:Show()
             y = y + ROW + 4
@@ -1489,10 +1520,14 @@ function Panel:Memo()
 end
 
 -- a few recipes of the running pass per frame, at most about 4 ms; the list shows when the pass is done
+local STEP_MS = 4
 function Panel:StepJob()
     local job = self.job
     local t0 = debugprofilestop and debugprofilestop()
-    repeat
+    -- the budget is checked before a recipe starts: one recipe costs a recipe lookup plus a price for every reagent,
+    -- so testing it afterwards always overran it by one recipe
+    for _ = 1, t0 and 400 or 1 do
+        if t0 and debugprofilestop() - t0 >= STEP_MS then return end
         if job:Step(t0 and 1 or 15) then
             self.job = nil
             self.top, self.topAt = job:Result(), Now()
@@ -1501,7 +1536,7 @@ function Panel:StepJob()
             self:Render()
             return
         end
-    until not t0 or debugprofilestop() - t0 > 4
+    end
 end
 
 -- under the window; above it where the bottom of the screen would cut the panel
@@ -1521,7 +1556,9 @@ function Panel:Reposition()
 end
 
 function Panel:OnUpdate(dt)
-    if self.job then self:StepJob() end
+    -- a running pass stands still while the panel is hidden (another player's window, the switch off, closed):
+    -- it burns its budget for nothing otherwise
+    if self.job and self.frame and self.frame:IsShown() then self:StepJob() end
     self.acc = (self.acc or 0) + (dt or 0)
     if self.acc < POLL then return end
     self.acc = 0

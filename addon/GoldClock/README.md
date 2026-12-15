@@ -61,6 +61,10 @@ hour" with a bar per rate. Buttons: **x1** (amount of crafts), update prices, fo
   profit for that money: amount, cost, profit (and % of the cost), time at the cast time, and why it stops
   (`gold ends`, `price jump`, `offers end`, `limit` = 1000 crafts). One recipe per line, the budget is not split
   between recipes, and the money coming back from selling is not reinvested. A click opens the recipe.
+- **Best list**: only recipes that were actually rated are counted against the pass limit (1200), and a rate that
+  rests on the **vendor price alone** - no auction price is known for the product - does not enter the list: such a
+  column shows `~` in the table instead. The list keeps its title and the **list mode** button even when nothing is
+  rated, so the mode can always be switched from the panel; the line under it then says that no recipe was rated.
 - **Stale prices**: the update button turns amber when the oldest auction price among the selected recipe's
   product and reagents is 3 days old or more (or was never seen); its tooltip says how old. When you open the
   auction house and all saved prices are at least 3 days old, one chat line says so.
@@ -83,7 +87,9 @@ A reagent that Auctionator knows a vendor for costs the vendor's buy price in ev
 - **Price book** (`GoldClockDB.prices[realm-faction][itemID] = { copper, seen, depth, pieces, depthSeen }`): every
   price the panel gets from Auctionator is kept for good with the time it was seen. Auctionator counts age in
   whole days and forgets after three weeks; the book shows the age to the hour and answers when Auctionator
-  does not. A newer reading replaces an older one, an older reading never replaces a newer one. After
+  does not. A newer reading replaces an older one, an older reading never replaces a newer one. The book keeps at
+  most 600 items per realm and faction (the one seen longest ago makes room for a new one), so it cannot grow
+  without end. After
   "Update prices" the book reads Auctionator again at +4/12/30/90 s as the results arrive; a price of today
   that is read after a search counts as seen at that moment (Auctionator cannot tell finer than a day).
   Column heads show the age, coloured grey / amber (3 days) / red (7 days).

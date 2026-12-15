@@ -703,7 +703,12 @@ function UI:HistoryLines(room)
     if nRuns == 0 then return lines end
     lines[#lines + 1] = { GREY .. GC:L("HIST_RECENT") .. "|r", GREY .. GC:L("HIST_TIME") .. "|r", GREY .. "/ h|r", header = true }
     for _, e in ipairs(GC:RecentRuns(nRuns)) do
-        local when = date and date(GC:L("DATE_FMT"), e.at) or ""
+        -- a saved entry without a readable time still lists; date() raises on anything but a number
+        local when, at = "", tonumber(e.at)
+        if date and at then
+            local ok, text = pcall(date, GC:L("DATE_FMT"), at)
+            if ok and type(text) == "string" then when = text end
+        end
         lines[#lines + 1] = { GREY .. when .. "|r  " .. tostring(e.zone), GC:Duration(e.secs), GC:Money(e.perHour), run = e }
     end
     return lines
@@ -725,7 +730,10 @@ function UI:RenderHead(r, which, history)
         self.rate:SetText(best and (Hex(ACCENT) .. GC:L("PER_HOUR", GC:Money(best.perHour)) .. "|r  " .. GREY .. best.zone .. "|r") or (GREY .. "-|r"))
         local n, total, secs = 0, 0, 0
         for _, e in ipairs(GC.db.history) do
-            n, total, secs = n + 1, total + (tonumber(e.total) or 0), secs + (tonumber(e.secs) or 0)
+            -- one damaged entry (a hand-edited or half-written file) must not take the whole head down
+            if type(e) == "table" then
+                n, total, secs = n + 1, total + (tonumber(e.total) or 0), secs + (tonumber(e.secs) or 0)
+            end
         end
         sub = n > 0 and GC:L("HIST_SUB", n, GC:Money(total), GC:Duration(secs)) or ""
         self.resetBtn:SetText(armed and sure or GC:L("BTN_CLEAR"))
@@ -808,7 +816,9 @@ function UI:Refresh()
     self.refreshes = (self.refreshes or 0) + 1
     local history = self:IsHistory()
     local which = self:Which()
-    local r = GC:Result(which)
+    -- the history tab draws its own lists and reads no total: valuing every item and sorting it twice once a second
+    -- would be work for nothing
+    local r = history and GC:Result("") or GC:Result(which)
     self.result = r
     self:RenderHead(r, which, history)
     local top = self.head + self:RenderGoal(r, history)

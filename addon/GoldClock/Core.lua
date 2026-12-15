@@ -109,6 +109,10 @@ function GC:InitDB()
     end
     if type(db.chars) ~= "table" then db.chars = {} end
     if type(db.history) ~= "table" then db.history = {} end
+    -- one damaged entry (a hand-edited file, a half-written one) must not break the window: drop it once here
+    for i = #db.history, 1, -1 do
+        if type(db.history[i]) ~= "table" then table.remove(db.history, i) end
+    end
     if db.goal ~= nil and (type(db.goal) ~= "number" or db.goal <= 0) then db.goal = nil end
     local key = self:CharKey()
     if type(db.chars[key]) ~= "table" then db.chars[key] = {} end
@@ -519,7 +523,10 @@ end
 
 function GC:RecentRuns(n)
     local out, h = {}, self.db.history
-    for i = #h, math.max(1, #h - (n or #h) + 1), -1 do out[#out + 1] = h[i] end
+    for i = #h, math.max(1, #h - (n or #h) + 1), -1 do
+        local e = h[i]
+        if type(e) == "table" then out[#out + 1] = e end
+    end
     return out
 end
 
@@ -543,18 +550,23 @@ function GC.ParseMoney(text)
 end
 
 -- says once per run when the goal of the shown session or stopwatch is reached
+local GOAL_SECONDS = 5 -- the full total values every item and sorts twice: at most this often
 function GC:CheckGoal()
     local goal = self.db and self.db.goal
     if not goal then return false end
     local which = self:ViewTracker()
     local t = self:Tracker(which)
     if not t or t.goalHit == goal then return false end
-    if self:Result(which).total >= goal then
-        t.goalHit = goal
-        self:Print(self:L("GOAL_DONE", self:Money(goal)))
-        return true
+    -- money is part of the total: when it already covers the goal the items need not be valued at all
+    if (tonumber(t.money) or 0) < goal then
+        local now = self:Now()
+        if self.goalAt and now - self.goalAt < GOAL_SECONDS then return false end
+        self.goalAt = now
+        if self:Result(which).total < goal then return false end
     end
-    return false
+    t.goalHit = goal
+    self:Print(self:L("GOAL_DONE", self:Money(goal)))
+    return true
 end
 
 function GC:SetGoal(copper)
@@ -713,10 +725,15 @@ function GC:AuctionPrice(id)
     return nil
 end
 
+-- one key per item and bind state, always a string: writing and clearing have to meet (a number key would not)
+local function PriceKey(id, isBound)
+    return tostring(id) .. (isBound and "b" or "")
+end
+
 -- copper per piece and its source ("VENDOR" / "AUCTION"); nil when the item has no known value
 function GC:UnitValue(id, isBound)
     local now = self:Now()
-    local key = id .. (isBound and "b" or "")
+    local key = PriceKey(id, isBound)
     local hit = priceCache[key]
     if hit and now - hit.at < PRICE_SECONDS then return hit.value, hit.source end
     local _, _, _, _, sell = ItemInfo(id)
@@ -743,8 +760,8 @@ GC.pendingInfo = {}
 
 function GC:InvalidatePrices(id)
     if id then
-        priceCache[id] = nil
-        priceCache[id .. "b"] = nil
+        priceCache[PriceKey(id, false)] = nil
+        priceCache[PriceKey(id, true)] = nil
     else
         priceCache = {}
     end
