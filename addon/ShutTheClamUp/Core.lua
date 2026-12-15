@@ -364,8 +364,10 @@ end
 function AutoClam:CheckPending()
     local p = self.pendingOpen
     if not p then return end
-    local itemID = GetSlotInfo(p.bag, p.slot)
-    if itemID ~= p.itemID then
+    local itemID, _, _, count = GetSlotInfo(p.bag, p.slot)
+    -- the slot counts as opened when the item is gone or its stack got smaller: opening one clam of a stack of
+    -- three leaves the same item id in the slot
+    if itemID ~= p.itemID or (tonumber(count) or 0) < (tonumber(p.count) or 1) then
         self:ConfirmOpen()
         self.pendingOpen = nil
         self.openingClamActive = false
@@ -399,10 +401,11 @@ function AutoClam:OnOpenTimeout(bag, slot, itemID)
     if not p or p.bag ~= bag or p.slot ~= slot or p.itemID ~= itemID then
         return
     end
-    if GetSlotInfo(bag, slot) == itemID then
-        self:NoteFailure(bag, slot, itemID)
-    else
+    local nowID, _, _, nowCount = GetSlotInfo(bag, slot)
+    if nowID ~= itemID or (tonumber(nowCount) or 0) < (tonumber(p.count) or 1) then
         self:ConfirmOpen()
+    else
+        self:NoteFailure(bag, slot, itemID)
     end
     self.pendingOpen = nil
     self.openingClamActive = false
@@ -501,14 +504,14 @@ function AutoClam:ScanAndOpenNext(forceManual)
     local whitelist = cfg.clamWhitelist or {}
     for bag = 0, LastBag() do
         for slot = 1, GetNumSlots(bag) do
-            local itemID, isLocked, itemLink = GetSlotInfo(bag, slot)
+            local itemID, isLocked, itemLink, count = GetSlotInfo(bag, slot)
             if itemID and whitelist[itemID] and not isLocked and not self:IsGivenUp(bag, slot, itemID) then
                 self.openingClamActive = true
                 self.lootProcessedForCurrentClam = false
                 self.lastOpenedClamID = itemID
                 self.lastOpenTime = now
                 self.openUntil = now + OPEN_WINDOW
-                self.pendingOpen = { bag = bag, slot = slot, itemID = itemID }
+                self.pendingOpen = { bag = bag, slot = slot, itemID = itemID, count = count }
 
                 if cfg.announceOpen then
                     local label = itemLink or Addon:GetLocalizedClamName(itemID)
