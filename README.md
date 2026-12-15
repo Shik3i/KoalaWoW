@@ -104,6 +104,11 @@ Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
   one Auctionator search over the items of your recipes (results and reagents; names the client does not
   know yet are loaded first), started by your click; the chat line says how many results, reagents and
   unnamed items it covered. Shift-click: only the selected recipe.
+- **Price book**: prices seen at Auctionator are kept for good (per realm and faction) with the time they
+  were seen, so the age shows to the hour and prices survive Auctionator forgetting them (`/goldclock craft
+  prices`). Buying prices of reagents (Auctionator and Safe columns) are the average of the cheapest 10 pieces
+  once you have opened the item's listing at the auction house, so one cheap offer cannot skew the result;
+  `?` marks an unchecked price, `!` a thin market (fewer than 10 pieces).
 - The panel is hidden without a price addon and for linked, guild and NPC crafting windows. It reads the
   window and does not replace the cost line of Auctionator or TSM; its numbers can differ from theirs.
   Works with the Retail-style (`C_TradeSkillUI`) and the Classic window.

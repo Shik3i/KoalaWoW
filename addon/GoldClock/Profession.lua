@@ -19,6 +19,10 @@ local DEFAULT_RATE = 0.25     -- TSM: recipes selling slower than this (sale rat
 local SCAN_MAX = 150          -- items of one search at the auction house
 local SCAN_WINDOW = 600       -- seconds after a search in which the best list refreshes faster
 local PRICE_SECONDS = 30      -- how long prices asked of the price addons are kept
+local BOOK_DELAYS = { 4, 12, 30, 90 } -- seconds after a search at which the book reads Auctionator again
+local DEPTH_UNITS = 10       -- a buying price counts the cheapest this many pieces, not just the cheapest one
+local DEPTH_DAYS = 7         -- a depth reading older than this is not trusted any more
+local GUARD_FRACTION = 0.6   -- the safe column: an Auctionator price below this share of TSM's market value is not believed
 local SCAN_WAIT = 0.5         -- seconds between two looks whether the item names have arrived
 local SCAN_WAIT_TRIES = 10    -- and how often it looks
 local COOLDOWN_MS = 30000     -- a recipe with a longer base cooldown (a transmute, Mooncloth) has no hourly rate
@@ -29,6 +33,7 @@ local RENDER_SECONDS = 5
 local TOP_SECONDS = 30
 local LINE = 13
 local GREEN, RED, GREY, ACCENT = "|cff4ade80", "|cfff87171", "|cff94a3b8", "|cffffd24d"
+local ORANGE = "|cfffbbf24"
 
 local function Num(v)
     v = tonumber(Safe(v))
@@ -226,6 +231,7 @@ local BY_KEY = {}
 for _, s in ipairs(SOURCES) do BY_KEY[s.key] = s end
 BY_KEY.TSM.rateCheck = true
 BY_KEY.SAFE.rateCheck = true
+BY_KEY.SAFE.guard = true
 
 local function Label(s)
     return s.labelKey and GC:L(s.labelKey) or s.label
@@ -274,6 +280,206 @@ local function TsmValue(source, id)
     return ok and Num(p) or nil
 end
 
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the price book: what Auctionator showed for an item, kept for good with the time it was seen. Auctionator forgets a
+-- price after three weeks and counts its age in whole days; the book keeps it and tells the age to the hour. Per realm
+-- and faction (the auction houses differ), account-wide, only {copper, seen} per item.
+-- ---------------------------------------------------------------------------------------------------------------------
+local function Epoch()
+    return time and time() or 0
+end
+
+local function RealmKey()
+    local realm = GetRealmName and Safe(GetRealmName())
+    local faction = UnitFactionGroup and Safe((UnitFactionGroup("player")))
+    return tostring(realm or "?") .. "-" .. tostring(faction or "")
+end
+
+-- the table of this realm; created only when asked to
+local function Book(create)
+    local db = GC.db
+    if type(db) ~= "table" then return nil end
+    if type(db.prices) ~= "table" then
+        if not create then return nil end
+        db.prices = {}
+    end
+    local key = RealmKey()
+    local book = db.prices[key]
+    if type(book) ~= "table" then
+        if not create then return nil end
+        book = {}
+        db.prices[key] = book
+    end
+    return book
+end
+
+local function Entry(id)
+    local book = Book(false)
+    local e = book and book[id]
+    if type(e) == "table" and type(e[1]) == "number" and type(e[2]) == "number" and e[1] > 0 then return e end
+    return nil
+end
+
+local function LiveAuctionator(id)
+    local v1 = _G.Auctionator.API.v1
+    local ok, p = pcall(v1.GetAuctionPriceByItemID, CALLER, id)
+    p = ok and Num(p) and floor(Num(p) + 0.5) or nil
+    local age
+    if p and type(v1.GetAuctionAgeByItemID) == "function" then
+        local okA, a = pcall(v1.GetAuctionAgeByItemID, CALLER, id)
+        age = okA and tonumber(Safe(a)) or nil
+        if age and (age ~= age or age < 0) then age = nil end
+    end
+    return p, age
+end
+
+-- the price of an item at Auctionator and when it was seen (seconds since 1970; nil when unknown). What Auctionator
+-- knows now is written into the book when it is newer than what the book has; when it knows nothing (too old, a
+-- cleared database) the book answers. `fresh`: the item has just been searched, so a price of today was seen now.
+local watch = {} -- the items the panel has priced: only their listings are written into the book
+
+local function AuctionatorPrice(id, fresh)
+    watch[id] = true
+    local p, age = LiveAuctionator(id)
+    local now = Epoch()
+    local e = Entry(id)
+    if p and age then
+        local seen = age > 0 and now - age * 86400 or now
+        local book = Book(true)
+        if not e then
+            if book then book[id] = { p, seen } end
+        elseif p ~= e[1] then
+            if seen >= e[2] then e[1], e[2] = p, seen end
+        elseif (fresh and age == 0) or seen - e[2] > 86400 then
+            e[2] = math.max(e[2], seen)
+        end
+        e = Entry(id)
+    end
+    if e then return e[1], e[2] end
+    return p, nil
+end
+
+-- what it costs to buy an item at the auction house: the average of the cheapest DEPTH_UNITS pieces when a listing of
+-- it was looked at lately (the game gives an addon no other way to see how deep the cheap offers go), else the lowest
+-- price alone. Returns price, units behind it (nil: not checked), the price was lifted by the guard.
+-- `guard`: without a listing, a price far below TSM's market value is taken to be one cheap outlier and TSM's value
+-- is used instead.
+local function AuctionBuy(id, guard, p)
+    p = p or AuctionatorPrice(id)
+    if not p then return nil end
+    local e = Entry(id)
+    if e and e[3] and e[5] and Epoch() - e[5] <= DEPTH_DAYS * 86400 then
+        return math.max(p, e[3]), e[4] or 0, false
+    end
+    if guard and _G.TSM_API then
+        local m = TsmValue("DBMarket", id)
+        if m and p < m * GUARD_FRACTION then return floor(m + 0.5), nil, true end
+    end
+    return p, nil, false
+end
+
+-- the cheapest DEPTH_UNITS pieces out of a list of { unit price, quantity } sorted by price: average and pieces
+local function DepthOf(rows)
+    local need, sum, got = DEPTH_UNITS, 0, 0
+    for _, row in ipairs(rows) do
+        if need <= 0 then break end
+        local take = math.min(row[2], need)
+        sum, got, need = sum + row[1] * take, got + take, need - take
+    end
+    if got == 0 then return nil end
+    return floor(sum / got + 0.5), got
+end
+GC.CraftDepthOf = DepthOf
+
+-- a listing of a commodity the player looked at (COMMODITY_SEARCH_RESULTS_*): its cheapest pieces go into the book. Only
+-- reads what the game already shows; asks the auction house for nothing.
+function GC:CraftNoteListing(itemID)
+    itemID = Num(itemID)
+    local AH = _G.C_AuctionHouse
+    if not itemID or not watch[itemID] or type(AH) ~= "table" or not AH.GetNumCommoditySearchResults
+        or not AH.GetCommoditySearchResultInfo then return false end
+    local okN, n = pcall(AH.GetNumCommoditySearchResults, itemID)
+    n = okN and tonumber(Safe(n)) or 0
+    local rows, units = {}, 0
+    for i = 1, math.min(n, 80) do
+        if units >= DEPTH_UNITS then break end
+        local ok, info = pcall(AH.GetCommoditySearchResultInfo, itemID, i)
+        local q, u = nil, nil
+        if ok and type(info) == "table" then q, u = Num(info.quantity), Num(info.unitPrice) end
+        if q and u then
+            rows[#rows + 1] = { floor(u + 0.5), q }
+            units = units + q
+        end
+    end
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    local d, got = DepthOf(rows)
+    if not d then return false end
+    local book = Book(true)
+    if not book then return false end
+    local now = Epoch()
+    local e = Entry(itemID)
+    if not e then e = { rows[1][1], now } book[itemID] = e end
+    e[1], e[2], e[3], e[4], e[5] = rows[1][1], now, d, got, now
+    local P = self.CraftPanel
+    if P then P.dirty, P.memo = true, nil end
+    return true
+end
+
+-- days since the price was seen (fractions allowed); nil when unknown
+local function PriceDays(id)
+    local _, seen = AuctionatorPrice(id)
+    if not seen then return nil end
+    return math.max(0, Epoch() - seen) / 86400
+end
+
+-- read what Auctionator knows of these items into the book (after a search its database fills a moment later)
+function GC:CraftRemember(ids, fresh)
+    if not Present("AUCTIONATOR") then return 0 end
+    local n = 0
+    for _, id in ipairs(ids or {}) do
+        if select(2, AuctionatorPrice(id, fresh)) then n = n + 1 end
+    end
+    local P = self.CraftPanel
+    if P then P.dirty, P.memo = true, nil end
+    return n
+end
+
+-- how many prices the book holds for this realm and how old the newest and the oldest are (days)
+function GC:CraftBookInfo()
+    local book = Book(false)
+    local n, newest, oldest = 0, nil, nil
+    if book then
+        local now = Epoch()
+        for id in pairs(book) do
+            local e = Entry(id)
+            if e then
+                n = n + 1
+                local d = math.max(0, now - e[2]) / 86400
+                newest = newest and math.min(newest, d) or d
+                oldest = oldest and math.max(oldest, d) or d
+            end
+        end
+    end
+    return n, newest, oldest
+end
+
+function GC:CraftBookClear()
+    local book = Book(false)
+    if book then for id in pairs(book) do book[id] = nil end end
+    local P = self.CraftPanel
+    if P then P.dirty, P.memo = true, nil end
+end
+
+-- "3 d old", "5 h old", "just now"; colored by how stale it is
+local function AgeText(days)
+    local text
+    if days < 1 / 24 then text = GC:L("CRAFT_AGE_NOW")
+    elseif days < 1 then text = GC:L("CRAFT_AGE_H", floor(days * 24))
+    else text = GC:L("CRAFT_AGE", floor(days)) end
+    local color = days >= 7 and RED or days >= 3 and ORANGE or GREY
+    return color .. text .. "|r"
+end
+
 -- copper per piece at an auction price source; nil when it has none
 local function SourcePrice(key, id)
     if key == "TSM" or key == "TSMAVG" then
@@ -282,8 +488,7 @@ local function SourcePrice(key, id)
             if p then return floor(p + 0.5) end
         end
     elseif key == "AUCTIONATOR" then
-        local ok, p = pcall(_G.Auctionator.API.v1.GetAuctionPriceByItemID, CALLER, id)
-        return ok and Num(p) and floor(Num(p) + 0.5) or nil
+        return (AuctionatorPrice(id))
     elseif key == "AUCTIONEER" then
         local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
         local okI, _, link = pcall(get, id)
@@ -301,13 +506,10 @@ local function VendorBuy(id)
     return ok and Num(p) or nil
 end
 
--- days since Auctionator saw the item at the auction house; nil when unknown or older than three weeks
+-- days since Auctionator saw the item at the auction house (the book keeps what it forgot); nil when never seen
 function GC:CraftAge(key, id)
     if key ~= "AUCTIONATOR" or not Present(key) then return nil end
-    local v1 = _G.Auctionator.API.v1
-    if type(v1.GetAuctionAgeByItemID) ~= "function" then return nil end
-    local ok, age = pcall(v1.GetAuctionAgeByItemID, CALLER, id)
-    return ok and tonumber(Safe(age)) or nil
+    return PriceDays(id)
 end
 
 -- TSM's sale rate (0 to 1: how much of what is posted sells); nil when it has none
@@ -371,7 +573,24 @@ function GC:CraftEstimate(r, memo, key)
     est.value, est.source, est.made = floor(unit * made + 0.5), source, made
     local cost = 0
     for _, rg in ipairs(r.reagents) do
-        local p = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) or (buyKey and Memo(memo, buyKey, rg.id, SourcePrice)) or nil
+        local p = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
+        if not p and buyKey == "AUCTIONATOR" then
+            local guard = def and def.guard
+            local buy = Memo(memo, guard and "ABUYG" or "ABUY", rg.id, function(_, id)
+                local base = Memo(memo, "AUCTIONATOR", id, SourcePrice)
+                if not base then return nil end
+                local price, units, lifted = AuctionBuy(id, guard, base)
+                return price and { price, units, lifted } or nil
+            end)
+            if buy then
+                p = buy[1]
+                if buy[3] then est.guarded = true
+                elseif not buy[2] then est.unchecked = true
+                elseif buy[2] < DEPTH_UNITS then est.thin = true end
+            end
+        elseif not p then
+            p = buyKey and Memo(memo, buyKey, rg.id, SourcePrice) or nil
+        end
         if not p then
             p = ItemMeta(rg.id)
             if p then est.approxCost = true end -- a vendor sells dearer than it buys
@@ -412,7 +631,7 @@ function GC:CraftBestJob(api, sources, memo)
                     local est = GC:CraftEstimate(r, j.memo, s.key)
                     if est.perHour and est.perHour > 0 then
                         entry.rates[s.key] = est.perHour
-                        entry.approx[s.key] = (est.approxCost or est.approxTime) and true or false
+                        entry.approx[s.key] = (est.approxCost or est.approxTime or est.thin or est.guarded) and true or false
                         sum, n = sum + est.perHour, n + 1
                     end
                 end
@@ -506,11 +725,12 @@ function GC:CraftScan(selectedOnly, tries)
         return nil
     end
     local ids, kinds = self:CraftScanIds(selectedOnly)
-    local terms, missing = {}, {}
+    local terms, missing, searched = {}, {}, {}
     local products, reagents = 0, 0
     for _, id in ipairs(ids) do
         local name = ItemName(id)
         if name then
+            searched[#searched + 1] = id
             terms[#terms + 1] = { searchString = name, isExact = true }
             if kinds[id] == "product" then products = products + 1 else reagents = reagents + 1 end
         else
@@ -538,6 +758,12 @@ function GC:CraftScan(selectedOnly, tries)
     end
     self.CraftPanel.scanAt = Now()
     self.CraftPanel.topAt, self.CraftPanel.dirty, self.CraftPanel.memo = nil, true, nil
+    -- the results come in over a while: write what Auctionator knows into the book as they arrive
+    if C_Timer and C_Timer.After then
+        for _, delay in ipairs(BOOK_DELAYS) do
+            C_Timer.After(delay, function() self:CraftRemember(searched, true) end)
+        end
+    end
     self:Print(self:L("CRAFT_SCAN_STARTED", #terms, products, reagents, #missing))
     return #terms
 end
@@ -721,7 +947,10 @@ local function CellText(est, row)
     end
     if est.noValue then return GREY .. "-|r" end
     if row == 2 then return est.missing and (GREY .. "?|r") or Signed(est.profit) end
-    if row == 3 then return (est.approxCost and "~" or "") .. GC:Money(est.cost) end
+    if row == 3 then
+        local marks = (est.unchecked and ORANGE .. "?|r" or "") .. (est.thin and RED .. "!|r" or "") .. (est.guarded and ORANGE .. "^|r" or "")
+        return (est.approxCost and "~" or "") .. GC:Money(est.cost) .. marks
+    end
     return GC:Money(est.value)
 end
 
@@ -791,22 +1020,26 @@ function Panel:Render()
         y = y + ROW + 4
     else
         -- source tags
+        local memo = self:Memo()
+        local function ageOf(id)
+            return Memo(memo, "AGE", id, function(_, i) return PriceDays(i) end)
+        end
         for c, s in ipairs(sources) do
             local tag = Hex(s) .. Label(s) .. "|r"
             if s.key == "AUCTIONATOR" and r.outId then
-                local age = GC:CraftAge(s.key, r.outId)
-                tag = tag .. GREY .. "  " .. (age and GC:L("CRAFT_AGE", floor(age)) or GC:L("CRAFT_AGE_NONE")) .. "|r"
+                local age = ageOf(r.outId)
+                tag = tag .. "  " .. (age and AgeText(age) or GREY .. GC:L("CRAFT_AGE_NONE") .. "|r")
             elseif s.key == "SAFE" then
                 -- how old the prices of the reagents are that it buys at (the vendor ones do not age)
                 local oldest, unknown = nil, false
                 for _, rg in ipairs(r.reagents) do
                     if not VendorBuy(rg.id) then
-                        local age = GC:CraftAge("AUCTIONATOR", rg.id)
+                        local age = ageOf(rg.id)
                         if age then oldest = math.max(oldest or 0, age) else unknown = true end
                     end
                 end
-                local text = unknown and GC:L("CRAFT_AGE_NONE") or oldest and GC:L("CRAFT_AGE", floor(oldest)) or nil
-                if text then tag = tag .. GREY .. "  " .. GC:L("CRAFT_SAFE_BUY", text) .. "|r" end
+                local text = unknown and GREY .. GC:L("CRAFT_AGE_NONE") .. "|r" or oldest and AgeText(oldest) or nil
+                if text then tag = tag .. GREY .. "  " .. GC:L("CRAFT_SAFE_BUY", "|r" .. text) .. "|r" end
             end
             f.head[c]:SetText(tag)
             Place(f.head[c], f, colX(c), y, colW - 6, "RIGHT")
@@ -997,6 +1230,20 @@ function GC:CraftCommand(arg)
         self:CraftScan(false)
         return
     end
+    if low == "prices clear" or low == "preise leeren" then
+        self:CraftBookClear()
+        self:Print(self:L("CRAFT_BOOK_CLEARED"))
+        return
+    end
+    if low == "prices" or low == "preise" then
+        local n, newest, oldest = self:CraftBookInfo()
+        if n == 0 then
+            self:Print(self:L("CRAFT_BOOK_EMPTY"))
+        else
+            self:Print(self:L("CRAFT_BOOK_INFO", n, AgeText(newest), AgeText(oldest)))
+        end
+        return
+    end
     if low == "on" or low == "an" then self.db.craft = true
     elseif low == "off" or low == "aus" then self.db.craft = false
         if Panel.frame then Panel.frame:Hide() end
@@ -1017,11 +1264,13 @@ end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED",
-    "TRADE_SKILL_UPDATE", "GET_ITEM_INFO_RECEIVED" }) do
+    "TRADE_SKILL_UPDATE", "GET_ITEM_INFO_RECEIVED", "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_RECEIVED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
-ev:SetScript("OnEvent", function(_, event)
-    if event == "TRADE_SKILL_SHOW" then
+ev:SetScript("OnEvent", function(_, event, arg1)
+    if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_RECEIVED" then
+        GC:CraftNoteListing(arg1)
+    elseif event == "TRADE_SKILL_SHOW" then
         Panel:Open()
     elseif event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" or event == "TRADE_SKILL_UPDATE" then
         Panel.dirty = true

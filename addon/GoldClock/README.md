@@ -20,6 +20,7 @@ unlock | craft | report | status]`
 | `craft cut N` | auction house cut in percent (default 5) |
 | `craft rate X` | minimum TSM sale rate, `0` shows everything (default 0.25) |
 | `craft scan` | update prices, same as the button (auction house open, Auctionator only) |
+| `craft prices` / `craft prices clear` | how many prices the book holds for this realm and how old they are / delete them |
 
 ## How counting works (Core.lua)
 
@@ -49,6 +50,27 @@ Columns (`SOURCES` in the file):
 | Safe (TSM **and** Auctionator) | TSM `DBRegionSaleAvg`, else `DBHistorical` | Auctionator's price now |
 
 A reagent that Auctionator knows a vendor for costs the vendor's buy price in every column.
+
+### The price book and the depth of the offers
+
+- **Price book** (`GoldClockDB.prices[realm-faction][itemID] = { copper, seen, depth, pieces, depthSeen }`): every
+  price the panel gets from Auctionator is kept for good with the time it was seen. Auctionator counts age in
+  whole days and forgets after three weeks; the book shows the age to the hour and answers when Auctionator
+  does not. A newer reading replaces an older one, an older reading never replaces a newer one. After
+  "Update prices" the book reads Auctionator again at +4/12/30/90 s as the results arrive; a price of today
+  that is read after a search counts as seen at that moment (Auctionator cannot tell finer than a day).
+  Column heads show the age, coloured grey / amber (3 days) / red (7 days).
+- **Depth.** Auctionator's database holds only the single lowest price, and the search results of a shopping
+  list only the lowest price and the total quantity, so one absurdly cheap offer would make a reagent look
+  cheap. A buying price (Auctionator and Safe columns, reagents only) is therefore the **average of the
+  cheapest 10 pieces** whenever a listing of the item was looked at in the last 7 days. GoldClock only listens
+  to the game's own `COMMODITY_SEARCH_RESULTS_UPDATED/RECEIVED` and reads what the open listing shows
+  (`C_AuctionHouse.GetCommoditySearchResult*`); it never asks the auction house for it. Open an item's listing
+  (e.g. click it in Auctionator's results) and it is noted. Only items the panel has priced are written.
+- Marks after the reagent cost: `?` only the lowest price is known (no listing seen), `!` fewer than 10 pieces
+  on offer (thin market), `^` (Safe column) the lowest price was far below TSM's market value
+  (< 60%), no listing was seen, so TSM's value is used instead. `~` (cost or time estimated) is as before.
+- Selling prices are not depth-adjusted: the Safe column sells at TSM's average sale price anyway.
 
 Rules in `GC:CraftEstimate(r, memo, key)`:
 - value of the result = max(auction price net of cut, vendor sell price); soulbound results: vendor only;
@@ -84,7 +106,7 @@ the search starts when they arrived (retry every 0.5 s, up to 10 times). The cha
 It is a plain Auctionator search (the same as its own shopping lists), started by the player's click or
 slash command; it buys, posts and automates nothing.
 
-Unverified in game: whether the search refreshes Auctionator's price database on Forever (the legacy-AH
+Unverified in game: whether `COMMODITY_SEARCH_RESULTS_*` carries the listing on Forever the way it does in the Retail client (the depth check relies on it; Era's legacy listing is not read), whether the search refreshes Auctionator's price database on Forever (the legacy-AH
 path writes it; the modern-AH path was only found for full and incremental scans), whether a search that
 starts from the name-loading timer instead of the click is accepted, and the Retail frame names. The
 Auctionator column shows the age of its price so a stale price is visible.

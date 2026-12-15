@@ -1427,3 +1427,140 @@ gmatrix("GoldClock/30 (craft): the safe column buys at Auctionator's price now a
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/31 (craft): prices seen at Auctionator are kept for good, with their age", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    -- the reagent prices of CRAFT_PRE are known; Auctionator says they are 2 days old
+    local ids = { 2840, 3576 }
+    local p1, p2 = AH[2840], AH[3576]
+    AGES[2840], AGES[3576] = 2, 2
+    CK("two items remembered", GC:CraftRemember(ids), 2)
+    local n, newest, oldest = GC:CraftBookInfo()
+    CK("book holds two", n, 2)
+    CK("about two days old", math.floor(newest + 0.5), 2)
+    -- Auctionator forgets (too old / cleared database): the book still answers, and the age grows with the clock
+    AH[2840], AH[3576] = nil, nil
+    AGES[2840], AGES[3576] = nil, nil
+    Advance(86400)
+    P.memo = nil
+    CK("the book answers without Auctionator", GC:CraftAge("AUCTIONATOR", 2840) ~= nil, true)
+    CK("three days now", math.floor(GC:CraftAge("AUCTIONATOR", 2840) + 0.5), 3)
+    local e = GC:CraftEstimate({ id = 1, name = "x", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = { { id = 2840, n = 1 } } }, nil, "AUCTIONATOR")
+    CK("the cost uses the saved price", e.cost, p1)
+    -- a newer price replaces it; an older reading does not
+    AH[2840], AGES[2840] = 999, 0
+    GC:CraftRemember({ 2840 })
+    e = GC:CraftEstimate({ id = 1, name = "x", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = { { id = 2840, n = 1 } } }, nil, "AUCTIONATOR")
+    CK("newer price wins", e.cost, 999)
+    AH[2840], AGES[2840] = 5, 9
+    e = GC:CraftEstimate({ id = 1, name = "x", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = { { id = 2840, n = 1 } } }, nil, "AUCTIONATOR")
+    CK("an older reading does not replace a newer one", e.cost, 999)
+    -- it survives a reload: the book is in the saved variable, per realm
+    CK("saved in GoldClockDB", type(GoldClockDB.prices), "table")
+    -- slash
+    SlashCmdList.GOLDCLOCK("craft prices")
+    CK("the book is told", #PRINTS > 0 and PRINTS[#PRINTS]:find("2", 1, true) ~= nil, true)
+    SlashCmdList.GOLDCLOCK("craft prices clear")
+    CK("cleared", (GC:CraftBookInfo()), 0)
+    CK("cleared is told", Printed("CRAFT_BOOK_CLEARED"), true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/32 (craft): a buying price counts the cheapest 10 pieces, not one cheap offer", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    LIST = {}
+    C_AuctionHouse = {
+      GetNumCommoditySearchResults = function(id) return LIST[id] and #LIST[id] or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) local r = LIST[id][i] return { quantity = r[2], unitPrice = r[1] } end,
+    }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    local recipe = { id = 1, name = "x", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = { { id = 2840, n = 1 } } }
+    AH[2840], AGES[2840] = 100, 0
+    local e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("without a listing: the lowest price, marked as unchecked", e.cost, 100)
+    CK("unchecked", e.unchecked, true)
+    -- one piece at 100, then 20 at 500: the average of the cheapest 10 is (100 + 9 * 500) / 10 = 460
+    LIST[2840] = { { 100, 1 }, { 500, 20 } }
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("depth price", e.cost, 460)
+    CK("checked", e.unchecked, nil)
+    CK("ten pieces were there", e.thin, nil)
+    -- only 3 pieces on offer in all: the price stands but is marked thin
+    LIST[2840] = { { 100, 1 }, { 120, 2 } }
+    Fire("COMMODITY_SEARCH_RESULTS_RECEIVED", 2840)
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("average of the three", e.cost, 113)
+    CK("thin", e.thin, true)
+    -- an item the panel never priced is not written into the book
+    LIST[999] = { { 5, 50 } }
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 999)
+    CK("unknown item ignored", (GC:CraftBookInfo()), 1)
+    -- a listing that is too old is not trusted
+    Advance(8 * 86400)
+    P.memo = nil
+    AGES[2840] = 0
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("old listing: unchecked again", e.unchecked, true)
+    -- the safe column: without a listing, a price far below TSM's market value is lifted to it
+    TSM_API = { GetCustomPriceValue = function(src, key)
+      local id = tonumber(key:match("i:(%d+)"))
+      if src == "DBMarket" and id == 2840 then return 1000 end
+      if src == "DBRegionSaleAvg" and id == 2589 then return 2000 end
+      return nil
+    end }
+    AH[2840] = 300
+    e = GC:CraftEstimate(recipe, nil, "SAFE")
+    CK("lifted to TSM's value", e.cost, 1000)
+    CK("says so", e.guarded, true)
+    AH[2840] = 900
+    e = GC:CraftEstimate(recipe, nil, "SAFE")
+    CK("a believable price stays", e.cost, 900)
+    CK("depth helper", select(1, GC.CraftDepthOf({ { 10, 5 }, { 20, 100 } })), 15)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/33 (craft): after a search the book reads Auctionator as its results come in", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    Auctionator.API.v1.MultiSearchAdvanced = function() end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    CK("book empty", (GC:CraftBookInfo()), 0)
+    AGES[2840], AGES[3576], AGES[2841], AGES[2589] = 0, 0, 0, 0
+    local btn = GC.CraftPanel.frame.scan
+    btn._s.OnClick(btn)
+    Advance(5)
+    CK("the first reading is in the book", (GC:CraftBookInfo()) > 0, true)
+    CK("the panel redraws", GC.CraftPanel.dirty, true)
+    -- the same price, read again by a search, counts as seen now
+    Advance(3 * 3600)
+    local _, _, oldest = GC:CraftBookInfo()
+    CK("three hours old", math.floor(oldest * 24 + 0.5) >= 3, true)
+    btn._s.OnClick(btn)
+    Advance(5)
+    local _, newest2 = GC:CraftBookInfo()
+    CK("a search refreshed the time", newest2 < 1 / 24, true)
+  `);
+  noFails(env);
+});
