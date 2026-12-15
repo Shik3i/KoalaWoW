@@ -108,6 +108,9 @@ function GC:InitDB()
         if db[k] == nil then db[k] = v end
     end
     if type(db.chars) ~= "table" then db.chars = {} end
+    -- a schema version is the authority for later migrations (the price book is a positional array and will
+    -- change one day); a database without one is the first layout
+    if tonumber(db.schemaVersion) == nil then db.schemaVersion = 1 end
     if type(db.history) ~= "table" then db.history = {} end
     -- one damaged entry (a hand-edited file, a half-written one) must not break the window: drop it once here
     for i = #db.history, 1, -1 do
@@ -452,16 +455,36 @@ function GC:CheckInstance()
             self:Change(function()
                 t.since = self:Now()
                 t.lastPick = t.since
+                t.outSince = nil
             end)
+        else
+            t.outSince = nil
         end
     elseif t and t.since then
         -- outside: the run stands still until you are back in it
         self:Change(function()
             t.elapsed = self:RawElapsed(t)
             t.since = nil
+            t.outSince = self:Now()
         end)
     end
     if self.UI then self.UI:RequestRefresh() end
+end
+
+-- a run left for longer than this is finished by itself: otherwise the last dungeon of a night never reached the
+-- history, because that only happened when the next instance started
+local INSTANCE_FINISH_SECONDS = 600
+
+function GC:CheckInstanceFinish()
+    local t = self:Tracker("instance")
+    if not t or t.since or not t.outSince then return false end
+    if self:Now() - (tonumber(t.outSince) or 0) < INSTANCE_FINISH_SECONDS then return false end
+    local entry = self:FinishRun("instance")
+    if entry then
+        self:Print(self:L("RUN_SAVED", self:Money(entry.total), self:Duration(entry.secs),
+            self:Money(entry.perHour), entry.zone))
+    end
+    return entry ~= nil
 end
 
 -- the instance number in a creature's GUID: "Creature-0-server-map-instance-npc-spawn"
@@ -857,8 +880,11 @@ function GC:OnEnterWorld()
         -- empty bags at the login are bags the client has not handed out yet: the first bag update is the start
         if next(counts) == nil then self.baseAtFirstBags = now end
     elseif c.session.since and saved then
-        -- the seconds of the reload itself count; an old "since" is turned into elapsed time
-        c.session.elapsed = c.session.elapsed + math.max(0, saved - c.session.since) + (now - saved)
+        -- the seconds of the reload itself count; an old "since" is turned into elapsed time. A logout is not a
+        -- reload: only the first minute of the gap counts, otherwise a short relog silently slowed the session's
+        -- gold per hour down
+        local gap = math.min(math.max(0, now - saved), 60)
+        c.session.elapsed = c.session.elapsed + math.max(0, saved - c.session.since) + gap
         c.session.since = now
     end
     if c.watch ~= nil and not ValidTracker(c.watch) then c.watch = nil end
@@ -884,6 +910,7 @@ function GC:OnEnterWorld()
     -- saved once a minute as well, so that a crash loses little
     local function Tick()
         self:Save()
+        self:CheckInstanceFinish()
         if C_Timer and C_Timer.After then C_Timer.After(60, Tick) end
     end
     if C_Timer and C_Timer.After then C_Timer.After(60, Tick) end

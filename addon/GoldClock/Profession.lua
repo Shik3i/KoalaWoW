@@ -128,8 +128,11 @@ function Retail.Recipe(id)
             if n and rid then tinsert(r.reagents, { id = rid, n = n }) else r.broken = true end
         end
     end
-    r.castSec = CastSeconds(id)
-    r.cooldown = HasCooldown(id)
+    -- the recipe id and the spell id are the same number on the current clients, but that is no guarantee for
+    -- every one: try the recipe id first, then a spell id the record carries, then the default cast time
+    local spell = Num(info.spellID) or Num(sch.spellID)
+    r.castSec = CastSeconds(id) or (spell and spell ~= id and CastSeconds(spell)) or nil
+    r.cooldown = HasCooldown(id) or (spell and spell ~= id and HasCooldown(spell)) or false
     return r
 end
 
@@ -195,9 +198,24 @@ function Classic.All()
     return list
 end
 
-function Classic.Select(i)
-    if type(_G.SelectTradeSkill) == "function" then return pcall(_G.SelectTradeSkill, i) end
-    return false
+function Classic.Select(i, name)
+    if type(_G.SelectTradeSkill) ~= "function" then return false end
+    -- the id is a position in the filtered list: typing in the skill window's search renumbers it, so the index a
+    -- row was built with can point at another recipe by the time it is clicked. Check the name and re-resolve.
+    if name and type(_G.GetTradeSkillInfo) == "function" then
+        local ok, current = pcall(_G.GetTradeSkillInfo, i)
+        if ok and type(current) == "string" and current ~= name then
+            local n = Num(_G.GetTradeSkillNumRecipes and _G.GetTradeSkillNumRecipes()) or 0
+            for idx = 1, n do
+                local ok2, other = pcall(_G.GetTradeSkillInfo, idx)
+                if ok2 and other == name then
+                    i = idx
+                    break
+                end
+            end
+        end
+    end
+    return pcall(_G.SelectTradeSkill, i)
 end
 
 function Classic.Selected()
@@ -560,11 +578,21 @@ local function SourcePrice(key, id)
 end
 
 -- what a vendor sells it for (Auctionator remembers the vendors you visited): a reagent from a vendor costs that
+local vendorCache, vendorCacheAt = {}, nil
 local function VendorBuy(id)
+    -- asked twice per reagent per render (age line and stale line): one answer per half minute is enough
+    local now = Now()
+    if not vendorCacheAt or now - vendorCacheAt > 30 then
+        vendorCache, vendorCacheAt = {}, now
+    end
+    local hit = vendorCache[id]
+    if hit ~= nil then return hit or nil end
     local v1 = type(_G.Auctionator) == "table" and type(_G.Auctionator.API) == "table" and _G.Auctionator.API.v1
     if type(v1) ~= "table" or type(v1.GetVendorPriceByItemID) ~= "function" then return nil end
     local ok, p = pcall(v1.GetVendorPriceByItemID, CALLER, id)
-    return ok and Num(p) or nil
+    local value = ok and Num(p) or nil
+    vendorCache[id] = value or false
+    return value
 end
 
 -- days since Auctionator saw the item at the auction house (the book keeps what it forgot); nil when never seen
@@ -1058,7 +1086,7 @@ end
 -- a small flat button: faint fill, gold on hover
 local function Button(parent, label, width, onClick, tooltip)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(width, 18)
+    b:SetSize(width, 20) -- 18 was below a comfortable click target
     b.bg = Solid(b, "BACKGROUND", 1, 1, 1, 0.07)
     b.bg:SetAllPoints(b)
     b.text = Text(b, "GameFontHighlightSmall", "CENTER")
@@ -1176,7 +1204,7 @@ function Panel:Build(parent)
         row.hit = CreateFrame("Button", nil, f)
         row.hit.bg = Solid(row.hit, "BACKGROUND", 1, 0.82, 0.30, 0)
         row.hit.bg:SetAllPoints(row.hit)
-        row.hit:SetScript("OnClick", function(self) Panel:OpenRecipe(self.recipe) end)
+        row.hit:SetScript("OnClick", function(self) Panel:OpenRecipe(self.recipe, self.recipeName) end)
         row.hit:SetScript("OnEnter", function(self)
             self.bg:SetColorTexture(1, 0.82, 0.30, 0.12)
             if GameTooltip then
@@ -1261,9 +1289,15 @@ function Panel:Render()
     local pw = f.parentFrame and f.parentFrame:GetWidth() or 0
     if type(pw) ~= "number" or pw <= 0 then pw = 9999 end
     local width = math.min(pw, PAD * 2 + LABEL_W + COL_W * n)
+    -- below one full column the numbers would be drawn outside the panel, over whatever is behind the window:
+    -- keep the card at its minimum width instead (and clip what is longer than the frame)
+    local minWidth = PAD * 2 + LABEL_W + COL_W
+    if width < minWidth then width = minWidth end
     f:SetWidth(width)
+    if f.SetClipsChildren then f:SetClipsChildren(true) end
     local colW = math.max(60, floor((width - PAD * 2 - LABEL_W) / n))
-    local headW = math.max(40, width - 2 * PAD - 28 - 190 - 40) -- the name and the line under it, left of the buttons
+    -- the name and its line keep room left of the buttons even in a narrow window
+    local headW = math.max(120, width - 2 * PAD - 28 - 190 - 40)
     local colX = function(c) return PAD + LABEL_W + (c - 1) * colW end
 
     -- the selected recipe at every source
@@ -1450,6 +1484,7 @@ function Panel:Render()
         for i, e in ipairs(list) do
             local row = f.best[i]
             row.hit.recipe = e.id
+            row.hit.recipeName = e.name
             row.hit:ClearAllPoints()
             row.hit:SetPoint("TOPLEFT", f, "TOPLEFT", PAD - 4, -(y - 1))
             row.hit:SetSize(width - 2 * PAD + 8, ROW + 3)
@@ -1494,10 +1529,10 @@ function Panel:StaleDays(r, memo)
     return oldest
 end
 
-function Panel:OpenRecipe(id)
+function Panel:OpenRecipe(id, name)
     local api = API()
     if not id or not api or not api.Select then return false end
-    local ok = api.Select(id)
+    local ok = api.Select(id, name)
     self.dirty = true
     return ok and true or false
 end
