@@ -41,9 +41,17 @@ profit per hour (large) / profit per craft / reagent cost / sale value; below, "
 hour" with a bar per rate. Buttons: **x1** (amount of crafts), update prices, fold.
 
 - **Amount of crafts**: the `x1` button cycles 1, 5, 10, 20, 50, 100 (saved in `craftQty`). From 2 on the table
-  gets two rows - profit for that many crafts (with the total time at the cast time) and the reagent cost -
-  and a **Search reagents** button that hands the reagents of the selected recipe to Auctionator with the
+  gets three rows - profit for that many crafts (with the total time at the cast time), the reagent cost, and
+  "pays up to" - and a **Search reagents** button that hands the reagents of the selected recipe to Auctionator with the
   amounts needed (`quantity` = reagent count x crafts), a plain search like "Update prices".
+  The cost is **not** "price x amount": for the Auctionator and Safe columns it buys through the **ladder of
+  offers** of the last listing you opened (`GoldClockDB.prices[...][id][6]`: price, pieces, price, pieces ... up to
+  600 pieces, valid 7 days): the cheapest pieces first, the dearer ones after (`GC:CraftBatch`). Marks: `?`
+  a reagent without a listing counts every piece at the single lowest price, `!` more pieces needed than offers
+  seen (the rest at the last known price). "Pays up to" walks craft by craft - the k-th craft costs the next n
+  pieces of every reagent - and stops where one more craft would lose money (`price`) or where the offers seen end
+  (`!`, `stock`). The TSM column has no ladder (flat market value) and shows no such amount. Not modelled:
+  the sale price falling when you sell many pieces.
 - **Stale prices**: the update button turns amber when the oldest auction price among the selected recipe's
   product and reagents is 3 days old or more (or was never seen); its tooltip says how old. When you open the
   auction house and all saved prices are at least 3 days old, one chat line says so.

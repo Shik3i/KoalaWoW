@@ -22,6 +22,9 @@ local PRICE_SECONDS = 30      -- how long prices asked of the price addons are k
 local BOOK_DELAYS = { 4, 12, 30, 90 } -- seconds after a search at which the book reads Auctionator again
 local QTYS = { 1, 5, 10, 20, 50, 100 } -- the amounts the button cycles through
 local STALE_DAYS = 3        -- prices older than this make the update button amber and the auction house tell
+local LADDER_UNITS = 600     -- how many pieces of a listing are kept as the ladder of offers (cheapest first)
+local LADDER_ROWS = 120      -- and how many rows of it are read
+local BEST_MAX = 1000        -- the most crafts the "worth it up to" search goes through
 local DEPTH_UNITS = 10       -- a buying price counts the cheapest this many pieces, not just the cheapest one
 local DEPTH_DAYS = 7         -- a depth reading older than this is not trusted any more
 local GUARD_FRACTION = 0.6   -- the safe column: an Auctionator price below this share of TSM's market value is not believed
@@ -405,6 +408,22 @@ local function DepthOf(rows)
 end
 GC.CraftDepthOf = DepthOf
 
+-- the unit prices of a recent listing, the cheapest piece first (one entry per piece, at most maxUnits); nil without one
+local function Ladder(id, maxUnits)
+    local e = Entry(id)
+    if not (e and e[5] and type(e[6]) == "table" and Epoch() - e[5] <= DEPTH_DAYS * 86400) then return nil end
+    local out, l = {}, e[6]
+    for i = 1, #l - 1, 2 do
+        local p, q = l[i], l[i + 1]
+        if type(p) ~= "number" or type(q) ~= "number" then break end
+        for _ = 1, q do
+            if #out >= maxUnits then return out end
+            out[#out + 1] = p
+        end
+    end
+    return #out > 0 and out or nil
+end
+
 -- a listing of a commodity the player looked at (COMMODITY_SEARCH_RESULTS_*): its cheapest pieces go into the book. Only
 -- reads what the game already shows; asks the auction house for nothing.
 function GC:CraftNoteListing(itemID)
@@ -415,8 +434,8 @@ function GC:CraftNoteListing(itemID)
     local okN, n = pcall(AH.GetNumCommoditySearchResults, itemID)
     n = okN and tonumber(Safe(n)) or 0
     local rows, units = {}, 0
-    for i = 1, math.min(n, 80) do
-        if units >= DEPTH_UNITS then break end
+    for i = 1, math.min(n, LADDER_ROWS) do
+        if units >= LADDER_UNITS then break end
         local ok, info = pcall(AH.GetCommoditySearchResultInfo, itemID, i)
         local q, u = nil, nil
         if ok and type(info) == "table" then q, u = Num(info.quantity), Num(info.unitPrice) end
@@ -434,6 +453,20 @@ function GC:CraftNoteListing(itemID)
     local e = Entry(itemID)
     if not e then e = { rows[1][1], now } book[itemID] = e end
     e[1], e[2], e[3], e[4], e[5] = rows[1][1], now, d, got, now
+    -- the ladder: price, pieces, price, pieces ... cheapest first, merged where the price is the same
+    local ladder, last = {}, nil
+    local kept = 0
+    for _, row in ipairs(rows) do
+        if kept >= LADDER_UNITS then break end
+        if last and ladder[last] == row[1] then
+            ladder[last + 1] = ladder[last + 1] + row[2]
+        else
+            ladder[#ladder + 1], ladder[#ladder + 2] = row[1], row[2]
+            last = #ladder - 1
+        end
+        kept = kept + row[2]
+    end
+    e[6] = ladder
     local P = self.CraftPanel
     if P then P.dirty, P.memo = true, nil end
     return true
@@ -603,6 +636,7 @@ function GC:CraftEstimate(r, memo, key)
     if not unit then est.noValue = true return est end
     est.value, est.source, est.made = floor(unit * made + 0.5), source, made
     local cost = 0
+    est.unit = {}
     for _, rg in ipairs(r.reagents) do
         local p = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
         if not p and buyKey == "AUCTIONATOR" then
@@ -626,7 +660,7 @@ function GC:CraftEstimate(r, memo, key)
             p = ItemMeta(rg.id)
             if p then est.approxCost = true end -- a vendor sells dearer than it buys
         end
-        if p then cost = cost + p * rg.n else est.missing = true end
+        if p then cost = cost + p * rg.n est.unit[rg.id] = p else est.missing = true end
     end
     if r.broken then est.missing = true end
     est.cost = cost
@@ -640,6 +674,70 @@ function GC:CraftEstimate(r, memo, key)
     end
     if not est.missing and not est.cooldown and not est.slow then
         est.perHour = floor(est.profit * 3600 / est.sec)
+    end
+    return est
+end
+
+-- the same recipe made `qty` times, buying through the offers that were seen: the cheapest pieces first, the dearer ones
+-- after (the ladder of the last listing that was looked at). Without a listing every piece costs the single price and
+-- the figure is marked as not exact. Fills est.bCost, est.bProfit, est.bExact, est.bShort and, where the offers show a
+-- price jump, est.bestN / est.bestProfit / est.bestWhy ("price": the next craft would lose money; "stock": the offers that
+-- were seen end there). The result is sold at the same value each time: a lower price from selling many is not modelled.
+function GC:CraftBatch(r, memo, key, qty, est)
+    est = est or self:CraftEstimate(r, memo, key)
+    if est.noValue or est.missing or not est.value then return est end
+    local def = BY_KEY[key]
+    local buyKey = def and def.buy or key
+    local lists, anyLadder = {}, false
+    for i, rg in ipairs(r.reagents) do
+        local ladder = nil
+        if buyKey == "AUCTIONATOR" and not Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) then
+            ladder = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, math.max(qty, BEST_MAX) * rg.n) end)
+        end
+        lists[i] = ladder
+        if ladder then anyLadder = true end
+    end
+    local cost, exact, short = 0, true, false
+    for i, rg in ipairs(r.reagents) do
+        local need = rg.n * qty
+        local ladder = lists[i]
+        if ladder then
+            for k = 1, need do
+                local p = ladder[k]
+                if not p then short = true p = ladder[#ladder] end
+                cost = cost + p
+            end
+        else
+            cost = cost + (est.unit[rg.id] or 0) * need
+            if buyKey == "AUCTIONATOR" and not Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) then exact = false end
+        end
+    end
+    est.bCost, est.bProfit, est.bExact, est.bShort = cost, est.value * qty - cost, exact, short
+    -- how far it pays: the k-th craft costs the next n pieces of every reagent; stop when that is more than it brings
+    if anyLadder then
+        local total, why = 0, nil
+        local k = 0
+        while k < BEST_MAX do
+            local nextCost, outOfStock = 0, false
+            for i, rg in ipairs(r.reagents) do
+                local ladder = lists[i]
+                for j = k * rg.n + 1, (k + 1) * rg.n do
+                    local p
+                    if ladder then
+                        p = ladder[j]
+                        if not p then outOfStock = true end
+                    else
+                        p = est.unit[rg.id] or 0
+                    end
+                    nextCost = nextCost + (p or 0)
+                end
+            end
+            if outOfStock then why = "stock" break end
+            local gain = est.value - nextCost
+            if gain <= 0 then why = "price" break end
+            total, k = total + gain, k + 1
+        end
+        est.bestN, est.bestProfit, est.bestWhy = k, total, why or "cap"
     end
     return est
 end
@@ -964,8 +1062,8 @@ function Panel:Build(parent)
         f.hit[c] = hit
     end
     local fonts = { "GameFontNormalLarge", "GameFontHighlightSmall", "GameFontHighlightSmall", "GameFontHighlightSmall",
-        "GameFontHighlightSmall", "GameFontHighlightSmall" }
-    for r = 1, 6 do
+        "GameFontHighlightSmall", "GameFontHighlightSmall", "GameFontHighlightSmall" }
+    for r = 1, 7 do
         local row = { label = Text(f, r == 1 and "GameFontNormal" or "GameFontDisableSmall"), cells = {} }
         for c = 1, MAX_COLS do row.cells[c] = Cell(f, fonts[r]) end
         f.rows[r] = row
@@ -1028,10 +1126,15 @@ end
 -- what the cell of a source says for the selected recipe
 local function CellText(est, row, qty)
     if not est then return GREY .. "-|r" end
-    if row == 5 or row == 6 then
+    if row >= 5 then
         if est.noValue then return GREY .. "-|r" end
-        if row == 5 then return est.missing and (GREY .. "?|r") or Signed(est.profit * qty) end
-        return GC:Money(est.cost * qty)
+        if est.missing or not est.bCost then return GREY .. "?|r" end
+        local marks = (est.bExact == false and ORANGE .. "?|r" or "") .. (est.bShort and RED .. "!|r" or "")
+        if row == 5 then return Signed(est.bProfit) .. marks end
+        if row == 6 then return GC:Money(est.bCost) .. marks end
+        if not est.bestN then return GREY .. "-|r" end
+        if est.bestN == 0 then return RED .. "0|r" end
+        return format("%d  %s%s", est.bestN, Signed(est.bestProfit), est.bestWhy == "stock" and (ORANGE .. "!|r") or "")
     end
     if row == 1 then
         if est.slow then return GREY .. GC:L("CRAFT_SLOW", est.slow) .. "|r" end
@@ -1072,7 +1175,10 @@ function Panel:Render()
     local ests, base = {}, nil
     if r then
         local memo = self:Memo()
-        for c, s in ipairs(sources) do ests[c] = GC:CraftEstimate(r, memo, s.key) end
+        for c, s in ipairs(sources) do
+            ests[c] = GC:CraftEstimate(r, memo, s.key)
+            if qty > 1 then GC:CraftBatch(r, memo, s.key, qty, ests[c]) end
+        end
         base = ests[1]
     end
     local model = { sources = sources, ests = ests, selected = r and r.name or nil, qty = qty }
@@ -1158,7 +1264,7 @@ function Panel:Render()
             hit:Show()
         end
         y = y + ROW + 2
-        local labels = { "CRAFT_ROW_RATE", "CRAFT_ROW_PROFIT", "CRAFT_ROW_COST", "CRAFT_ROW_VALUE", "CRAFT_ROW_QTY_PROFIT", "CRAFT_ROW_QTY_COST" }
+        local labels = { "CRAFT_ROW_RATE", "CRAFT_ROW_PROFIT", "CRAFT_ROW_COST", "CRAFT_ROW_VALUE", "CRAFT_ROW_QTY_PROFIT", "CRAFT_ROW_QTY_COST", "CRAFT_ROW_QTY_BEST" }
         for i, row in ipairs(f.rows) do
             if i <= 4 or qty > 1 then
                 local h = i == 1 and 20 or ROW

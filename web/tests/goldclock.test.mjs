@@ -1632,3 +1632,65 @@ gmatrix("GoldClock/34 (craft): amount of crafts, stale price hint, click on a be
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/35 (craft): many crafts buy through the offers seen, and the best amount stops at the price jump", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 0 end
+    LIST = {}
+    C_AuctionHouse = {
+      GetNumCommoditySearchResults = function(id) return LIST[id] and #LIST[id] or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) local r = LIST[id][i] return { quantity = r[2], unitPrice = r[1] } end,
+    }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    local recipe = { id = 1, name = "Bar", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 2840, n = 1 }, { id = 3576, n = 1 } } }
+    -- 10 pieces at 1s, 10 at 3s, then plenty at 6s; the other reagent has no listing (200c flat)
+    LIST[2840] = { { 100, 10 }, { 300, 10 }, { 600, 2000 } }
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    local e = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 5)
+    CK("5 crafts all at the cheap offers", e.bCost, 5 * 100 + 5 * 200)
+    e = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 15)
+    CK("15 crafts: 10 cheap, 5 dearer pieces", e.bCost, 10 * 100 + 5 * 300 + 15 * 200)
+    CK("profit of the batch", e.bProfit, 570 * 15 - e.bCost)
+    CK("not exact: one reagent has no listing", e.bExact, false)
+    CK("enough offers seen", e.bShort, false)
+    CK("worth it up to 20 crafts", e.bestN, 20)
+    CK("stops at the price", e.bestWhy, "price")
+    CK("the profit up to there", e.bestProfit, 10 * 270 + 10 * 70)
+    -- a crafted item that is not worth it at the first piece
+    -- only 20 pieces on offer: 25 crafts need more than seen
+    LIST[2840] = { { 100, 10 }, { 300, 10 } }
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    e = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 25)
+    CK("short of offers", e.bShort, true)
+    CK("stock limits the best amount", e.bestWhy, "stock")
+    CK("20 pieces seen", e.bestN, 20)
+    -- no listing at all: single price, marked, no best amount
+    local e2 = GC:CraftBatch({ id = 2, name = "Bolts", outId = 2589, outMin = 1, outMax = 1, castSec = 1,
+      reagents = { { id = 3576, n = 2 } } }, nil, "AUCTIONATOR", 10)
+    CK("single price times pieces", e2.bCost, 10 * 2 * 200)
+    CK("marked as not exact", e2.bExact, false)
+    CK("no best amount without a ladder", e2.bestN, nil)
+    -- the table
+    SEL = 1001
+    GC.db.craftQty = 20
+    P.memo = nil P.dirty = true
+    Pass(1)
+    local f = P.frame
+    CK("best row shown", f.rows[7].label:IsShown(), true)
+    CK("best amount in the cell", f.rows[7].cells[1]:GetText():find("20", 1, true) ~= nil, true)
+    CK("cost row marks the missing listing", f.rows[6].cells[1]:GetText():find("?", 1, true) ~= nil, true)
+    -- a listing expires: back to the single price
+    Advance(8 * 86400)
+    P.memo = nil
+    e = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 15)
+    CK("an old listing is not used", e.bCost, 15 * 100 + 15 * 200)
+  `);
+  noFails(env);
+});
