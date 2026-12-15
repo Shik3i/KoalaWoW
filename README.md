@@ -79,6 +79,14 @@ update them individually.
   pause, lock, window size.
 - Instance tab: a run starts and ends with the instance by itself; finished runs go into a history
   ranked by gold per hour. Optional goal (`/goldclock goal 100g`) with progress and time left.
+- Profession window: a panel under it shows the selected recipe's profit per craft, the time of one
+  craft (its cast time) and the profit per hour, plus the best learned recipes by profit per hour.
+  Prices are the same auction sources (TSM, Auctioneer, Auctionator); the auction house cut is
+  5% by default (`/goldclock craft cut 15`, `/goldclock craft off`). Cooldown recipes (transmutes,
+  Mooncloth) get no hourly rate, and with no price addon the panel stays hidden. It reads the
+  window, it does not replace the cost and profit line of Auctioneer or TSM; its own numbers can
+  differ from theirs (other reagent prices, cut). Supports the Retail-style (`C_TradeSkillUI`) and
+  the Classic window.
 - Own saved variable (`GoldClockDB`), no link to the other addons.
 
 ## Shut the Clam Up!

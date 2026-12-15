@@ -971,6 +971,8 @@ local function Slash(msg)
     elseif cmd == "unlock" then
         GC.db.locked = false
         GC:Print(GC:L("UNLOCKED"))
+    elseif cmd == "craft" then
+        GC:CraftCommand(arg)
     elseif cmd == "report" then
         GC:Report()
     elseif cmd == "status" then

@@ -924,7 +924,7 @@ test("GoldClock/8: own folder, own saved variable, no other addon of this reposi
   assert.match(toc, /^## Interface: 11503, 16001$/m);
   assert.match(toc, /^## SavedVariables: GoldClockDB$/m);
   const files = toc.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith("#"));
-  assert.deepEqual(files, ["Locales.lua", "Core.lua", "UI.lua"]);
+  assert.deepEqual(files, ["Locales.lua", "Core.lua", "UI.lua", "Profession.lua"]);
   for (const f of files) {
     const src = fs.readFileSync(path.join(DIR, f), "utf8");
     assert.doesNotMatch(src, /ForeverRoll|ForeverAHProfit|ShutTheClamUp/, `${f}: no other addon of the repository`);
@@ -985,6 +985,178 @@ gmatrix("GoldClock/22: money counts only when picked up; a sale never counts twi
       Fire("MERCHANT_CLOSED") Advance(2)
       CK("closed: free", GC:IsBusy(), false)
     end
+  `);
+  noFails(env);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the profession panel: profit per hour of a recipe
+// ---------------------------------------------------------------------------------------------------------------------
+const CRAFT_PRE = `
+  -- items: 2840 Copper Bar, 3576 Tin Bar (reagents), 2841 Bronze Bar (made), 14048 Bolt of Runecloth, 5555 has no price
+  PRICES[2840] = { "Copper Bar", 1, 20 } PRICES[3576] = { "Tin Bar", 1, 40 } PRICES[2841] = { "Bronze Bar", 1, 100 }
+  PRICES[14048] = { "Bolt of Runecloth", 1, 0 } PRICES[4000] = { "Bound Helm", 3, 500 }
+  RECIPES = {
+    [1001] = { name = "Bronze Bar", out = 2841, min = 1, max = 1, cast = 3000, reag = { { 2840, 1 }, { 3576, 1 } } },
+    [1002] = { name = "Transmute", out = 2841, min = 1, max = 1, cast = 5000, cd = 345600000, reag = { { 2840, 1 } } },
+    [1003] = { name = "Bolts", out = 2589, min = 2, max = 4, cast = 1000, reag = { { 2840, 1 } } },
+    [1004] = { name = "Unpriced", out = 2841, min = 1, max = 1, cast = 3000, reag = { { 5555, 1 } } },
+    [1005] = { name = "Enchant", cast = 2000, reag = { { 2840, 1 } } },
+    [1006] = { name = "Helm", out = 4000, min = 1, max = 1, cast = 2000, reag = { { 2840, 1 } } },
+    [1007] = { name = "Unknown", out = 14048, min = 1, max = 1, reag = { { 2840, 1 } } },
+  }
+  AH[2840] = 100 AH[3576] = 200 AH[2841] = 600 AH[2589] = 100 AH[4000] = 99999
+  SEL = 1001
+  if C_Spell == nil then C_Spell = {} end
+  C_Spell.GetSpellInfo = function(id) local r = RECIPES[id] return r and r.cast and { castTime = r.cast } or nil end
+  GetSpellBaseCooldown = function(id) local r = RECIPES[id] return r and r.cd or 0, 0 end
+  GetSpellInfo = function(id) local r = RECIPES[id] if r and r.cast then return r.name, nil, 0, r.cast end end
+  C_TradeSkillUI = {
+    GetRecipeInfo = function(id) local r = RECIPES[id] return r and { recipeID = id, name = r.name, learned = true } end,
+    GetRecipeSchematic = function(id)
+      local r = RECIPES[id]
+      if not r then return nil end
+      local slots = {}
+      for i, g in ipairs(r.reag) do slots[i] = { reagentType = 1, quantityRequired = g[2], reagents = { { itemID = g[1] } } } end
+      return { recipeID = id, outputItemID = r.out, quantityMin = r.min, quantityMax = r.max, reagentSlotSchematics = slots }
+    end,
+    GetAllRecipeIDs = function() return { 1001, 1002, 1003, 1004, 1005, 1007 } end,
+    GetRecipeCooldown = function() return nil end,
+  }
+  ProfessionsFrame = CreateFrame("Frame", "ProfessionsFrame")
+  ProfessionsFrame.CraftingPage = { SchematicForm = { GetRecipeInfo = function() return SEL and { recipeID = SEL } or nil end } }
+  function CraftOf(id) return GC:CraftEstimate(RETAIL_RECIPE(id)) end
+`;
+
+gmatrix("GoldClock/23 (craft): profit per craft and per hour from the cast time, the auction cut and the reagent prices", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    local function est(id)
+      local r = { id = id, name = RECIPES[id].name, outId = RECIPES[id].out, outMin = RECIPES[id].min or 1, outMax = RECIPES[id].max or 1,
+        castSec = RECIPES[id].cast and RECIPES[id].cast / 1000, reagents = {} }
+      for _, g in ipairs(RECIPES[id].reag) do r.reagents[#r.reagents + 1] = { id = g[1], n = g[2] } end
+      return GC:CraftEstimate(r)
+    end
+    local e = est(1001)
+    CK("reagents at the auction price", e.cost, 300)
+    CK("value after the 5% cut", e.value, 570)
+    CK("profit per craft", e.profit, 270)
+    CK("3 s per craft", e.sec, 3)
+    CK("per hour", e.perHour, 324000)
+    CK("sold at the auction", e.source, "AUCTION")
+    -- the cut is a setting
+    GC.db.craftCut = 15
+    CK("value after a 15% cut", est(1001).value, 510)
+    GC.db.craftCut = 5
+    -- 2 to 4 pieces: three on average, 100c each less 5%
+    e = est(1003)
+    CK("pieces on average", e.value, 285)
+    CK("profit of the multi craft", e.profit, 185)
+    CK("1 s per craft", e.perHour, 185 * 3600)
+    -- a reagent without any price: no rate
+    e = est(1004)
+    CK("unknown reagent: no rate", e.perHour, nil)
+    CK("unknown reagent: flagged", e.missing, true)
+    -- no cast time known: assumed, flagged
+    e = est(1007)
+    CK("no value at all", e.noValue, true)
+    GC.db.craftCut = nil
+    CK("cut falls back to 5", GC:CraftCut(), 5)
+    -- a soulbound result is worth its vendor price only
+    -- (bind type 1 is the 14th result of GetItemInfo)
+    local get = C_Item.GetItemInfo
+    C_Item.GetItemInfo = function(id)
+      if id == 4000 then return "Bound Helm", "item:4000", 3, 10, 1, "Armor", "Cloth", 1, "", 134400, 500, 4, 1, 1 end
+      return get(id)
+    end
+    e = est(1006)
+    CK("bound: vendor price", e.value, 500)
+    CK("bound: from the vendor", e.source, "VENDOR")
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/24 (craft): the panel hangs under the profession window, follows the selected recipe, skips cooldowns", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P = GC.CraftPanel
+    CK("panel built under the window", P.frame ~= nil and P.frame._parent == ProfessionsFrame, true)
+    CK("panel shown", P.frame:IsVisible(), true)
+    CK("title", P.texts[1]:find("GoldClock", 1, true) ~= nil, true)
+    CK("title names the price source", P.texts[1]:find("(Auctionator)", 1, true) ~= nil, true)
+    -- a reagent price asked once per pass of the best list
+    local asked = 0
+    local real = Auctionator.API.v1.GetAuctionPriceByItemID
+    Auctionator.API.v1.GetAuctionPriceByItemID = function(...) asked = asked + 1 return real(...) end
+    GC:CraftBest(GC:CraftAPI())
+    CK("each item priced once per pass", asked <= 6 and asked > 0, true)
+    Auctionator.API.v1.GetAuctionPriceByItemID = real
+    CK("per hour of the selected recipe", P.texts[2]:find("Bronze Bar", 1, true) ~= nil, true)
+    CK("with the per hour text", P.texts[2]:find("/ h", 1, true) ~= nil, true)
+    CK("the 3 s are shown", P.texts[3]:find("3.0 s", 1, true) ~= nil, true)
+    -- best learned recipes: only those with a rate above zero; no cooldown, no unknown price, no enchant
+    local best = {}
+    for _, t in ipairs(P.texts) do best[#best + 1] = t end
+    local joined = table.concat(best, "\\n")
+    CK("best list", joined:find("1. ", 1, true) ~= nil, true)
+    CK("no transmute in the best list", joined:find("Transmute", 1, true), nil)
+    CK("no unpriced recipe in the best list", joined:find("Unpriced", 1, true), nil)
+    CK("bolts beat the bar per hour", joined:find("1. Bolts", 1, true) ~= nil, true)
+    -- another recipe selected: the next poll shows it
+    SEL = 1002
+    Pass(1)
+    CK("cooldown recipe", P.texts[2]:find(GC:L("CRAFT_COOLDOWN"), 1, true) ~= nil, true)
+    SEL = 1005
+    Pass(1)
+    CK("enchant makes no item", P.texts[2]:find(GC:L("CRAFT_NO_ITEM"), 1, true) ~= nil, true)
+    SEL = nil
+    Pass(1)
+    CK("nothing selected", P.texts[2]:find(GC:L("CRAFT_PICK"), 1, true) ~= nil, true)
+    -- without any price addon nothing is shown
+    Auctionator = nil
+    Pass(1)
+    CK("no price addon: hidden", P.frame:IsShown(), false)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/25 (craft): the Classic profession window API gives the same numbers; /goldclock craft", (env) => {
+  env.run(CRAFT_PRE.split("C_TradeSkillUI = {")[0]); // the item, price and spell tables only
+  env.run(`
+    RECIPES[55] = { name = "Smelt", cast = 3000, reag = {} } -- the spell of the recipe
+    TradeSkillFrame = CreateFrame("Frame", "TradeSkillFrame")
+    CSEL = 1
+    GetNumTradeSkills = function() return 2 end
+    GetTradeSkillSelectionIndex = function() return CSEL end
+    GetTradeSkillInfo = function(i) if i == 1 then return "Bronze Bar", "optimal" end return "Metal", "header" end
+    GetTradeSkillItemLink = function(i) return "|cffffffff|Hitem:2841::::::::60:::::::|h[Bronze Bar]|h|r" end
+    GetTradeSkillRecipeLink = function(i) return "|cffffd000|Henchant:55|h[Smelt]|h|r" end
+    GetTradeSkillNumMade = function(i) return 1, 1 end
+    GetTradeSkillNumReagents = function(i) return 2 end
+    GetTradeSkillReagentInfo = function(i, j) return "Bar", 0, 1, 0 end
+    GetTradeSkillReagentItemLink = function(i, j) return "|cffffffff|Hitem:" .. (j == 1 and 2840 or 3576) .. "::::::::60:::::::|h[x]|h|r" end
+  `);
+  env.run(`
+    C_TradeSkillUI = nil
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P = GC.CraftPanel
+    CK("panel under the Classic window", P.frame ~= nil and P.frame._parent == TradeSkillFrame, true)
+    CK("bar: profit and 3 s", P.texts[3]:find("3.0 s", 1, true) ~= nil, true)
+    CK("bar: rate shown", P.texts[2]:find("/ h", 1, true) ~= nil, true)
+    Slash("craft cut 10")
+    CK("cut set", GC.db.craftCut, 10)
+    Slash("craft off")
+    CK("off", GC.db.craft, false)
+    CK("off: panel hidden", P.frame:IsShown(), false)
+    Slash("craft on")
+    CK("on", GC.db.craft, true)
+    CK("status is printed", Printed("CRAFT_STATUS", "x", 10, "x", "x", "x") or PRINTS[#PRINTS]:find("Classic", 1, true) ~= nil, true)
   `);
   noFails(env);
 });
