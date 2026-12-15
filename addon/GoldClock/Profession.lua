@@ -13,6 +13,9 @@ local tsort, tinsert = table.sort, table.insert
 local Safe = GC.Safe
 local DEFAULT_CAST = 2        -- seconds assumed when the client reports no cast time
 local DEFAULT_CUT = 5         -- percent of the sale the auction house keeps
+local DEFAULT_RATE = 0.25     -- TSM: recipes selling slower than this (sale rate 0 to 1) are not shown
+local SCAN_MAX = 150          -- items of one search at the auction house
+local SCAN_WINDOW = 600       -- seconds after a search in which the best list refreshes faster
 local COOLDOWN_MS = 30000     -- a recipe with a longer base cooldown (a transmute, Mooncloth) has no hourly rate
 local TOP_N = 5
 local MAX_RECIPES = 400
@@ -39,26 +42,16 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- prices and times
 -- ---------------------------------------------------------------------------------------------------------------------
--- vendor sell price and whether the item binds when picked up (an auction price means nothing then)
+-- vendor sell price, whether the item binds when picked up (an auction price means nothing then) and its icon
 local function ItemMeta(id)
     local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     if not get then return nil end
-    local ok, name, _, _, _, _, _, _, _, _, _, sell, _, _, bind = pcall(get, id)
+    local ok, name, _, _, _, _, _, _, _, _, icon, sell, _, _, bind = pcall(get, id)
     if not ok or Safe(name) == nil then
         if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
         return nil
     end
-    return Num(sell), Safe(bind) == 1
-end
-
-function GC:HasAuctionSource()
-    local tsm = _G.TSM_API
-    if type(tsm) == "table" and type(tsm.GetCustomPriceValue) == "function" then return "TSM" end
-    local auc = _G.AucAdvanced
-    if type(auc) == "table" and type(auc.API) == "table" and type(auc.API.GetMarketValue) == "function" then return "Auctioneer" end
-    local api = _G.Auctionator
-    if type(api) == "table" and type(api.API) == "table" and type(api.API.v1) == "table" then return "Auctionator" end
-    return nil
+    return Num(sell), Safe(bind) == 1, Safe(icon)
 end
 
 local function CastSeconds(spellID)
@@ -193,7 +186,98 @@ function GC:CraftAPI()
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
--- the estimate of one recipe
+-- price sources: one column each. TSM, Auctionator and Auctioneer, as far as they are installed.
+-- ---------------------------------------------------------------------------------------------------------------------
+local SOURCES = {
+    { key = "TSM", label = "TSM", hex = "7dd3fc", rgb = { 0.49, 0.83, 0.99 } },
+    { key = "AUCTIONATOR", label = "Auctionator", hex = "fb923c", rgb = { 0.98, 0.57, 0.24 } },
+    { key = "AUCTIONEER", label = "Auctioneer", hex = "a78bfa", rgb = { 0.65, 0.55, 0.98 } },
+}
+local CALLER = "GoldClock"
+
+local function Present(key)
+    if key == "TSM" then
+        local api = _G.TSM_API
+        return type(api) == "table" and type(api.GetCustomPriceValue) == "function"
+    elseif key == "AUCTIONATOR" then
+        local api = _G.Auctionator
+        local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
+        return type(v1) == "table" and type(v1.GetAuctionPriceByItemID) == "function"
+    elseif key == "AUCTIONEER" then
+        local auc = _G.AucAdvanced
+        return type(auc) == "table" and type(auc.API) == "table" and type(auc.API.GetMarketValue) == "function"
+    end
+    return false
+end
+
+function GC:CraftSources()
+    local list = {}
+    for _, s in ipairs(SOURCES) do
+        if Present(s.key) then list[#list + 1] = s end
+    end
+    return list
+end
+
+function GC:HasAuctionSource()
+    local names = {}
+    for _, s in ipairs(self:CraftSources()) do names[#names + 1] = s.label end
+    return #names > 0 and table.concat(names, " + ") or nil
+end
+
+local TSM_PRICES = { "DBMarket", "DBRegionSaleAvg" } -- today's market value of the realm, else the region's sale average
+
+local function TsmValue(source, id)
+    local ok, p = pcall(_G.TSM_API.GetCustomPriceValue, source, "i:" .. id)
+    return ok and Num(p) or nil
+end
+
+-- copper per piece at an auction price source; nil when it has none
+local function SourcePrice(key, id)
+    if key == "TSM" then
+        for _, source in ipairs(TSM_PRICES) do
+            local p = TsmValue(source, id)
+            if p then return floor(p + 0.5) end
+        end
+    elseif key == "AUCTIONATOR" then
+        local ok, p = pcall(_G.Auctionator.API.v1.GetAuctionPriceByItemID, CALLER, id)
+        return ok and Num(p) and floor(Num(p) + 0.5) or nil
+    elseif key == "AUCTIONEER" then
+        local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        local okI, _, link = pcall(get, id)
+        local ok, p = pcall(_G.AucAdvanced.API.GetMarketValue, okI and link or ("item:" .. id))
+        return ok and Num(p) and floor(Num(p) + 0.5) or nil
+    end
+    return nil
+end
+
+-- what a vendor sells it for (Auctionator remembers the vendors you visited): a reagent from a vendor costs that
+local function VendorBuy(id)
+    local v1 = type(_G.Auctionator) == "table" and type(_G.Auctionator.API) == "table" and _G.Auctionator.API.v1
+    if type(v1) ~= "table" or type(v1.GetVendorPriceByItemID) ~= "function" then return nil end
+    local ok, p = pcall(v1.GetVendorPriceByItemID, CALLER, id)
+    return ok and Num(p) or nil
+end
+
+-- days since Auctionator saw the item at the auction house; nil when unknown or older than three weeks
+function GC:CraftAge(key, id)
+    if key ~= "AUCTIONATOR" or not Present(key) then return nil end
+    local v1 = _G.Auctionator.API.v1
+    if type(v1.GetAuctionAgeByItemID) ~= "function" then return nil end
+    local ok, age = pcall(v1.GetAuctionAgeByItemID, CALLER, id)
+    return ok and tonumber(Safe(age)) or nil
+end
+
+-- TSM's sale rate (0 to 1: how much of what is posted sells); nil when it has none
+local function SaleRate(id)
+    if not Present("TSM") then return nil end
+    local ok, p = pcall(_G.TSM_API.GetCustomPriceValue, "DBRegionSaleRate", "i:" .. id)
+    p = ok and tonumber(Safe(p)) or nil
+    if p and p == p and p >= 0 then return p end
+    return nil
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the estimate of one recipe at one price source
 -- ---------------------------------------------------------------------------------------------------------------------
 function GC:CraftCut()
     local cut = self.db and tonumber(self.db.craftCut)
@@ -201,25 +285,39 @@ function GC:CraftCut()
     return cut
 end
 
--- a price asked once per pass: the list of the best recipes meets the same reagents again and again, and the price
+-- TSM: recipes whose result sells slower than this are not shown (0 shows all)
+function GC:CraftMinRate()
+    local v = self.db and tonumber(self.db.craftRate)
+    if not v or v < 0 or v > 1 then v = DEFAULT_RATE end
+    return v
+end
+
+-- a price asked once per pass: the list of the best recipes meets the same items again and again, and the price
 -- addons are slow
-local function Priced(self, id, memo)
-    if not memo then return self:AuctionPrice(id) end
-    local hit = memo[id]
+local function Memo(memo, key, id, fn)
+    if not memo then return fn(key, id) end
+    local m = memo[key]
+    if not m then m = {} memo[key] = m end
+    local hit = m[id]
     if hit == nil then
-        hit = self:AuctionPrice(id) or false
-        memo[id] = hit
+        hit = fn(key, id) or false
+        m[id] = hit
     end
     return hit or nil
 end
 
 -- cost of the reagents, value of what is made, profit per craft and per hour; fields stay nil where unknown
-function GC:CraftEstimate(r, memo)
-    local est = { name = r.name, id = r.id, cooldown = r.cooldown and true or false }
+function GC:CraftEstimate(r, memo, key)
+    if not key then
+        local first = self:CraftSources()[1]
+        key = first and first.key
+    end
+    local est = { name = r.name, id = r.id, key = key, cooldown = r.cooldown and true or false }
     if not r.outId then est.noOutput = true return est end
     local made = ((r.outMin or 1) + (r.outMax or r.outMin or 1)) / 2
-    local vendor, bound = ItemMeta(r.outId)
-    local auction = (not bound) and Priced(self, r.outId, memo) or nil
+    local vendor, bound, icon = ItemMeta(r.outId)
+    est.icon = icon
+    local auction = (not bound and key) and Memo(memo, key, r.outId, SourcePrice) or nil
     local net = auction and floor(auction * (100 - self:CraftCut()) / 100) or nil
     local unit, source
     if net and (not vendor or net > vendor) then unit, source = net, "AUCTION"
@@ -228,10 +326,10 @@ function GC:CraftEstimate(r, memo)
     est.value, est.source, est.made = floor(unit * made + 0.5), source, made
     local cost = 0
     for _, rg in ipairs(r.reagents) do
-        local p = Priced(self, rg.id, memo)
+        local p = VendorBuy(rg.id) or (key and Memo(memo, key, rg.id, SourcePrice)) or nil
         if not p then
             p = ItemMeta(rg.id)
-            if p then est.approxCost = true end -- the vendor sells to you dearer than it buys from you
+            if p then est.approxCost = true end -- a vendor sells dearer than it buys
         end
         if p then cost = cost + p * rg.n else est.missing = true end
     end
@@ -240,27 +338,44 @@ function GC:CraftEstimate(r, memo)
     est.profit = est.value - cost
     est.sec = r.castSec
     if not est.sec then est.sec, est.approxTime = DEFAULT_CAST, true end
-    if not est.missing and not est.cooldown then
+    if key == "TSM" and not bound then
+        local rate = Memo(memo, "RATE", r.outId, function(_, id) return SaleRate(id) end)
+        local min = self:CraftMinRate()
+        if rate and min > 0 and rate < min then est.slow = rate end
+    end
+    if not est.missing and not est.cooldown and not est.slow then
         est.perHour = floor(est.profit * 3600 / est.sec)
     end
     return est
 end
 
--- the best learned recipes of the open profession by profit per hour
-function GC:CraftBest(api)
-    local list, memo = {}, {}
-    local seen = 0
+-- the best learned recipes of the open profession by profit per hour; the rate of each source on its own, ranked by
+-- the mean of the rates there are
+function GC:CraftBest(api, sources)
+    sources = sources or self:CraftSources()
+    local list, memo, seen = {}, {}, 0
     for _, id in ipairs(api.All()) do
         seen = seen + 1
         if seen > MAX_RECIPES then break end
         local r = api.Recipe(id)
         if r and r.learned then
-            local est = self:CraftEstimate(r, memo)
-            if est.perHour and est.perHour > 0 then list[#list + 1] = est end
+            local entry, sum, n = { name = r.name, rates = {}, approx = {} }, 0, 0
+            for _, s in ipairs(sources) do
+                local est = self:CraftEstimate(r, memo, s.key)
+                if est.perHour and est.perHour > 0 then
+                    entry.rates[s.key] = est.perHour
+                    entry.approx[s.key] = (est.approxCost or est.approxTime) and true or false
+                    sum, n = sum + est.perHour, n + 1
+                end
+            end
+            if n > 0 then
+                entry.score = sum / n
+                list[#list + 1] = entry
+            end
         end
     end
     tsort(list, function(a, b)
-        if a.perHour ~= b.perHour then return a.perHour > b.perHour end
+        if a.score ~= b.score then return a.score > b.score end
         return (a.name or "") < (b.name or "")
     end)
     while #list > TOP_N do list[#list] = nil end
@@ -268,108 +383,395 @@ function GC:CraftBest(api)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
--- the panel
+-- an active search at the auction house with Auctionator: every item of the recipes once, so that the prices are fresh
+-- ---------------------------------------------------------------------------------------------------------------------
+local function AuctionHouseOpen()
+    local a, b = _G.AuctionHouseFrame, _G.AuctionFrame
+    return (type(a) == "table" and a.IsShown and a:IsShown()) or (type(b) == "table" and b.IsShown and b:IsShown()) or false
+end
+
+function GC:CanScan()
+    local v1 = type(_G.Auctionator) == "table" and type(_G.Auctionator.API) == "table" and _G.Auctionator.API.v1
+    if type(v1) ~= "table" or type(v1.MultiSearchAdvanced) ~= "function" then return false, "CRAFT_TT_SCAN_NOADDON" end
+    if not AuctionHouseOpen() then return false, "CRAFT_TT_SCAN_NOAH" end
+    if not API() then return false, "CRAFT_TT_SCAN_NOADDON" end
+    return true
+end
+
+local function ItemName(id)
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not get then return nil end
+    local ok, name = pcall(get, id)
+    name = ok and Safe(name) or nil
+    return type(name) == "string" and name ~= "" and name or nil
+end
+
+-- the names of what the recipes make and use (the selected recipe first), at most SCAN_MAX
+function GC:CraftScanTerms(selectedOnly)
+    local api = API()
+    local terms, seen = {}, {}
+    local function add(id, bound)
+        if not id or seen[id] or bound or #terms >= SCAN_MAX then return end
+        seen[id] = true
+        local name = ItemName(id)
+        if name then terms[#terms + 1] = { searchString = name, isExact = true } end
+    end
+    local function recipe(r)
+        if not r then return end
+        local _, bound = ItemMeta(r.outId or 0)
+        add(r.outId, bound)
+        for _, rg in ipairs(r.reagents) do add(rg.id) end
+    end
+    local sel = api.Selected()
+    if sel then recipe(api.Recipe(sel)) end
+    if not selectedOnly then
+        for _, id in ipairs(api.All()) do
+            if #terms >= SCAN_MAX then break end
+            local r = api.Recipe(id)
+            if r and r.learned then recipe(r) end
+        end
+    end
+    return terms
+end
+
+-- returns the number of items searched, or nil and why not
+function GC:CraftScan(selectedOnly)
+    local ok, why = self:CanScan()
+    if not ok then
+        self:Print(self:L(why))
+        return nil
+    end
+    local terms = self:CraftScanTerms(selectedOnly)
+    if #terms == 0 then
+        self:Print(self:L("CRAFT_SCAN_NONE"))
+        return nil
+    end
+    local okCall, err = pcall(_G.Auctionator.API.v1.MultiSearchAdvanced, CALLER, terms)
+    if not okCall then
+        self:Print(self:L("CRAFT_SCAN_FAIL", tostring(err)))
+        return nil
+    end
+    self.CraftPanel.scanAt = Now()
+    self.CraftPanel.top, self.CraftPanel.dirty = nil, true
+    self:Print(self:L("CRAFT_SCAN_STARTED", #terms))
+    return #terms
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the panel: a flat card under the profession window. The selected recipe in a table with one column per price source,
+-- below it the best recipes, each rate with a bar to see how far apart they are.
 -- ---------------------------------------------------------------------------------------------------------------------
 local Panel = {}
 GC.CraftPanel = Panel
 
--- a sign in colour in front of the money: the money's own colours would end a colour around the whole text
+local WHITE = "Interface\\Buttons\\WHITE8x8"
+local PAD, LABEL_W, COL_W = 10, 170, 190
+local MAX_COLS = #SOURCES
+local ROW = 14
+
 local function Signed(money)
     if money < 0 then return RED .. "-|r" .. GC:Money(-money) end
     return GREEN .. "+|r" .. GC:Money(money)
+end
+
+local function Rate(v)
+    return Signed(v) .. GREY .. " /h|r"
 end
 
 local function Seconds(s)
     return format("%.1f s", s)
 end
 
+local function Hex(s)
+    return "|cff" .. s.hex
+end
+
+local function Text(parent, font, justify)
+    local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+    fs:SetJustifyH(justify or "LEFT")
+    if fs.SetWordWrap then fs:SetWordWrap(false) end
+    return fs
+end
+
+local function Solid(parent, layer, r, g, b, a)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
+    t:SetColorTexture(r, g, b, a or 1)
+    return t
+end
+
+-- a small flat button: faint fill, gold on hover
+local function Button(parent, label, width, onClick, tooltip)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(width, 18)
+    b.bg = Solid(b, "BACKGROUND", 1, 1, 1, 0.07)
+    b.bg:SetAllPoints(b)
+    b.text = Text(b, "GameFontHighlightSmall", "CENTER")
+    b.text:SetAllPoints(b)
+    b.text:SetText(label)
+    b:SetScript("OnClick", onClick)
+    b:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(1, 0.82, 0.30, 0.22)
+        if tooltip and GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            local first = true
+            for _, line in ipairs({ tooltip(self) }) do
+                if first then GameTooltip:SetText(line, 1, 0.82, 0.30) first = false else GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true) end
+            end
+            GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.bg:SetColorTexture(1, 1, 1, 0.07)
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    return b
+end
+
+local function Cell(f, font, justify)
+    local c = Text(f, font, justify or "RIGHT")
+    return c
+end
+
 function Panel:Build(parent)
     local f = CreateFrame("Frame", "GoldClockCraftPanel", parent)
+    f.parentFrame = parent
     f:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", 0, 2)
-    f:SetPoint("TOPRIGHT", parent, "BOTTOMRIGHT", 0, 2)
-    f:SetHeight(60)
-    f.bg = f:CreateTexture(nil, "BACKGROUND")
+    f.bg = Solid(f, "BACKGROUND", 0.05, 0.06, 0.09, 0.94)
     f.bg:SetAllPoints(f)
-    f.bg:SetColorTexture(0.05, 0.06, 0.09, 0.92)
-    f.lines = {}
-    for i = 1, 3 + TOP_N + 1 do
-        local fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        fs:SetJustifyH("LEFT")
-        if fs.SetWordWrap then fs:SetWordWrap(false) end
-        fs:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -(5 + (i - 1) * LINE))
-        fs:SetPoint("RIGHT", f, "RIGHT", -8, 0)
-        f.lines[i] = fs
+    f.accent = Solid(f, "BORDER", 1, 0.82, 0.30, 0.9)
+    f.accent:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    f.accent:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    f.accent:SetHeight(2)
+    -- head: the product, its name, the buttons
+    f.icon = f:CreateTexture(nil, "ARTWORK")
+    f.icon:SetSize(22, 22)
+    f.icon:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -8)
+    f.name = Text(f, "GameFontNormal")
+    f.name:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + 28, -9)
+    f.sub = Text(f, "GameFontDisableSmall")
+    f.sub:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + 28, -24)
+    f.fold = Button(f, "", 20, function()
+        GC.db.craftFold = not GC.db.craftFold
+        Panel.dirty = true
+        Panel:Render()
+    end, function() return GC:L("CRAFT_FOLD_TT") end)
+    f.scan = Button(f, GC:L("CRAFT_BTN_SCAN"), 150, function()
+        GC:CraftScan(IsShiftKeyDown and IsShiftKeyDown() or false)
+    end, function()
+        local ok, why = GC:CanScan()
+        if not ok then return GC:L("CRAFT_BTN_SCAN"), GC:L(why) end
+        return GC:L("CRAFT_BTN_SCAN"), GC:L("CRAFT_TT_SCAN")
+    end)
+    -- the table
+    f.head = {}
+    f.rows = {}
+    for c = 1, MAX_COLS do
+        f.head[c] = Cell(f, "GameFontNormalSmall")
+    end
+    local fonts = { "GameFontNormalLarge", "GameFontHighlightSmall", "GameFontHighlightSmall", "GameFontHighlightSmall" }
+    for r = 1, 4 do
+        local row = { label = Text(f, r == 1 and "GameFontNormal" or "GameFontDisableSmall"), cells = {} }
+        for c = 1, MAX_COLS do row.cells[c] = Cell(f, fonts[r]) end
+        f.rows[r] = row
+    end
+    f.status = Text(f, "GameFontHighlightSmall")
+    -- the best recipes
+    f.sep = Solid(f, "BORDER", 1, 1, 1, 0.10)
+    f.sep:SetHeight(1)
+    f.bestTitle = Text(f, "GameFontNormalSmall")
+    f.best = {}
+    for i = 1, TOP_N do
+        local row = { name = Text(f, "GameFontHighlightSmall"), cells = {}, bars = {} }
+        for c = 1, MAX_COLS do
+            row.cells[c] = Cell(f, "GameFontHighlightSmall")
+            row.bars[c] = Solid(f, "OVERLAY", 1, 1, 1, 0.55)
+            row.bars[c]:SetHeight(2)
+        end
+        f.best[i] = row
     end
     f:SetScript("OnUpdate", function(_, dt) Panel:OnUpdate(dt) end)
     self.frame = f
     return f
 end
 
-function Panel:Set(texts)
-    local f = self.frame
-    for i, fs in ipairs(f.lines) do
-        local t = texts[i]
-        fs:SetText(t or "")
-        if t then fs:Show() else fs:Hide() end
-    end
-    f:SetHeight(10 + #texts * LINE)
-    self.texts = texts
+local function Place(fs, f, x, y, w, justify)
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", f, "TOPLEFT", x, -y)
+    fs:SetWidth(w)
+    if justify then fs:SetJustifyH(justify) end
 end
 
--- the title names the price source: its numbers can differ from the line another addon draws in the same window
-local function Title()
-    local src = GC:HasAuctionSource()
-    return ACCENT .. GC:L("CRAFT_TITLE") .. "|r" .. (src and (GREY .. "  (" .. src .. ")|r") or "")
+local function PlaceBar(bar, f, x, y, w, share, s)
+    bar:ClearAllPoints()
+    bar:SetPoint("TOPLEFT", f, "TOPLEFT", x, -y)
+    bar:SetWidth(math.max(1, floor(w * math.min(1, math.max(0, share)) + 0.5)))
+    bar:SetColorTexture(s.rgb[1], s.rgb[2], s.rgb[3], 0.7)
+    bar:Show()
 end
 
--- the lines of the selected recipe
-function Panel:Head(est)
-    local out = { Title() }
-    local name = est.name or "?"
-    if est.noOutput then
-        out[2] = format("%s: %s", name, GREY .. GC:L("CRAFT_NO_ITEM") .. "|r")
-    elseif est.noValue then
-        out[2] = format("%s: %s", name, GREY .. GC:L("CRAFT_NO_VALUE") .. "|r")
-    elseif est.cooldown then
-        out[2] = format("%s: %s", name, GREY .. GC:L("CRAFT_COOLDOWN") .. "|r")
-    elseif est.missing then
-        out[2] = format("%s: %s", name, GREY .. GC:L("CRAFT_NO_COST") .. "|r")
-    else
-        local rate = (est.approxCost or est.approxTime) and "~" or ""
-        out[2] = format("%s: %s%s", name, rate, GC:L("PER_HOUR", Signed(est.perHour)))
+-- what the cell of a source says for the selected recipe
+local function CellText(est, row)
+    if not est then return GREY .. "-|r" end
+    if row == 1 then
+        if est.slow then return GREY .. GC:L("CRAFT_SLOW", est.slow) .. "|r" end
+        if est.noValue then return GREY .. GC:L("CRAFT_NO_PRICE") .. "|r" end
+        if est.missing then return GREY .. GC:L("CRAFT_NO_COST") .. "|r" end
+        if est.perHour then return Rate(est.perHour) end
+        return GREY .. "-|r"
     end
-    if est.value and not est.noValue then
-        local tilde = est.approxCost and "~" or ""
-        local cost = est.missing and "?" or (tilde .. GC:Money(est.cost))
-        local sec = (est.approxTime and "~" or "") .. Seconds(est.sec)
-        out[3] = GC:L("CRAFT_DETAIL", est.missing and "?" or Signed(est.profit), cost, GC:Money(est.value), sec)
-    end
-    return out
+    if est.noValue then return GREY .. "-|r" end
+    if row == 2 then return est.missing and (GREY .. "?|r") or Signed(est.profit) end
+    if row == 3 then return (est.approxCost and "~" or "") .. GC:Money(est.cost) end
+    return GC:Money(est.value)
 end
 
 function Panel:Render()
     local api, f = API(), self.frame
     if not api or not f then return end
     local now = Now()
-    local texts
+    local sources = GC:CraftSources()
+    local n = #sources
+    if n == 0 then f:Hide() return end
+    local fold = GC.db.craftFold and true or false
+    local pw = f.parentFrame and f.parentFrame:GetWidth() or 0
+    if type(pw) ~= "number" or pw <= 0 then pw = 9999 end
+    local width = math.min(pw, PAD * 2 + LABEL_W + COL_W * n)
+    f:SetWidth(width)
+    local colW = floor((width - PAD * 2 - LABEL_W) / n)
+    local colX = function(c) return PAD + LABEL_W + (c - 1) * colW end
+
+    -- the selected recipe at every source
     local sel = api.Selected()
-    if sel then
-        local r = api.Recipe(sel)
-        if r then texts = self:Head(GC:CraftEstimate(r)) end
+    local r = sel and api.Recipe(sel) or nil
+    local ests, base = {}, nil
+    if r then
+        local memo = {}
+        for c, s in ipairs(sources) do ests[c] = GC:CraftEstimate(r, memo, s.key) end
+        base = ests[1]
     end
-    texts = texts or { Title(), GREY .. GC:L("CRAFT_PICK") .. "|r" }
-    if not self.top or not self.topAt or now - self.topAt >= TOP_SECONDS then
-        self.top, self.topAt = GC:CraftBest(api), now
+    local model = { sources = sources, ests = ests, selected = r and r.name or nil }
+    self.model = model
+
+    -- head
+    f.icon:SetTexture(base and base.icon or nil)
+    f.icon:SetShown(base and base.icon and true or false)
+    f.name:SetText(r and (r.name or "?") or (ACCENT .. GC:L("CRAFT_TITLE") .. "|r"))
+    Place(f.name, f, PAD + 28, 9, width - 2 * PAD - 28 - 190)
+    local sub
+    if not r then sub = GC:L("CRAFT_PICK")
+    elseif base and base.sec then
+        sub = GC:L("CRAFT_SUB", (base.approxTime and "~" or "") .. Seconds(base.sec), GC:CraftCut())
     end
-    if #self.top > 0 then
-        texts[#texts + 1] = GREY .. GC:L("CRAFT_BEST") .. "|r"
-        for i, e in ipairs(self.top) do
-            local tilde = (e.approxCost or e.approxTime) and "~" or ""
-            texts[#texts + 1] = format("%d. %s  %s%s", i, e.name or "?", tilde, GC:L("PER_HOUR", Signed(e.perHour)))
+    f.sub:SetText(sub or "")
+    Place(f.sub, f, PAD + 28, 24, width - 2 * PAD - 28 - 190)
+    f.fold:ClearAllPoints()
+    f.fold:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -9)
+    f.fold.text:SetText(fold and "+" or "-")
+    f.scan:ClearAllPoints()
+    f.scan:SetPoint("RIGHT", f.fold, "LEFT", -4, 0)
+    local canScan = GC:CanScan()
+    f.scan:SetAlpha(canScan and 1 or 0.4)
+
+    local y = 42
+    for c = 1, MAX_COLS do f.head[c]:Hide() end
+    for _, row in ipairs(f.rows) do
+        row.label:Hide()
+        for c = 1, MAX_COLS do row.cells[c]:Hide() end
+    end
+    f.status:Hide()
+
+    local state = base and (base.noOutput and "CRAFT_NO_ITEM" or base.cooldown and "CRAFT_COOLDOWN") or nil
+    if not r then
+        state = nil
+    elseif state then
+        f.status:SetText(GREY .. GC:L(state) .. "|r")
+        Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
+        f.status:Show()
+        y = y + ROW + 4
+    else
+        -- source tags
+        for c, s in ipairs(sources) do
+            local age = GC:CraftAge(s.key, r.outId or 0)
+            local tag = Hex(s) .. s.label .. "|r"
+            if s.key == "AUCTIONATOR" and r.outId then
+                tag = tag .. GREY .. "  " .. (age and GC:L("CRAFT_AGE", floor(age)) or GC:L("CRAFT_AGE_NONE")) .. "|r"
+            end
+            f.head[c]:SetText(tag)
+            Place(f.head[c], f, colX(c), y, colW - 6, "RIGHT")
+            f.head[c]:Show()
+        end
+        y = y + ROW + 2
+        local labels = { "CRAFT_ROW_RATE", "CRAFT_ROW_PROFIT", "CRAFT_ROW_COST", "CRAFT_ROW_VALUE" }
+        for i, row in ipairs(f.rows) do
+            local h = i == 1 and 20 or ROW
+            row.label:SetText(GC:L(labels[i]))
+            Place(row.label, f, PAD, y + (i == 1 and 3 or 0), LABEL_W - 6, "LEFT")
+            row.label:Show()
+            for c = 1, n do
+                row.cells[c]:SetText(CellText(ests[c], i))
+                Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
+                row.cells[c]:Show()
+            end
+            y = y + h
         end
     end
+    if not r then
+        f.status:SetText(GREY .. GC:L("CRAFT_PICK") .. "|r")
+        Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
+        f.status:Show()
+        y = y + ROW + 4
+    end
+
+    -- the best recipes
+    local top = self.top or {}
+    if not fold and (not self.top or not self.topAt or now - self.topAt >= self:TopSeconds()) then
+        self.top, self.topAt = GC:CraftBest(api, sources), now
+        top = self.top
+    end
+    model.top = top
+    f.sep:Hide() f.bestTitle:Hide()
+    for _, row in ipairs(f.best) do
+        row.name:Hide()
+        for c = 1, MAX_COLS do row.cells[c]:Hide() row.bars[c]:Hide() end
+    end
+    if not fold and #top > 0 then
+        y = y + 4
+        f.sep:ClearAllPoints()
+        f.sep:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
+        f.sep:SetWidth(width - 2 * PAD)
+        f.sep:Show()
+        y = y + 5
+        f.bestTitle:SetText(GC:L("CRAFT_BEST"))
+        Place(f.bestTitle, f, PAD, y, width - 2 * PAD, "LEFT")
+        f.bestTitle:Show()
+        y = y + ROW + 2
+        local best = {}
+        for _, e in ipairs(top) do
+            for key, v in pairs(e.rates) do if v > (best[key] or 0) then best[key] = v end end
+        end
+        for i, e in ipairs(top) do
+            local row = f.best[i]
+            row.name:SetText(format("%d. %s", i, e.name or "?"))
+            Place(row.name, f, PAD, y, LABEL_W - 6, "LEFT")
+            row.name:Show()
+            for c, s in ipairs(sources) do
+                local v = e.rates[s.key]
+                row.cells[c]:SetText(v and ((e.approx[s.key] and "~" or "") .. Rate(v)) or (GREY .. "-|r"))
+                Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
+                row.cells[c]:Show()
+                if v then PlaceBar(row.bars[c], f, colX(c) + 6, y + ROW, colW - 12, v / (best[s.key] or v), s) end
+            end
+            y = y + ROW + 4
+        end
+    end
+    f:SetHeight(y + 8)
     self.sel, self.at, self.dirty = sel, now, false
-    self:Set(texts)
+end
+
+-- while a search of the auction house is running the best recipes follow the new prices faster
+function Panel:TopSeconds()
+    if self.scanAt and Now() - self.scanAt < SCAN_WINDOW then return 8 end
+    return TOP_SECONDS
 end
 
 function Panel:OnUpdate(dt)
@@ -377,7 +779,7 @@ function Panel:OnUpdate(dt)
     if self.acc < POLL then return end
     self.acc = 0
     local api = API()
-    if not api or not GC.db or GC.db.craft == false or not GC:HasAuctionSource() then
+    if not api or not GC.db or GC.db.craft == false or #GC:CraftSources() == 0 then
         if self.frame then self.frame:Hide() end
         return
     end
@@ -408,12 +810,12 @@ function Panel:Open(tries)
         return
     end
     if not self.frame then self:Build(parent) end
-    if not GC:HasAuctionSource() then self.frame:Hide() return end
+    if #GC:CraftSources() == 0 then self.frame:Hide() return end
     self.frame:Show()
     self:Render()
 end
 
--- /goldclock craft [on | off | cut N]: what the panel does and why it may be silent
+-- /goldclock craft [on | off | cut 5 | rate 0.25 | scan]: what the panel does and why it may be silent
 function GC:CraftCommand(arg)
     local low = string.lower(tostring(arg or ""))
     local cut = low:match("^cut%s+(%d+)")
@@ -421,6 +823,17 @@ function GC:CraftCommand(arg)
         self.db.craftCut = math.min(50, tonumber(cut))
         Panel.dirty, Panel.top = true, nil
         self:Print(self:L("CRAFT_CUT_SET", self:CraftCut()))
+        return
+    end
+    local rate = low:match("^rate%s+([%d%.,]+)")
+    if rate then
+        self.db.craftRate = math.min(1, tonumber((rate:gsub(",", "."))) or DEFAULT_RATE)
+        Panel.dirty, Panel.top = true, nil
+        self:Print(self:L("CRAFT_RATE_SET", self:CraftMinRate()))
+        return
+    end
+    if low == "scan" then
+        self:CraftScan(false)
         return
     end
     if low == "on" or low == "an" then self.db.craft = true
@@ -431,7 +844,14 @@ function GC:CraftCommand(arg)
     local parent = ParentFrame()
     self:Print(self:L("CRAFT_STATUS", self:L(self.db.craft == false and "SET_OFF" or "SET_ON"), self:CraftCut(),
         self:HasAuctionSource() or self:L("STATUS_NONE"), api == Retail and "Retail" or api == Classic and "Classic" or self:L("STATUS_NONE"),
-        parent and parent:GetName() or self:L("STATUS_NONE")))
+        parent and parent:GetName() or self:L("STATUS_NONE"), self:CraftMinRate()))
+    -- does TSM have a sale rate for what is selected? (without data nothing is hidden by the limit)
+    if Present("TSM") and api then
+        local sel = api.Selected()
+        local r = sel and api.Recipe(sel)
+        local rate = r and r.outId and SaleRate(r.outId)
+        self:Print(self:L("CRAFT_RATE_INFO", r and (r.name or "?") or "-", rate and format("%.2f", rate) or self:L("CRAFT_RATE_NODATA")))
+    end
 end
 
 local ev = CreateFrame("Frame")

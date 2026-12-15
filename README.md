@@ -79,14 +79,20 @@ update them individually.
   pause, lock, window size.
 - Instance tab: a run starts and ends with the instance by itself; finished runs go into a history
   ranked by gold per hour. Optional goal (`/goldclock goal 100g`) with progress and time left.
-- Profession window: a panel under it shows the selected recipe's profit per craft, the time of one
-  craft (its cast time) and the profit per hour, plus the best learned recipes by profit per hour.
-  Prices are the same auction sources (TSM, Auctioneer, Auctionator); the auction house cut is
-  5% by default (`/goldclock craft cut 15`, `/goldclock craft off`). Cooldown recipes (transmutes,
-  Mooncloth) get no hourly rate, and with no price addon the panel stays hidden. It reads the
-  window, it does not replace the cost and profit line of Auctioneer or TSM; its own numbers can
-  differ from theirs (other reagent prices, cut). Supports the Retail-style (`C_TradeSkillUI`) and
-  the Classic window.
+- Profession window: a flat panel under it shows the selected recipe with profit per hour, profit per
+  craft, reagent cost and sale value, one column per installed price source (TSM, Auctionator,
+  Auctioneer), plus the best learned recipes by profit per hour with a bar per rate. Time per craft
+  is the recipe's cast time. Reagents cost the vendor price where Auctionator knows a vendor, else
+  the auction price. The auction house cut is 5% (`/goldclock craft cut 15`).
+- TSM column: today's market value (`DBMarket`, else the region sale average); recipes whose result
+  has a TSM sale rate below 0.25 are not rated (`/goldclock craft rate 0.5`, `rate 0` shows all).
+- "Update prices" button (or `/goldclock craft scan`, at an open auction house, Auctionator only):
+  searches every item of your recipes with Auctionator so its prices are current; Shift-click only
+  the selected recipe. Auctionator's column shows how old its price of the result is.
+- Cooldown recipes (transmutes, Mooncloth) get no hourly rate; with no price addon the panel stays
+  hidden (`/goldclock craft off` hides it, `/goldclock craft` tells what it found). It reads the
+  window and does not replace the cost and profit line of Auctionator or TSM; its numbers can differ
+  from theirs. Supports the Retail-style (`C_TradeSkillUI`) and the Classic window.
 - Own saved variable (`GoldClockDB`), no link to the other addons.
 
 ## Shut the Clam Up!

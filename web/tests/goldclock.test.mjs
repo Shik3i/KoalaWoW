@@ -1084,38 +1084,48 @@ gmatrix("GoldClock/24 (craft): the panel hangs under the profession window, foll
     Fire("TRADE_SKILL_SHOW")
     Pass(1)
     local P = GC.CraftPanel
+    local m = P.model
     CK("panel built under the window", P.frame ~= nil and P.frame._parent == ProfessionsFrame, true)
     CK("panel shown", P.frame:IsVisible(), true)
-    CK("title", P.texts[1]:find("GoldClock", 1, true) ~= nil, true)
-    CK("title names the price source", P.texts[1]:find("(Auctionator)", 1, true) ~= nil, true)
+    CK("one source: one column", #m.sources, 1)
+    CK("the source is Auctionator", m.sources[1].key, "AUCTIONATOR")
+    CK("selected recipe", m.selected, "Bronze Bar")
+    CK("per hour of the selected recipe", m.ests[1].perHour, 324000)
+    CK("the 3 s are shown", P.frame.sub:GetText():find("3.0 s", 1, true) ~= nil, true)
+    CK("the rate cell says per hour", P.frame.rows[1].cells[1]:GetText():find("/h", 1, true) ~= nil, true)
+    CK("the column tag names the source", P.frame.head[1]:GetText():find("Auctionator", 1, true) ~= nil, true)
+    -- best learned recipes: only those with a rate above zero; no cooldown, no unknown price, no enchant
+    local names = {}
+    for _, e in ipairs(m.top) do names[#names + 1] = e.name end
+    local joined = table.concat(names, ",")
+    CK("bolts lead per hour", m.top[1].name, "Bolts")
+    CK("no transmute in the best list", joined:find("Transmute", 1, true), nil)
+    CK("no unpriced recipe in the best list", joined:find("Unpriced", 1, true), nil)
+    CK("the best rows are drawn", P.frame.best[1].name:GetText():find("Bolts", 1, true) ~= nil, true)
     -- a reagent price asked once per pass of the best list
     local asked = 0
     local real = Auctionator.API.v1.GetAuctionPriceByItemID
     Auctionator.API.v1.GetAuctionPriceByItemID = function(...) asked = asked + 1 return real(...) end
     GC:CraftBest(GC:CraftAPI())
-    CK("each item priced once per pass", asked <= 6 and asked > 0, true)
     Auctionator.API.v1.GetAuctionPriceByItemID = real
-    CK("per hour of the selected recipe", P.texts[2]:find("Bronze Bar", 1, true) ~= nil, true)
-    CK("with the per hour text", P.texts[2]:find("/ h", 1, true) ~= nil, true)
-    CK("the 3 s are shown", P.texts[3]:find("3.0 s", 1, true) ~= nil, true)
-    -- best learned recipes: only those with a rate above zero; no cooldown, no unknown price, no enchant
-    local best = {}
-    for _, t in ipairs(P.texts) do best[#best + 1] = t end
-    local joined = table.concat(best, "\\n")
-    CK("best list", joined:find("1. ", 1, true) ~= nil, true)
-    CK("no transmute in the best list", joined:find("Transmute", 1, true), nil)
-    CK("no unpriced recipe in the best list", joined:find("Unpriced", 1, true), nil)
-    CK("bolts beat the bar per hour", joined:find("1. Bolts", 1, true) ~= nil, true)
+    CK("each item priced once per pass", asked <= 6 and asked > 0, true)
     -- another recipe selected: the next poll shows it
     SEL = 1002
     Pass(1)
-    CK("cooldown recipe", P.texts[2]:find(GC:L("CRAFT_COOLDOWN"), 1, true) ~= nil, true)
+    CK("cooldown recipe", P.frame.status:GetText():find(GC:L("CRAFT_COOLDOWN"), 1, true) ~= nil, true)
     SEL = 1005
     Pass(1)
-    CK("enchant makes no item", P.texts[2]:find(GC:L("CRAFT_NO_ITEM"), 1, true) ~= nil, true)
+    CK("enchant makes no item", P.frame.status:GetText():find(GC:L("CRAFT_NO_ITEM"), 1, true) ~= nil, true)
     SEL = nil
     Pass(1)
-    CK("nothing selected", P.texts[2]:find(GC:L("CRAFT_PICK"), 1, true) ~= nil, true)
+    CK("nothing selected", P.frame.status:GetText():find(GC:L("CRAFT_PICK"), 1, true) ~= nil, true)
+    -- folded: no best list
+    SEL = 1001
+    P.frame.fold._s.OnClick(P.frame.fold)
+    CK("folded", GC.db.craftFold, true)
+    CK("no best rows when folded", P.frame.best[1].name:IsShown(), false)
+    P.frame.fold._s.OnClick(P.frame.fold)
+    CK("unfolded", P.frame.best[1].name:IsShown(), true)
     -- without any price addon nothing is shown
     Auctionator = nil
     Pass(1)
@@ -1139,24 +1149,129 @@ gmatrix("GoldClock/25 (craft): the Classic profession window API gives the same 
     GetTradeSkillNumReagents = function(i) return 2 end
     GetTradeSkillReagentInfo = function(i, j) return "Bar", 0, 1, 0 end
     GetTradeSkillReagentItemLink = function(i, j) return "|cffffffff|Hitem:" .. (j == 1 and 2840 or 3576) .. "::::::::60:::::::|h[x]|h|r" end
-  `);
-  env.run(`
     C_TradeSkillUI = nil
     Enter()
     Fire("TRADE_SKILL_SHOW")
     Pass(1)
     local P = GC.CraftPanel
     CK("panel under the Classic window", P.frame ~= nil and P.frame._parent == TradeSkillFrame, true)
-    CK("bar: profit and 3 s", P.texts[3]:find("3.0 s", 1, true) ~= nil, true)
-    CK("bar: rate shown", P.texts[2]:find("/ h", 1, true) ~= nil, true)
+    CK("bar: 3 s", P.model.ests[1].sec, 3)
+    CK("bar: per hour", P.model.ests[1].perHour, 324000)
     Slash("craft cut 10")
     CK("cut set", GC.db.craftCut, 10)
+    Slash("craft rate 0.5")
+    CK("rate set", GC.db.craftRate, 0.5)
     Slash("craft off")
     CK("off", GC.db.craft, false)
     CK("off: panel hidden", P.frame:IsShown(), false)
     Slash("craft on")
     CK("on", GC.db.craft, true)
-    CK("status is printed", Printed("CRAFT_STATUS", "x", 10, "x", "x", "x") or PRINTS[#PRINTS]:find("Classic", 1, true) ~= nil, true)
+    CK("status is printed", PRINTS[#PRINTS]:find("Classic", 1, true) ~= nil, true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what sells slowly; vendor prices for reagents", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    TSMP = { DBMarket = { [2841] = 700, [2840] = 80, [3576] = 150, [2589] = 100 }, DBRegionSaleRate = { [2841] = 0.6, [2589] = 0.1 } }
+    TSM_API = { GetCustomPriceValue = function(src, key)
+      local id = tonumber(key:match("i:(%d+)"))
+      return TSMP[src] and TSMP[src][id]
+    end }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P = GC.CraftPanel
+    local m = P.model
+    CK("two columns", #m.sources, 2)
+    CK("TSM first", m.sources[1].key, "TSM")
+    CK("Auctionator second", m.sources[2].key, "AUCTIONATOR")
+    -- TSM: 700 less 5% = 665, reagents 230, 435 a craft, 3 s
+    CK("TSM profit", m.ests[1].profit, 435)
+    CK("TSM per hour", m.ests[1].perHour, 522000)
+    CK("Auctionator per hour", m.ests[2].perHour, 324000)
+    CK("both cells filled", P.frame.rows[1].cells[2]:GetText():find("/h", 1, true) ~= nil, true)
+    -- a sale rate below 0.25 hides the recipe at TSM only: the bolts (rate 0.1) keep their Auctionator rate
+    local bolts
+    for _, e in ipairs(m.top) do if e.name == "Bolts" then bolts = e end end
+    CK("bolts hidden at TSM", bolts.rates.TSM, nil)
+    CK("bolts stay at Auctionator", bolts.rates.AUCTIONATOR, 666000)
+    CK("the bar has a TSM rate for the bronze bar", (function() for _, e in ipairs(m.top) do if e.name == "Bronze Bar" then return e.rates.TSM end end end)(), 522000)
+    -- the limit is a setting; 0 shows everything
+    Slash("craft rate 0")
+    CK("rate off", GC:CraftMinRate(), 0)
+    Pass(1)
+    P.top = nil
+    P:Render()
+    bolts = nil
+    for _, e in ipairs(P.model.top) do if e.name == "Bolts" then bolts = e end end
+    CK("bolts back at TSM", bolts.rates.TSM ~= nil, true)
+    Slash("craft rate 0.25")
+    -- a recipe whose reagent has no auction price (only the vendor's sell price): the rate carries a tilde
+    RECIPES[1008] = { name = "Silky", out = 2841, min = 1, max = 1, cast = 3000, reag = { { 4306, 1 } } }
+    C_TradeSkillUI.GetAllRecipeIDs = function() return { 1008 } end
+    local approx = GC:CraftBest(GC:CraftAPI())
+    CK("approximate flag in the list", approx[1].approx.AUCTIONATOR, true)
+    P.top = nil P.dirty = true P:Render()
+    CK("tilde in the cell", P.frame.best[1].cells[2]:GetText():sub(1, 1), "~")
+    -- the status says whether TSM has a sale rate for the selected result
+    PRINTS = {}
+    Slash("craft")
+    CK("sale rate shown", Printed("CRAFT_RATE_INFO", "Bronze Bar", "0.60"), true)
+    TSMP.DBRegionSaleRate[2841] = nil
+    PRINTS = {}
+    Slash("craft")
+    CK("no sale rate data", Printed("CRAFT_RATE_INFO", "Bronze Bar", GC:L("CRAFT_RATE_NODATA")), true)
+    -- a slow recipe selected: the TSM cell says so, no rate
+    local e = GC:CraftEstimate({ id = 1, name = "Bolts", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "TSM")
+    CK("slow at TSM", e.slow, 0.1)
+    CK("slow: no rate", e.perHour, nil)
+    -- reagents bought from a vendor cost the vendor price (Auctionator remembers the vendors)
+    VBUY = { [2840] = 30 }
+    Auctionator.API.v1.GetVendorPriceByItemID = function(_, id) return VBUY[id] end
+    e = GC:CraftEstimate({ id = 1, name = "Bar", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 2840, n = 2 }, { id = 3576, n = 1 } } }, nil, "AUCTIONATOR")
+    CK("vendor price first", e.cost, 60 + 200)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/27 (craft): the update button searches the items of the recipes with Auctionator, only at an open auction house", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    SEARCHES = {}
+    Auctionator.API.v1.MultiSearchAdvanced = function(caller, terms) SEARCHES[#SEARCHES + 1] = { caller, terms } end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P = GC.CraftPanel
+    local btn = P.frame.scan
+    local ok, why = GC:CanScan()
+    CK("closed auction house", ok, false)
+    CK("says why", why, "CRAFT_TT_SCAN_NOAH")
+    btn._s.OnClick(btn)
+    CK("nothing searched", #SEARCHES, 0)
+    CK("the hint is printed", Printed("CRAFT_TT_SCAN_NOAH"), true)
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    CK("open auction house", (GC:CanScan()), true)
+    btn._s.OnClick(btn)
+    CK("one search", #SEARCHES, 1)
+    local terms = SEARCHES[1][2]
+    CK("the selected recipe first", terms[1].searchString, "Bronze Bar")
+    CK("exact names", terms[1].isExact, true)
+    local names = {}
+    for _, t in ipairs(terms) do names[t.searchString] = true end
+    CK("a reagent", names["Copper Bar"], true)
+    CK("another recipe's product", names["Linen Cloth"], true)
+    CK("no duplicates", (function() local n = 0 for _ in pairs(names) do n = n + 1 end return n == #terms end)(), true)
+    -- shift-click: only the selected recipe (product and two reagents)
+    IsShiftKeyDown = function() return true end
+    btn._s.OnClick(btn)
+    CK("only the selected recipe", #SEARCHES[2][2], 3)
+    CK("the best list follows the new prices faster", P:TopSeconds(), 8)
+    Slash("craft scan")
+    CK("the slash command searches too", #SEARCHES, 3)
   `);
   noFails(env);
 });
