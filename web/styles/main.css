@@ -8,7 +8,9 @@
 
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  /* >= 4.5:1 on all three surfaces (6.77:1 canvas #0b0f17, 6.27:1 surface #121824, 5.62:1 elevated #192233)
+     — it carries real data: live copper previews, item sublines, the watchlist remove button. */
+  --text-muted: #8b9bb0;
 
   --gold: #f5c542;
   --gold-soft: rgba(245, 197, 66, 0.14);
@@ -33,6 +35,37 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* Dark form controls (scrollbars, date pickers, autofill) instead of light UA widgets. */
+:root {
+  color-scheme: dark;
+}
+
+/* One place for "hide this": every element that toggles `classList('hidden')` needs it, and the old
+   per-selector rules silently did nothing for new elements. */
+.hidden {
+  display: none !important;
+}
+
+/* Keyboard focus is always visible; mouse focus keeps the old gold border without a ring. */
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .btn:active {
+    transform: none;
+  }
 }
 
 body {
@@ -234,8 +267,13 @@ select {
 
 input:focus,
 select:focus {
-  outline: none;
   border-color: var(--gold);
+}
+
+/* Mouse focus keeps the plain gold border; the keyboard ring comes from :focus-visible above. */
+input:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
+  outline: none;
 }
 
 input[type="range"] {
@@ -348,11 +386,6 @@ input[type="range"] {
 .kpi-card.is-loss {
   border-color: rgba(244, 63, 94, 0.35);
   background: linear-gradient(180deg, rgba(244, 63, 94, 0.08), var(--bg-elevated));
-}
-
-.kpi-card.is-warn {
-  border-color: rgba(245, 158, 11, 0.4);
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), var(--bg-elevated));
 }
 
 .kpi-label {
@@ -479,10 +512,6 @@ input[type="range"] {
   font-size: 0.82rem;
 }
 
-.alert-banner.hidden {
-  display: none;
-}
-
 .alert-actions {
   display: flex;
   gap: 8px;
@@ -521,12 +550,40 @@ th {
 }
 
 th.sortable {
+  padding: 0;
   cursor: pointer;
   user-select: none;
 }
 
 th.sortable:hover {
   color: var(--gold);
+}
+
+/* The header cell is the click target, the button inside makes it reachable by keyboard. */
+.sort-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+  white-space: inherit;
+  cursor: pointer;
+}
+
+th.num.sortable .sort-btn {
+  justify-content: flex-end;
+}
+
+.sort-btn:focus-visible {
+  outline-offset: -2px;
 }
 
 tr:last-child td {
@@ -584,7 +641,8 @@ tr:hover td {
 
 .badge-loss {
   background: var(--rose-soft);
-  color: var(--rose);
+  /* #f43f5e on the rose-soft surface is only 3.80-4.60:1; the lighter rose holds 5.19:1 on --bg-elevated. */
+  color: #fb7185;
   border: 1px solid rgba(244, 63, 94, 0.35);
 }
 
@@ -742,10 +800,6 @@ tr:hover td {
   text-align: left;
 }
 
-.error-banner.hidden {
-  display: none;
-}
-
 .pagination-bar {
   display: flex;
   flex-wrap: wrap;
@@ -755,10 +809,6 @@ tr:hover td {
   margin-top: 12px;
   font-size: 0.8rem;
   color: var(--text-secondary);
-}
-
-.pagination-bar.hidden {
-  display: none;
 }
 
 @media (max-width: 1180px) and (min-width: 1041px) {
@@ -785,10 +835,6 @@ tr:hover td {
   border-radius: var(--radius-md);
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
   z-index: 40;
-}
-
-.vendor-dropdown.hidden {
-  display: none;
 }
 
 .vendor-option {
@@ -837,10 +883,6 @@ tr:hover td {
   border: 1px solid rgba(56, 189, 248, 0.3);
   font-size: 0.78rem;
   color: var(--text-primary);
-}
-
-.vendor-source-badge.hidden {
-  display: none;
 }
 
 .cockpit-filters {
@@ -969,7 +1011,7 @@ tr:hover td {
 }
 
 .mini-tag-stale {
-  color: var(--rose);
+  color: #fb7185;
   background: var(--rose-soft);
   border-color: rgba(244, 63, 94, 0.35);
 }

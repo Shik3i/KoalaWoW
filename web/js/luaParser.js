@@ -4,6 +4,7 @@
  * Zero eval() / new Function() usage; strict syntax validation and high-throughput scanning.
  */
 
+import { deriveClassicDepositUnitCost } from './engine.js';
 import { VENDOR_BY_ID } from './vendorDatabase.js';
 
 /**
@@ -56,18 +57,19 @@ function findLongBracketClose(src, startIdx, eqCount) {
 
 /**
  * Tokenizes a Lua SavedVariables string with strict validation.
+ * Every token carries its source offset (`at`) so parse errors can name the line; U+FEFF (a byte-order
+ * mark some editors put in front of an export) counts as whitespace.
  * @param {string} src
  */
 function tokenizeLua(src) {
   const tokens = [];
   let i = 0;
   const len = src.length;
-
   while (i < len) {
     const code = src.charCodeAt(i);
 
-    // Whitespace: space, \t, \n, \r
-    if (code === 32 || code === 9 || code === 10 || code === 13) {
+    // Whitespace: space, tab, newline, carriage return, U+FEFF byte-order mark
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 0xfeff) {
       i += 1;
       continue;
     }
@@ -101,7 +103,7 @@ function tokenizeLua(src) {
         let value = src.slice(contentStart, end);
         if (value.startsWith('\r\n')) value = value.slice(2);
         else if (value.startsWith('\n')) value = value.slice(1);
-        tokens.push({ type: 'string', value });
+        tokens.push({ type: 'string', value, at: i });
         i = end + 2 + eqCount;
         continue;
       }
@@ -118,7 +120,7 @@ function tokenizeLua(src) {
       code === 59
     ) {
       const ch = src[i];
-      tokens.push({ type: ch, value: ch });
+      tokens.push({ type: ch, value: ch, at: i });
       i += 1;
       continue;
     }
@@ -126,6 +128,7 @@ function tokenizeLua(src) {
     // Quoted strings: "..." or '...'
     if (code === 34 || code === 39) {
       const quoteCode = code;
+      const start = i;
       i += 1;
       let str = '';
       let closed = false;
@@ -154,7 +157,7 @@ function tokenizeLua(src) {
       if (!closed) {
         throw new Error('Unterminated string literal in Lua SavedVariables.');
       }
-      tokens.push({ type: 'string', value: str });
+      tokens.push({ type: 'string', value: str, at: start });
       continue;
     }
 
@@ -182,7 +185,7 @@ function tokenizeLua(src) {
       }
 
       const num = Number(src.slice(start, i));
-      tokens.push({ type: 'number', value: Number.isFinite(num) ? num : 0 });
+      tokens.push({ type: 'number', value: Number.isFinite(num) ? num : 0, at: start });
       continue;
     }
 
@@ -194,10 +197,10 @@ function tokenizeLua(src) {
         i += 1;
       }
       const word = src.slice(start, i);
-      if (word === 'true') tokens.push({ type: 'boolean', value: true });
-      else if (word === 'false') tokens.push({ type: 'boolean', value: false });
-      else if (word === 'nil') tokens.push({ type: 'nil', value: null });
-      else tokens.push({ type: 'ident', value: word });
+      if (word === 'true') tokens.push({ type: 'boolean', value: true, at: start });
+      else if (word === 'false') tokens.push({ type: 'boolean', value: false, at: start });
+      else if (word === 'nil') tokens.push({ type: 'nil', value: null, at: start });
+      else tokens.push({ type: 'ident', value: word, at: start });
       continue;
     }
 
@@ -208,14 +211,33 @@ function tokenizeLua(src) {
 }
 
 /**
- * Recursive-descent parser for Lua values/tables.
- * @param {Array} tokens
+ * 1-based line number of a character offset, used to point parse errors at the right place.
+ * @param {string} src
+ * @param {number} offset
  */
-function parseLuaTokens(tokens) {
+function lineOfOffset(src, offset) {
+  const limit = Math.min(offset, src.length);
+  let line = 1;
+  for (let i = 0; i < limit; i += 1) {
+    if (src.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+/**
+ * Recursive-descent parser for Lua values/tables.
+ * A SavedVariables export only ever contains literal assignments (`Name = { ... }`); anything else
+ * (an expression, a bare identifier as a value, a function call) is reported with its line instead of
+ * being turned into a string or dropped.
+ * @param {Array} tokens
+ * @param {string} src original text, only used to resolve line numbers in error messages
+ */
+function parseLuaTokens(tokens, src) {
   let pos = 0;
 
   const peek = () => tokens[pos];
   const consume = () => tokens[pos++];
+  const lineOf = (tok) => lineOfOffset(src, tok && Number.isFinite(tok.at) ? tok.at : 0);
 
   function parseValue() {
     const tok = peek();
@@ -233,11 +255,15 @@ function parseLuaTokens(tokens) {
     }
 
     if (tok.type === 'ident') {
-      consume();
-      return tok.value;
+      throw new Error(
+        `Expressions are not supported in a SavedVariables export (line ${lineOf(tok)}): ` +
+          `expected a literal value but found "${tok.value}".`,
+      );
     }
 
-    throw new Error(`Unexpected token "${tok.value}" while parsing Lua table.`);
+    throw new Error(
+      `Unexpected token "${tok.value}" on line ${lineOf(tok)} while parsing a Lua table.`,
+    );
   }
 
   function parseTable() {
@@ -317,29 +343,92 @@ function parseLuaTokens(tokens) {
       consume(); // '='
       setOwn(globals, varName, parseValue());
     } else {
-      throw new Error(`Unexpected top-level token "${tok.value}" in Lua SavedVariables.`);
+      throw new Error(
+        `Unexpected top-level token "${tok.value}" on line ${lineOf(tok)}: expressions are not ` +
+          'supported in a SavedVariables export (expected "ForeverAHProfitDB = { ... }").',
+      );
     }
   }
 
   return globals;
 }
 
+const ITEM_ID_KEY = /^[1-9]\d*$/;
+
+/**
+ * True when the parser produced a Lua array, i.e. the table was written positionally
+ * (`{ { itemID = 100 }, { itemID = 200 } }`) instead of keyed by itemID (`{ [100] = { ... } }`).
+ * Only `parseTable`'s own array return counts: a keyed table `[1]..[n]` also has consecutive integer
+ * keys but still names each item by its key, so it must not be mistaken for an array.
+ * @param {object} table
+ */
+function isArrayShapedTable(table) {
+  return Array.isArray(table);
+}
+
+/**
+ * Turns an `items` / `vendorBuy` table into `[itemID] -> record` pairs.
+ * The addon writes these tables keyed by itemID; an array-shaped table is read record by record
+ * using `entry.itemID` (or `entry.id`). Keys that cannot be an item ID are collected in `skippedKeys`
+ * instead of being dropped without a trace.
+ *
+ * @param {object} table parsed Lua table
+ * @param {{ label: string, requireRecordId: boolean }} options
+ *   `requireRecordId` makes a record without an item ID an error (the items table is useless silently)
+ * @returns {{ records: Array<{ idStr: string, entry: object }>, skippedKeys: string[] }}
+ */
+function collectItemRecords(table, { label, requireRecordId }) {
+  const records = [];
+  const skippedKeys = [];
+  if (!table || typeof table !== 'object') return { records, skippedKeys };
+
+  const arrayShaped = isArrayShapedTable(table);
+  for (const key of Object.keys(table)) {
+    const entry = table[key];
+    if (!arrayShaped) {
+      if (!ITEM_ID_KEY.test(key)) {
+        skippedKeys.push(key);
+        continue;
+      }
+      records.push({ idStr: key, entry });
+      continue;
+    }
+
+    const rawId = entry && typeof entry === 'object' ? (entry.itemID ?? entry.id) : undefined;
+    const recordId = Number(rawId);
+    if (!Number.isFinite(recordId) || recordId <= 0) {
+      if (requireRecordId) {
+        throw new Error(
+          `The ${label} table is array-shaped, but record #${key} has no numeric "itemID"/"id" field. ` +
+            'Export the table keyed by itemID or give every record an itemID.',
+        );
+      }
+      skippedKeys.push(key);
+      continue;
+    }
+    records.push({ idStr: String(Math.trunc(recordId)), entry });
+  }
+  return { records, skippedKeys };
+}
+
 /**
  * Parses ForeverAHProfit.lua SavedVariables content and returns normalized items + metadata.
  * @param {string} luaText
- * @returns {{ meta: object, config: object, items: Array<object> }}
+ * @returns {{ meta: object, config: object, items: Array<object>, skippedKeys: string[] }}
  */
 export function parseSavedVariablesLua(luaText) {
   if (typeof luaText !== 'string' || !luaText.trim()) {
     throw new Error('SavedVariables input is empty.');
   }
 
-  const tokens = tokenizeLua(luaText);
+  // A UTF-8 BOM in front of the file is not part of the Lua text; the tokenizer also skips later ones.
+  const source = luaText.charCodeAt(0) === 0xfeff ? luaText.slice(1) : luaText;
+  const tokens = tokenizeLua(source);
   if (tokens.length === 0) {
     throw new Error('SavedVariables file contains only comments or whitespace.');
   }
 
-  const parsedGlobals = parseLuaTokens(tokens);
+  const parsedGlobals = parseLuaTokens(tokens, source);
   const db = parsedGlobals.ForeverAHProfitDB || parsedGlobals;
 
   if (
@@ -351,8 +440,18 @@ export function parseSavedVariablesLua(luaText) {
     throw new Error('Could not locate valid ForeverAHProfitDB items or vendorBuy tables.');
   }
 
-  const rawItems = db.items && typeof db.items === 'object' ? db.items : {};
-  const rawVendors = db.vendorBuy && typeof db.vendorBuy === 'object' ? db.vendorBuy : {};
+  const itemSource = collectItemRecords(db.items, { label: 'items', requireRecordId: true });
+  const vendorSource = collectItemRecords(db.vendorBuy, { label: 'vendorBuy', requireRecordId: false });
+  const skipped = new Set([...itemSource.skippedKeys, ...vendorSource.skippedKeys]);
+
+  const ahById = new Map();
+  for (const { idStr, entry } of itemSource.records) {
+    ahById.set(idStr, entry && typeof entry === 'object' ? entry : {});
+  }
+  const vendorById = new Map();
+  for (const { idStr, entry } of vendorSource.records) {
+    vendorById.set(idStr, entry && typeof entry === 'object' ? entry : {});
+  }
 
   const seenIds = new Set();
   const items = [];
@@ -362,10 +461,13 @@ export function parseSavedVariablesLua(luaText) {
     seenIds.add(idStr);
 
     const itemID = Number(idStr);
-    if (!Number.isFinite(itemID) || itemID <= 0) return;
+    if (!Number.isFinite(itemID) || itemID <= 0) {
+      skipped.add(idStr);
+      return;
+    }
 
-    const ahEntry = rawItems[idStr] || {};
-    const vendorEntry = rawVendors[idStr] || {};
+    const ahEntry = ahById.get(idStr) || {};
+    const vendorEntry = vendorById.get(idStr) || {};
     const builtin = VENDOR_BY_ID[itemID] || {};
 
     const minBuyout = Math.max(0, Math.round(Number(ahEntry.minBuyout) || 0));
@@ -393,7 +495,7 @@ export function parseSavedVariablesLua(luaText) {
           ahEntry.depositUnit ??
             vendorEntry.depositUnit ??
             builtin.depositUnitCost ??
-            Math.max(15, Math.floor(vendorSell * 0.15)),
+            deriveClassicDepositUnitCost(vendorSell),
         ) || 0,
       ),
     );
@@ -420,13 +522,14 @@ export function parseSavedVariablesLua(luaText) {
     });
   };
 
-  for (const idStr of Object.keys(rawItems)) pushNormalizedItem(idStr);
-  for (const idStr of Object.keys(rawVendors)) pushNormalizedItem(idStr);
+  for (const { idStr } of itemSource.records) pushNormalizedItem(idStr);
+  for (const { idStr } of vendorSource.records) pushNormalizedItem(idStr);
 
   return {
     meta: db.meta || {},
     config: db.config || {},
     items,
+    skippedKeys: [...skipped],
   };
 }
 

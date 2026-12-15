@@ -8,10 +8,15 @@ import { MAX_COPPER, toSafeInt } from './currency.js';
 import { VENDOR_BY_ID } from './vendorDatabase.js';
 
 export const MAX_QUANTITY = 1_000_000;
+export const MAX_ROI_PCT = 10_000;
+export const MAX_RISK_PERIODS = 10;
+export const MAX_DURATION_MULTIPLIER = 4;
 
 /**
  * Derives Classic/Forever 12h base unit deposit cost from an item's NPC vendor sell price (15%).
  * Scales by durationMultiplier (1x / 2x / 4x for 12h / 24h / 48h) with per-slot min floor applied in split.
+ * The addon's Calculator:DeriveClassicDepositUnit uses the same floor of 1 copper; web/js/luaParser.js
+ * imports this function so the export and the simulator never disagree.
  * @param {number} vendorSellCopper
  * @returns {number}
  */
@@ -21,50 +26,67 @@ export function deriveClassicDepositUnitCost(vendorSellCopper) {
 }
 
 /**
+ * Classifies a scan timestamp without building any display strings (hot path for 15k+ items).
+ * `evaluateScanAge` and `analyzeMarketDatabase` both use this one classification.
+ * @param {number} lastSeenTimestamp
+ * @param {number} [nowEpochSec]
+ * @returns {{ status: 'UNKNOWN'|'FRESH'|'AGING'|'STALE', ageSeconds: number|null, isStale: boolean }}
+ */
+export function classifyScanAge(lastSeenTimestamp, nowEpochSec = Math.floor(Date.now() / 1000)) {
+  const ts = Math.trunc(Number(lastSeenTimestamp) || 0);
+  if (ts <= 0) {
+    return { status: 'UNKNOWN', ageSeconds: null, isStale: false };
+  }
+  const now = Math.trunc(Number(nowEpochSec) || Math.floor(Date.now() / 1000));
+  const ageSeconds = Math.max(0, now - ts);
+  if (ageSeconds < 1800) return { status: 'FRESH', ageSeconds, isStale: false };
+  if (ageSeconds <= 7200) return { status: 'AGING', ageSeconds, isStale: false };
+  return { status: 'STALE', ageSeconds, isStale: true };
+}
+
+/**
  * Evaluates how stale an AH market scan snapshot is relative to current Unix epoch seconds.
  * @param {number} lastSeenTimestamp
  * @param {number} [nowEpochSec]
  */
 export function evaluateScanAge(lastSeenTimestamp, nowEpochSec = Math.floor(Date.now() / 1000)) {
-  const ts = Math.trunc(Number(lastSeenTimestamp) || 0);
-  if (ts <= 0) {
+  const { status, ageSeconds, isStale } = classifyScanAge(lastSeenTimestamp, nowEpochSec);
+  if (status === 'UNKNOWN') {
     return {
-      status: 'UNKNOWN',
+      status,
       badge: '⚪ Unscanned',
       label: 'No Timestamp',
-      ageSeconds: null,
-      isStale: false,
+      ageSeconds,
+      isStale,
     };
   }
-  const now = Math.trunc(Number(nowEpochSec) || Math.floor(Date.now() / 1000));
-  const ageSeconds = Math.max(0, now - ts);
-  if (ageSeconds < 1800) {
+  if (status === 'FRESH') {
     const mins = Math.max(1, Math.floor(ageSeconds / 60));
     return {
-      status: 'FRESH',
+      status,
       badge: `🟢 Fresh (${mins}m)`,
       label: 'Fresh (<30m)',
       ageSeconds,
-      isStale: false,
+      isStale,
     };
   }
-  if (ageSeconds <= 7200) {
+  if (status === 'AGING') {
     const mins = Math.floor(ageSeconds / 60);
     return {
-      status: 'AGING',
+      status,
       badge: `🟡 Aging (${mins}m)`,
       label: 'Aging (30m–2h)',
       ageSeconds,
-      isStale: false,
+      isStale,
     };
   }
   const hours = Math.max(2, Math.floor(ageSeconds / 3600));
   return {
-    status: 'STALE',
+    status,
     badge: `🔴 Stale (${hours}h+)`,
     label: 'Stale (>2h — Verify Live!)',
     ageSeconds,
-    isStale: true,
+    isStale,
   };
 }
 
@@ -271,13 +293,13 @@ export function calculateBatchSimulation(params, options = {}) {
     max: MAX_COPPER,
     fallback: 100,
   });
-  const durationMultiplier = [1, 2, 4].includes(Number(params.durationMultiplier))
+  const durationMultiplier = [1, 2, MAX_DURATION_MULTIPLIER].includes(Number(params.durationMultiplier))
     ? Number(params.durationMultiplier)
     : 1;
-  const riskPeriods = toSafeInt(params.riskPeriods, { min: 0, max: 10, fallback: 0 });
+  const riskPeriods = toSafeInt(params.riskPeriods, { min: 0, max: MAX_RISK_PERIODS, fallback: 0 });
   const targetRoiRaw = Number(params.targetRoiPct ?? 25);
   const targetRoiPct = Number.isFinite(targetRoiRaw)
-    ? Math.min(10000, Math.max(0, targetRoiRaw))
+    ? Math.min(MAX_ROI_PCT, Math.max(0, targetRoiRaw))
     : 25;
 
   const effectiveUnitCost = calculateEffectiveUnitCost(baseCost, repDiscountPct);
@@ -450,7 +472,7 @@ export function analyzeMarketDatabase(items, options = {}) {
     max: MAX_COPPER,
     fallback: 100,
   });
-  const durationMultiplier = [1, 2, 4].includes(Number(options.durationMultiplier))
+  const durationMultiplier = [1, 2, MAX_DURATION_MULTIPLIER].includes(Number(options.durationMultiplier))
     ? Number(options.durationMultiplier)
     : 1;
   const nowEpochSec = Math.trunc(Number(options.nowEpochSec) || Math.floor(Date.now() / 1000));
@@ -464,10 +486,12 @@ export function analyzeMarketDatabase(items, options = {}) {
     const maxStackSize = Math.max(1, rawItem.maxStackSize || (builtin ? builtin.maxStackSize : 1));
     const depositUnitCost =
       depositMode === 'classic_formula'
-        ? Math.max(1, Math.floor((vendorSell * 15) / 100))
+        ? deriveClassicDepositUnitCost(vendorSell)
         : rawItem.depositUnitCost > 0
           ? rawItem.depositUnitCost
-          : (builtin ? builtin.depositUnitCost : Math.max(1, Math.floor((vendorSell * 15) / 100)));
+          : builtin
+            ? builtin.depositUnitCost
+            : deriveClassicDepositUnitCost(vendorSell);
     const vendors = rawItem.vendors || (builtin ? builtin.vendors : '');
     const nameDE = rawItem.nameDE || (builtin ? builtin.nameDE : '');
     const category = rawItem.category || (builtin ? builtin.category : '');
@@ -497,10 +521,15 @@ export function analyzeMarketDatabase(items, options = {}) {
       : Math.max(0, Math.trunc(Number(baseAcquisitionCost) || 0));
 
     const totalMaterialCost = stackSize * effectiveCost;
-    const stackDeposit = Math.max(
-      minAuctionDeposit,
-      stackSize * Math.max(0, Math.trunc(Number(depositUnitCost) || 0)) * durationMultiplier,
-    );
+    // A deposit is only payable for a stack that can actually be posted: an item without AH price data
+    // is never listed, so charging it the min-slot floor would invent a loss that cannot happen.
+    const depositApplicable = hasAHPrice;
+    const stackDeposit = depositApplicable
+      ? Math.max(
+          minAuctionDeposit,
+          stackSize * Math.max(0, Math.trunc(Number(depositUnitCost) || 0)) * durationMultiplier,
+        )
+      : 0;
     const grossRevenue = stackSize * item.minBuyout;
     const ahCut = roundPctCopper(grossRevenue, ahCutPct);
     const netPayout0 = grossRevenue - ahCut;
@@ -512,8 +541,9 @@ export function analyzeMarketDatabase(items, options = {}) {
     const roiLabel0 = formatRoiLabel(stackNetProfit0, totalMaterialCost, roiPct0);
 
     const requiredNet1 = totalMaterialCost + stackDeposit;
+    // Without a payable deposit there is no 1x-risk break-even to show; the UI prints "—" for it.
     let unitBreakEven1 = 0;
-    if (requiredNet1 > 0) {
+    if (depositApplicable && requiredNet1 > 0) {
       unitBreakEven1 = Math.ceil((requiredNet1 * 100) / (stackSize * keepPct));
       for (let k = 0; k < 6; k += 1) {
         const g = stackSize * unitBreakEven1;
@@ -528,21 +558,8 @@ export function analyzeMarketDatabase(items, options = {}) {
     const unitNetProfit0 = Math.round(stackNetProfit0 / stackSize);
     const unitNetProfit1 = Math.round(stackNetProfit1 / stackSize);
 
-    // Inline staleness & bait/liquidity checks (fast path for 15k+ items)
-    const ts = Math.trunc(Number(rawItem.lastSeenTimestamp) || 0);
-    let scanAgeStatus = 'UNKNOWN';
-    let scanAgeSeconds = null;
-    let isStale = false;
-    if (ts > 0) {
-      const age = Math.max(0, nowEpochSec - ts);
-      scanAgeSeconds = age;
-      if (age < 1800) scanAgeStatus = 'FRESH';
-      else if (age <= 7200) scanAgeStatus = 'AGING';
-      else {
-        scanAgeStatus = 'STALE';
-        isStale = true;
-      }
-    }
+    // Scan staleness & bait/liquidity checks (fast path for 15k+ items, no display strings built)
+    const scanAge = classifyScanAge(rawItem.lastSeenTimestamp, nowEpochSec);
 
     const numListings = Math.trunc(Number(rawItem.numListings) || 0);
     const secondMinBuyout = Math.trunc(Number(rawItem.secondMinBuyout) || 0);
@@ -585,9 +602,10 @@ export function analyzeMarketDatabase(items, options = {}) {
       roiLabel0,
       unitBreakEven1,
       recoveryRatio: stackNetProfit0 > 0 ? stackDeposit / stackNetProfit0 : Infinity,
-      scanAgeStatus,
-      scanAgeSeconds,
-      isStale,
+      depositApplicable,
+      scanAgeStatus: scanAge.status,
+      scanAgeSeconds: scanAge.ageSeconds,
+      isStale: scanAge.isStale,
       isLowLiquidity,
       isBaitPrice,
       baitDiscountPct,

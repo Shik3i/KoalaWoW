@@ -67,11 +67,11 @@
 
           <div class="field">
             <label for="baseCostInput">
-              <span data-i18n="baseCostLabel">Base Cost (c)</span>
+              <span id="baseCostLabelText" data-i18n="baseCostLabel">Base Cost (c)</span>
               <span id="baseCostPreview" class="field-hint"></span>
             </label>
-            <input id="baseCostInput" type="number" min="0" step="1" value="100" />
-            <div class="gsc-row" aria-label="Base Cost Gold Silver Copper">
+            <input id="baseCostInput" type="number" min="0" max="9999999999" step="1" value="100" />
+            <div class="gsc-row" role="group" aria-labelledby="baseCostLabelText">
               <div class="gsc-cell"><input id="baseCostG" type="number" min="0" max="999999" value="0" aria-label="Base Cost Gold" /><span class="gsc-suffix gsc-g">g</span></div>
               <div class="gsc-cell"><input id="baseCostS" type="number" min="0" max="99" value="1" aria-label="Base Cost Silver" /><span class="gsc-suffix gsc-s">s</span></div>
               <div class="gsc-cell"><input id="baseCostC" type="number" min="0" max="99" value="0" aria-label="Base Cost Copper" /><span class="gsc-suffix gsc-c">c</span></div>
@@ -80,11 +80,11 @@
 
           <div class="field">
             <label for="unitBuyoutInput">
-              <span data-i18n="unitBuyoutLabel">AH Unit Buyout (c)</span>
+              <span id="unitBuyoutLabelText" data-i18n="unitBuyoutLabel">AH Unit Buyout (c)</span>
               <span id="unitBuyoutPreview" class="field-hint"></span>
             </label>
-            <input id="unitBuyoutInput" type="number" min="0" step="1" value="110" />
-            <div class="gsc-row" aria-label="Buyout Gold Silver Copper">
+            <input id="unitBuyoutInput" type="number" min="0" max="9999999999" step="1" value="110" />
+            <div class="gsc-row" role="group" aria-labelledby="unitBuyoutLabelText">
               <div class="gsc-cell"><input id="buyoutG" type="number" min="0" max="999999" value="0" aria-label="Buyout Gold" /><span class="gsc-suffix gsc-g">g</span></div>
               <div class="gsc-cell"><input id="buyoutS" type="number" min="0" max="99" value="1" aria-label="Buyout Silver" /><span class="gsc-suffix gsc-s">s</span></div>
               <div class="gsc-cell"><input id="buyoutC" type="number" min="0" max="99" value="10" aria-label="Buyout Copper" /><span class="gsc-suffix gsc-c">c</span></div>
@@ -93,10 +93,10 @@
 
           <div class="field field-full">
             <label>
-              <span data-i18n="repDiscountLabel">Faction Reputation Discount</span>
+              <span id="repDiscountLabelText" data-i18n="repDiscountLabel">Faction Reputation Discount</span>
               <span id="effectiveCostPreview" class="field-hint"></span>
             </label>
-            <div class="segmented" id="repDiscountGroup" role="group" aria-label="Reputation Discount">
+            <div class="segmented" id="repDiscountGroup" role="group" aria-labelledby="repDiscountLabelText" aria-describedby="effectiveCostPreview">
               <button type="button" class="seg-btn" data-rep="0" data-i18n="rep0">0% Neutral</button>
               <button type="button" class="seg-btn active" data-rep="10" data-i18n="rep10">10% Honored</button>
               <button type="button" class="seg-btn" data-rep="15" data-i18n="rep15">15% Revered</button>
@@ -106,25 +106,25 @@
 
           <div class="field">
             <label for="totalQtyInput" data-i18n="totalQtyLabel">Total Quantity</label>
-            <input id="totalQtyInput" type="number" min="1" step="1" value="62" />
+            <input id="totalQtyInput" type="number" min="1" max="1000000" step="1" value="62" />
           </div>
 
           <div class="field">
             <label for="maxStackInput" data-i18n="maxStackLabel">Max Stack Size</label>
-            <input id="maxStackInput" type="number" min="1" step="1" value="10" />
+            <input id="maxStackInput" type="number" min="1" max="1000000" step="1" value="10" />
           </div>
 
           <div class="field">
             <label for="postingSizeInput" data-i18n="targetStackLabel">Target Stack Size</label>
-            <input id="postingSizeInput" type="number" min="1" step="1" value="10" />
+            <input id="postingSizeInput" type="number" min="1" max="1000000" step="1" value="10" />
           </div>
 
           <div class="field field-full">
             <label>
-              <span data-i18n="depositModeLabel">Deposit Calculation Mode</span>
+              <span id="depositModeLabelText" data-i18n="depositModeLabel">Deposit Calculation Mode</span>
               <span id="depositModePreview" class="field-hint"></span>
             </label>
-            <div class="segmented" id="depositModeGroup" role="group" aria-label="Deposit Calculation Mode">
+            <div class="segmented" id="depositModeGroup" role="group" aria-labelledby="depositModeLabelText" aria-describedby="depositModePreview">
               <button type="button" class="seg-btn active" data-mode="manual" data-i18n="depModeManual">Manual / Server Rule</button>
               <button type="button" class="seg-btn" data-mode="classic_formula" data-i18n="depModeClassic">Classic Formula (15% VendorSell)</button>
             </div>
@@ -135,7 +135,7 @@
               <span data-i18n="vendorSellLabel">Vendor Sell (c)</span>
               <span id="vendorSellPreview" class="field-hint"></span>
             </label>
-            <input id="vendorSellInput" type="number" min="0" step="1" value="25" />
+            <input id="vendorSellInput" type="number" min="0" max="9999999999" step="1" value="25" />
           </div>
 
           <div class="field">
@@ -143,7 +143,7 @@
               <span data-i18n="depositUnitLabel">Deposit / Unit (c)</span>
               <span id="depositUnitPreview" class="field-hint"></span>
             </label>
-            <input id="depositUnitInput" type="number" min="0" step="1" value="50" />
+            <input id="depositUnitInput" type="number" min="0" max="9999999999" step="1" value="50" />
           </div>
 
           <div class="field">
@@ -151,25 +151,29 @@
               <span data-i18n="minDepositLabel">Min Slot Deposit (c)</span>
               <span id="minDepositPreview" class="field-hint"></span>
             </label>
-            <input id="minDepositInput" type="number" min="0" step="1" value="100" />
+            <input id="minDepositInput" type="number" min="0" max="9999999999" step="1" value="100" />
           </div>
 
           <div class="field">
             <label for="targetRoiInput" data-i18n="targetRoiLabelInput">Target ROI (%)</label>
-            <input id="targetRoiInput" type="number" min="0" max="5000" step="1" value="25" />
+            <input id="targetRoiInput" type="number" min="0" max="10000" step="1" value="25" />
           </div>
 
           <div class="field">
-            <label data-i18n="ahCutLabel">Auction House Cut</label>
-            <div class="segmented" id="ahCutGroup" role="group" aria-label="AH Cut">
+            <label>
+              <span id="ahCutLabelText" data-i18n="ahCutLabel">Auction House Cut</span>
+            </label>
+            <div class="segmented" id="ahCutGroup" role="group" aria-labelledby="ahCutLabelText">
               <button type="button" class="seg-btn active" data-cut="5" data-i18n="ahCut5">5% Faction</button>
               <button type="button" class="seg-btn" data-cut="15" data-i18n="ahCut15">15% Neutral</button>
             </div>
           </div>
 
           <div class="field">
-            <label data-i18n="durationLabel">Duration Multiplier</label>
-            <div class="segmented" id="durationGroup" role="group" aria-label="Duration">
+            <label>
+              <span id="durationLabelText" data-i18n="durationLabel">Duration Multiplier</span>
+            </label>
+            <div class="segmented" id="durationGroup" role="group" aria-labelledby="durationLabelText">
               <button type="button" class="seg-btn active" data-dur="1" data-i18n="dur1">12h (1x)</button>
               <button type="button" class="seg-btn" data-dur="2" data-i18n="dur2">24h (2x)</button>
               <button type="button" class="seg-btn" data-dur="4" data-i18n="dur4">48h (4x)</button>
@@ -202,7 +206,7 @@
         </div>
 
         <!-- Capital & Profit KPIs -->
-        <div class="kpi-grid">
+        <div class="kpi-grid" aria-live="polite">
           <div class="kpi-card">
             <div class="kpi-label" data-i18n="kpiCapitalTitle">Capital Breakdown</div>
             <div class="kpi-value" id="kpiLockedCapital"></div>
@@ -310,13 +314,13 @@
         <div id="dbMetaBadge" class="pill" data-i18n="noDbLoaded">No SavedVariables loaded</div>
       </div>
 
-      <div id="luaDropzone" class="dropzone" tabindex="0">
-        <div>
+      <div id="luaDropzone" class="dropzone" tabindex="0" aria-describedby="luaDropzoneHint">
+        <div id="luaDropzoneHint">
           <strong data-i18n="dropTitle">Drop</strong> <code>ForeverAHProfit.lua</code> <span data-i18n="dropFrom">here from</span>
           <code>WTF/Account/&lt;ACCOUNT&gt;/SavedVariables/ForeverAHProfit.lua</code>
         </div>
         <div class="dropzone-actions">
-          <label class="btn" for="luaFileInput" data-i18n="chooseFileBtn">Choose ForeverAHProfit.lua</label>
+          <button type="button" class="btn" id="chooseFileBtn" data-i18n="chooseFileBtn">Choose ForeverAHProfit.lua</button>
           <input id="luaFileInput" type="file" accept=".lua,.txt" hidden />
           <button type="button" class="btn btn-primary" id="loadDemoDataBtn" data-i18n="loadDemoBtn">
             Load Realistic WoW: Forever Demo Data
@@ -366,13 +370,13 @@
         <table>
           <thead>
             <tr>
-              <th class="sortable" data-sort="name" data-i18n="thItem">Item</th>
-              <th class="num sortable" data-sort="effectiveVendorBuy" data-i18n="thCostBuy">Cost / Vendor Buy</th>
-              <th class="num sortable" data-sort="vendorSell" data-i18n="thVendorSell">Vendor Sell</th>
-              <th class="num sortable" data-sort="minBuyout" data-i18n="thAhMin">AH Min Buyout</th>
-              <th class="num sortable" data-sort="unitNetProfit0" data-i18n="thNetProfitUnit">Net Profit / Unit</th>
-              <th class="num sortable" data-sort="roiPct0" data-i18n="thRoi0x">ROI % (0x)</th>
-              <th class="num sortable" data-sort="unitBreakEven1" data-i18n="thBe1x">1x-Risk Break-Even</th>
+              <th class="sortable" data-sort="name" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thItem">Item</span></button></th>
+              <th class="num sortable" data-sort="effectiveVendorBuy" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thCostBuy">Cost / Vendor Buy</span></button></th>
+              <th class="num sortable" data-sort="vendorSell" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thVendorSell">Vendor Sell</span></button></th>
+              <th class="num sortable" data-sort="minBuyout" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thAhMin">AH Min Buyout</span></button></th>
+              <th class="num sortable" data-sort="unitNetProfit0" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thNetProfitUnit">Net Profit / Unit</span></button></th>
+              <th class="num sortable" data-sort="roiPct0" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thRoi0x">ROI % (0x)</span></button></th>
+              <th class="num sortable" data-sort="unitBreakEven1" aria-sort="none"><button type="button" class="sort-btn"><span data-i18n="thBe1x">1x-Risk Break-Even</span></button></th>
               <th data-i18n="thVerdict">Verdict</th>
               <th data-i18n="thAction">Action</th>
             </tr>

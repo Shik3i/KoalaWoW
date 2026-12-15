@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticServer } from '../server.mjs';
@@ -234,6 +235,64 @@ test('web static server serves index.html and ES modules with 200 OK', async () 
 
     const resCss = await fetch(`${baseUrl}/styles/main.css`);
     assert.equal(resCss.status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('web static server refuses traversal, dotfiles and sibling directories', async () => {
+  const server = createStaticServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  const httpGet = (rawPath) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () =>
+          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }),
+        );
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  try {
+    const root = await httpGet('/');
+    assert.equal(root.status, 200);
+    assert.match(root.body, /WoW: Forever/);
+    assert.equal(root.headers['x-content-type-options'], 'nosniff');
+    assert.equal(root.headers['referrer-policy'], 'no-referrer');
+    assert.equal(root.headers['cache-control'], 'no-cache');
+
+    // Every escape attempt: plain, backslash, percent-encoded and mixed-separator forms.
+    for (const attack of [
+      '/../README.md',
+      '/../../package.json',
+      '/..\\..\\README.md',
+      '/%2e%2e/README.md',
+      '/..%2fREADME.md',
+      '/js/%2e%2e/%2e%2e/addon/ForeverAHProfit/Calculator.lua',
+      '/..%5C..%5Caddon%5CForeverAHProfit%5CCalculator.lua',
+      '/..%2F..%2Fweb%2Fweb-tests%2Fparser.test.mjs',
+    ]) {
+      const res = await httpGet(attack);
+      assert.equal(res.status, 403, `${attack} must be refused, got ${res.status}`);
+      assert.equal(res.body, 'Forbidden');
+      assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    }
+
+    // Dotfiles and dot-directories are not part of the served tree, existing or not.
+    for (const dotPath of ['/.hidden', '/.git/config', '/js/.env']) {
+      const res = await httpGet(dotPath);
+      assert.equal(res.status, 403, `${dotPath} must be refused, got ${res.status}`);
+    }
+
+    // Modules and styles are still served normally.
+    const moduleRes = await httpGet('/js/engine.js');
+    assert.equal(moduleRes.status, 200);
+    assert.equal(moduleRes.headers['content-type'], 'application/javascript; charset=utf-8');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

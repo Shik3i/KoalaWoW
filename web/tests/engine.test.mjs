@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatCopperText, gscToCopper } from '../js/currency.js';
 import {
+  analyzeMarketDatabase,
   calculateBatchSimulation,
   calculateEffectiveUnitCost,
   calculateStackSplit,
@@ -85,4 +86,28 @@ test('61x Rune of Teleportation triggers single-remainder minimum deposit floor 
   assert.equal(split.hitsRemainderMinFloor, true);
   assert.equal(split.singleRemainderAlert, true);
   assert.equal(split.recommendedFullStackQty, 60);
+});
+
+test('the min-slot deposit floor only applies when an auction can actually be posted', () => {
+  const analyzed = analyzeMarketDatabase(
+    [
+      { itemID: 40001, name: 'Unpriced Herb', minBuyout: 0, vendorBuy: 100, vendorSell: 25, maxStackSize: 20 },
+      { itemID: 40002, name: 'Priced Herb', minBuyout: 200, vendorBuy: 100, vendorSell: 25, maxStackSize: 20 },
+    ],
+    { repDiscountPct: 10, ahCutPct: 5, minAuctionDeposit: 5000, durationMultiplier: 1, nowEpochSec: 1_800_000_000 },
+  );
+  const [unpriced, priced] = analyzed;
+
+  // No AH price -> nothing is listed -> no deposit is payable, so no invented loss and no 1x column.
+  assert.equal(unpriced.verdict, 'NO AH DATA');
+  assert.equal(unpriced.depositApplicable, false);
+  assert.equal(unpriced.stackDeposit, 0);
+  assert.equal(unpriced.unitBreakEven1, 0);
+  assert.equal(unpriced.stackNetProfit1, unpriced.stackNetProfit0);
+
+  // With a price the same floor is charged and drives the deposit-risk verdict as before.
+  assert.equal(priced.depositApplicable, true);
+  assert.equal(priced.stackDeposit, 5000);
+  assert.ok(priced.unitBreakEven1 > 0);
+  assert.equal(priced.verdict, 'HIGH DEPOSIT RISK');
 });

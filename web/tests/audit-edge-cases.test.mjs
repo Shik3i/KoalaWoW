@@ -10,6 +10,7 @@ import {
   computePerStackPayout,
   roundPctCopper,
 } from '../js/engine.js';
+import { buildCsvText, escapeCsvCell } from '../js/csvExport.js';
 import { parseSavedVariablesLua } from '../js/luaParser.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -211,4 +212,39 @@ test('static Lua audit confirms mid-scan abort, async item cache, extendedCost g
   assert.match(tooltip, /__fahRenderedKey/);
   assert.match(tooltip, /OnTooltipCleared/);
   assert.match(tooltip, /dbVersion/);
+});
+
+test('CSV export neutralises spreadsheet formulas and keeps umlauts readable', () => {
+  const csv = buildCsvText(
+    ['itemID', 'name'],
+    [
+      [1, '=HYPERLINK("http://example.com","click")'],
+      [2, "=cmd|'/c calc'!A0"],
+      [3, '+1 49'],
+      [4, '@SUM(A1:A2)'],
+      [5, '-2 Rune'],
+      [6, 'Rune of Teleportation'],
+      [7, '\tTab start'],
+      [8, '\rCarriage start'],
+      [9, 'Elixier der Großtat'],
+    ],
+  );
+
+  const lines = csv.split('\r\n');
+  assert.ok(csv.startsWith('\uFEFF'), 'CSV must start with a UTF-8 BOM');
+  assert.equal(lines.length, 10);
+  assert.equal(lines[0], '\uFEFF"itemID","name"');
+  // A leading "=", "+", "-", "@", tab or CR is escaped with an apostrophe so Excel never runs it.
+  assert.equal(lines[1], '"1","\'=HYPERLINK(""http://example.com"",""click"")"');
+  assert.equal(lines[2], '"2","\'=cmd|\'/c calc\'!A0"');
+  assert.equal(lines[3], '"3","\'+1 49"');
+  assert.equal(lines[4], '"4","\'@SUM(A1:A2)"');
+  assert.equal(lines[5], '"5","\'-2 Rune"');
+  assert.equal(lines[6], '"6","Rune of Teleportation"');
+  assert.equal(lines[7], '"7","\'\tTab start"');
+  assert.equal(lines[8], '"8","\'\rCarriage start"');
+  assert.equal(lines[9], '"9","Elixier der Großtat"');
+
+  assert.equal(escapeCsvCell(null), '""');
+  assert.equal(escapeCsvCell(0), '"0"');
 });

@@ -1,5 +1,9 @@
-import { formatCopperHTML, formatCopperText, gscToCopper, splitCopper } from './currency.js';
+import { MAX_COPPER, formatCopperHTML, formatCopperText, gscToCopper, splitCopper, toSafeInt } from './currency.js';
+import { buildCsvText } from './csvExport.js';
 import {
+  MAX_QUANTITY,
+  MAX_RISK_PERIODS,
+  MAX_ROI_PCT,
   analyzeMarketDatabase,
   calculateBatchSimulation,
   calculateEffectiveUnitCost,
@@ -22,6 +26,26 @@ import {
 const STORAGE_KEY = 'forever_ah_profit_state_v1';
 const WATCHLIST_STORAGE_KEY = 'forever_ah_profit_watchlist_v1';
 const PAGE_SIZE = 100;
+
+/** Largest SavedVariables export the cockpit accepts; a full AH scan export stays far below this. */
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+
+/** Whitelists and bounds the engine enforces; the input layer clamps to the same numbers. */
+const REP_DISCOUNT_VALUES = [0, 10, 15, 20];
+const AH_CUT_VALUES = [5, 15];
+const DURATION_VALUES = [1, 2, 4];
+const DEPOSIT_MODES = ['manual', 'classic_formula'];
+/** The risk slider covers 0x-5x expirations, so that is the range the UI accepts. */
+const RISK_PERIODS_MAX = 5;
+const PRESET_IDS = new Set(SIMULATOR_PRESETS.map((preset) => preset.id));
+
+/** Scrolls up to the simulator; users who ask for reduced motion get an instant jump instead. */
+function scrollToTop() {
+  const reduceMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+}
 
 function escapeHTML(str) {
   return String(str)
@@ -110,6 +134,7 @@ const els = {
   dbMetaBadge: document.getElementById('dbMetaBadge'),
   luaDropzone: document.getElementById('luaDropzone'),
   luaFileInput: document.getElementById('luaFileInput'),
+  chooseFileBtn: document.getElementById('chooseFileBtn'),
   loadDemoDataBtn: document.getElementById('loadDemoDataBtn'),
   parseStatus: document.getElementById('parseStatus'),
   parseErrorBanner: document.getElementById('parseErrorBanner'),
@@ -188,6 +213,60 @@ function saveStateToStorage() {
   }
 }
 
+/**
+ * Coerces one restored field to an integer inside [min, max], falling back to a known-good value.
+ */
+function pickInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+/**
+ * Coerces one restored field to a member of a whitelist (the segmented buttons only know those).
+ */
+function pickEnum(value, allowed, fallback) {
+  const n = Number(value);
+  return allowed.includes(n) ? n : fallback;
+}
+
+/**
+ * Builds a complete, engine-valid state from a restored localStorage snapshot.
+ * Anything missing, out of range or outside the engine whitelists falls back to the first preset, so a
+ * stale value (e.g. `repDiscountPct: 12` from an older build) can no longer leave the segmented
+ * buttons visually unselected or the fields showing numbers the engine silently rewrites.
+ * @param {object} raw parsed localStorage payload
+ */
+function sanitizeRestoredState(raw) {
+  const base = { activeVendorItemId: 17031, activePresetId: SIMULATOR_PRESETS[0].id, ...SIMULATOR_PRESETS[0].params };
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const presetId = typeof source.activePresetId === 'string' && PRESET_IDS.has(source.activePresetId)
+    ? source.activePresetId
+    : base.activePresetId;
+
+  return {
+    activePresetId: presetId,
+    activeVendorItemId: Number.isInteger(Number(source.activeVendorItemId)) && Number(source.activeVendorItemId) > 0
+      ? Number(source.activeVendorItemId)
+      : base.activeVendorItemId,
+    itemName: typeof source.itemName === 'string' ? source.itemName.slice(0, 200) : base.itemName,
+    baseCost: pickInt(source.baseCost, 0, MAX_COPPER, base.baseCost),
+    unitBuyoutPrice: pickInt(source.unitBuyoutPrice, 0, MAX_COPPER, base.unitBuyoutPrice),
+    vendorSell: pickInt(source.vendorSell, 0, MAX_COPPER, base.vendorSell),
+    depositUnitCost: pickInt(source.depositUnitCost, 0, MAX_COPPER, base.depositUnitCost),
+    minAuctionDeposit: pickInt(source.minAuctionDeposit, 0, MAX_COPPER, base.minAuctionDeposit),
+    totalQuantity: pickInt(source.totalQuantity, 1, MAX_QUANTITY, base.totalQuantity),
+    maxStackSize: pickInt(source.maxStackSize, 1, MAX_QUANTITY, base.maxStackSize),
+    targetPostingSize: pickInt(source.targetPostingSize, 1, MAX_QUANTITY, base.targetPostingSize),
+    repDiscountPct: pickEnum(source.repDiscountPct, REP_DISCOUNT_VALUES, base.repDiscountPct),
+    ahCutPct: pickEnum(source.ahCutPct, AH_CUT_VALUES, base.ahCutPct),
+    durationMultiplier: pickEnum(source.durationMultiplier, DURATION_VALUES, base.durationMultiplier),
+    depositMode: DEPOSIT_MODES.includes(source.depositMode) ? source.depositMode : base.depositMode,
+    targetRoiPct: pickInt(source.targetRoiPct, 0, MAX_ROI_PCT, base.targetRoiPct),
+    riskPeriods: pickInt(source.riskPeriods, 0, Math.min(RISK_PERIODS_MAX, MAX_RISK_PERIODS), base.riskPeriods),
+  };
+}
+
 function loadStateFromStorage() {
   try {
     if (!hasBrowserStorage()) return false;
@@ -195,7 +274,11 @@ function loadStateFromStorage() {
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return false;
-    Object.assign(state, parsed);
+    const restored = sanitizeRestoredState(parsed);
+    if (restored.targetPostingSize > restored.maxStackSize) {
+      restored.targetPostingSize = restored.maxStackSize;
+    }
+    Object.assign(state, restored);
     return true;
   } catch {
     return false;
@@ -280,12 +363,6 @@ function renderVendorSourceBadge() {
 
   const scanned = cockpitState.parsedDB?.items?.find((x) => x.itemID === vendor.itemID);
   const isLive = Boolean(scanned?.verifiedLive);
-  const trustBadge = isLive
-    ? '<span class="badge badge-profit">🟢 Live Verified</span>'
-    : '<span class="badge badge-vendor">🟡 Static DB</span>';
-  const supplyBadge = vendor.isLimited
-    ? '<span class="badge badge-risk">LIMITED RESPAWN</span>'
-    : '<span class="badge badge-profit">UNLIMITED</span>';
   const batchNote =
     vendor.vendorBatchSize > 1
       ? `<span class="field-hint">${t('soldInNpcStacks', { size: vendor.vendorBatchSize, cost: formatCopperText(vendor.vendorBatchCost) })}</span>`
@@ -629,7 +706,8 @@ function renderCatalogTab() {
       unitNetProfit0: ah ? ah.unitNetProfit0 : 0,
       roiPct0: ah ? ah.roiPct0 : 0,
       roiLabel0: ah ? ah.roiLabel0 : '—',
-      unitBreakEven1: ah ? ah.unitBreakEven1 : 0,
+      depositApplicable: Boolean(ah && ah.depositApplicable),
+      unitBreakEven1: ah && ah.depositApplicable ? ah.unitBreakEven1 : 0,
       verdict: ah ? ah.verdict : (v.isLimited ? 'LIMITED NPC' : 'UNLIMITED NPC'),
     };
   });
@@ -815,7 +893,7 @@ function renderCockpit() {
       <td class="num">${item.minBuyout > 0 ? formatCopperHTML(item.minBuyout) : '—'}</td>
       <td class="num ${profitCls}">${formatCopperHTML(displayProfit, { showPlus: true })}</td>
       <td class="num">${roiDisplay}</td>
-      <td class="num">${formatCopperHTML(item.unitBreakEven1)}</td>
+      <td class="num">${item.depositApplicable ? formatCopperHTML(item.unitBreakEven1) : '—'}</td>
       <td><span class="badge ${getVerdictBadgeClass(item.verdict)}">${escapeHTML(localizeVerdict(item.verdict))}</span></td>
       <td>
         <div class="action-cell">
@@ -852,11 +930,6 @@ function exportCurrentCockpitCsv() {
   const rows = cockpitState.lastRenderedRows || [];
   if (rows.length === 0) return;
 
-  const esc = (val) => {
-    const str = String(val ?? '');
-    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-  };
-
   const headers = [
     'itemID',
     'name',
@@ -871,12 +944,12 @@ function exportCurrentCockpitCsv() {
     'vendors',
   ];
 
-  const lines = [headers.join(',')];
+  const csvRows = [];
   for (const row of rows) {
     const vendorNames = Array.isArray(row.vendors)
       ? row.vendors.map((v) => `${v.npc} (${v.zone})`).join(' | ')
       : String(row.vendors ?? '');
-    lines.push([
+    csvRows.push([
       row.itemID ?? '',
       row.name ?? '',
       row.nameDE ?? '',
@@ -888,10 +961,11 @@ function exportCurrentCockpitCsv() {
       row.unitBreakEven1 ?? '',
       row.verdict ?? '',
       vendorNames,
-    ].map(esc).join(','));
+    ]);
   }
 
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  // Quoted cells, a leading apostrophe on formula lead-ins and a UTF-8 BOM (see js/csvExport.js).
+  const blob = new Blob([buildCsvText(headers, csvRows)], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -933,7 +1007,14 @@ function loadLuaText(luaText, sourceLabel) {
       : '';
     els.dbMetaBadge.textContent = `${realm} (${parsed.items.length} items${scanned})`;
     els.dbMetaBadge.className = 'pill pill-emerald';
-    els.parseStatus.textContent = t('loadedItemsStatus', { count: parsed.items.length, source: sourceLabel });
+    const skippedKeys = Array.isArray(parsed.skippedKeys) ? parsed.skippedKeys : [];
+    const skippedNote = skippedKeys.length
+      ? ` ${t('skippedKeysNote', {
+          count: skippedKeys.length,
+          keys: skippedKeys.slice(0, 5).join(', ') + (skippedKeys.length > 5 ? '…' : ''),
+        })}`
+      : '';
+    els.parseStatus.textContent = `${t('loadedItemsStatus', { count: parsed.items.length, source: sourceLabel })}${skippedNote}`;
     els.parseErrorBanner.classList.add('hidden');
     els.parseErrorBanner.textContent = '';
     renderCockpit();
@@ -1013,10 +1094,18 @@ function initEvents() {
 
   els.presetSelect.addEventListener('change', (e) => applyPreset(e.target.value));
 
-  const bindNum = (el, key, min = 0, onUpdate = null) => {
+  /**
+   * Binds a numeric input to a state field, clamping to the same bounds the engine uses and writing the
+   * clamped value back so the field never shows a number the engine quietly replaces.
+   * An empty field is left alone while the user is retyping; the state keeps the clamped value.
+   */
+  const bindNum = (el, key, min = 0, onUpdate = null, max = MAX_COPPER) => {
     el.addEventListener('input', () => {
-      const parsed = Math.floor(Number(el.value));
-      state[key] = Number.isFinite(parsed) ? Math.max(min, parsed) : min;
+      const clamped = toSafeInt(el.value, { min, max, fallback: min });
+      state[key] = clamped;
+      if (el.value.trim() !== '' && String(clamped) !== el.value.trim()) {
+        el.value = String(clamped);
+      }
       if (key === 'maxStackSize' && state.targetPostingSize > state.maxStackSize) {
         state.targetPostingSize = state.maxStackSize;
         els.postingSizeInput.value = state.targetPostingSize;
@@ -1057,9 +1146,9 @@ function initEvents() {
   );
   bindGscGroup(els.buyoutG, els.buyoutS, els.buyoutC, els.unitBuyoutInput, 'unitBuyoutPrice');
 
-  bindNum(els.totalQtyInput, 'totalQuantity', 1);
-  bindNum(els.maxStackInput, 'maxStackSize', 1);
-  bindNum(els.postingSizeInput, 'targetPostingSize', 1);
+  bindNum(els.totalQtyInput, 'totalQuantity', 1, null, MAX_QUANTITY);
+  bindNum(els.maxStackInput, 'maxStackSize', 1, null, MAX_QUANTITY);
+  bindNum(els.postingSizeInput, 'targetPostingSize', 1, null, MAX_QUANTITY);
   bindNum(els.vendorSellInput, 'vendorSell', 0, () => {
     if (state.depositMode === 'classic_formula') {
       state.depositUnitCost = deriveClassicDepositUnitCost(state.vendorSell);
@@ -1068,8 +1157,8 @@ function initEvents() {
   });
   bindNum(els.depositUnitInput, 'depositUnitCost', 0);
   bindNum(els.minDepositInput, 'minAuctionDeposit', 0);
-  bindNum(els.targetRoiInput, 'targetRoiPct', 0);
-  bindNum(els.riskPeriodsInput, 'riskPeriods', 0);
+  bindNum(els.targetRoiInput, 'targetRoiPct', 0, null, MAX_ROI_PCT);
+  bindNum(els.riskPeriodsInput, 'riskPeriods', 0, null, Math.min(RISK_PERIODS_MAX, MAX_RISK_PERIODS));
 
   els.depositModeGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
@@ -1113,10 +1202,10 @@ function initEvents() {
       state.depositUnitCost = scanned.depositUnitCost;
       syncInputsFromState();
       render();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToTop();
     } else if (vendor) {
       selectVendorItem(vendor);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToTop();
     }
   });
 
@@ -1157,11 +1246,46 @@ function initEvents() {
   els.reset62Btn.addEventListener('click', () => applyPreset('rune_teleportation'));
 
   // SavedVariables.lua FileReader & Drag-and-Drop
+  const chooseLuaFile = () => {
+    // Clearing the value lets the same file fire `change` again when it is picked twice.
+    els.luaFileInput.value = '';
+    els.luaFileInput.click();
+  };
+
   const readFile = (file) => {
     if (!file) return;
+
+    if (file.size > MAX_FILE_BYTES) {
+      els.parseStatus.textContent = '';
+      els.parseErrorBanner.textContent = t('fileTooLarge', {
+        name: file.name,
+        limitMb: Math.round(MAX_FILE_BYTES / (1024 * 1024)),
+      });
+      els.parseErrorBanner.classList.remove('hidden');
+      return;
+    }
+
     const reader = new FileReader();
-    reader.onload = (ev) => loadLuaText(String(ev.target?.result || ''), file.name);
+    reader.onload = (ev) => {
+      const luaText = String(ev.target?.result || '');
+      // Parsing is synchronous, so the status has to be in the DOM and painted before the work starts.
+      els.parseStatus.textContent = t('parsingStatus', { name: file.name });
+      els.parseErrorBanner.classList.add('hidden');
+      let started = false;
+      const runParse = () => {
+        if (started) return;
+        started = true;
+        loadLuaText(luaText, file.name);
+      };
+      // Two frames give the browser time to paint the status; the timeout is the fallback for a
+      // background/hidden tab, where requestAnimationFrame does not fire at all.
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => window.setTimeout(runParse, 0));
+      }
+      window.setTimeout(runParse, 50);
+    };
     reader.onerror = () => {
+      els.parseStatus.textContent = '';
       els.parseErrorBanner.textContent = t('readErrorPrefix', { name: file.name });
       els.parseErrorBanner.classList.remove('hidden');
     };
@@ -1169,9 +1293,19 @@ function initEvents() {
   };
 
   els.luaFileInput.addEventListener('change', (e) => readFile(e.target.files?.[0]));
+  els.chooseFileBtn.addEventListener('click', chooseLuaFile);
   els.loadDemoDataBtn.addEventListener('click', () =>
     loadLuaText(DEMO_SAVED_VARIABLES_LUA, 'WoW: Forever Demo Data'),
   );
+
+  // The dropzone is focusable, so a keyboard-only user must be able to open the picker from it.
+  // Enter/Space on the buttons inside the dropzone stays with those buttons.
+  els.luaDropzone.addEventListener('keydown', (e) => {
+    if (e.target !== els.luaDropzone) return;
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    e.preventDefault();
+    chooseLuaFile();
+  });
 
   els.luaDropzone.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1219,7 +1353,22 @@ function initEvents() {
     renderCockpit();
   });
 
-  document.querySelectorAll('th.sortable').forEach((th) => {
+  const sortHeaders = [...document.querySelectorAll('th.sortable')];
+
+  /** Mirrors the active sort into `aria-sort` so screen readers announce the state. */
+  const syncSortHeaders = () => {
+    for (const th of sortHeaders) {
+      if (th.dataset.sort !== cockpitState.sortKey) {
+        th.setAttribute('aria-sort', 'none');
+        continue;
+      }
+      th.setAttribute('aria-sort', cockpitState.sortDir === 'asc' ? 'ascending' : 'descending');
+    }
+  };
+  syncSortHeaders();
+
+  for (const th of sortHeaders) {
+    // The <button> inside the header triggers this through bubbling, so mouse and keyboard both work.
     th.addEventListener('click', () => {
       const key = th.dataset.sort;
       if (cockpitState.sortKey === key) {
@@ -1229,9 +1378,10 @@ function initEvents() {
         cockpitState.sortDir = key === 'name' ? 'asc' : 'desc';
       }
       cockpitState.currentPage = 1;
+      syncSortHeaders();
       renderCockpit();
     });
-  });
+  }
 
   els.cockpitTableBody.addEventListener('click', (e) => {
     const pinBtn = e.target.closest('.pin-btn');
@@ -1245,7 +1395,7 @@ function initEvents() {
       const vItem = VENDOR_BY_ID[Number(vendorBtn.dataset.itemId)];
       if (vItem) {
         selectVendorItem(vItem);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToTop();
       }
       return;
     }
@@ -1267,7 +1417,7 @@ function initEvents() {
     state.depositUnitCost = item.depositUnitCost;
     syncInputsFromState();
     render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToTop();
   });
 
   // Quick-search NPC vendor autocomplete + keyboard ergonomics (/, ArrowDown, ArrowUp, Enter, Escape)
