@@ -57,6 +57,39 @@ const PRE = `
 // ---------------------------------------------------------------------------------------------------
 // 1: the command, the window, the setup
 // ---------------------------------------------------------------------------------------------------
+// The window used to start 470 pixels left of the middle, which put two fifths of it outside a 1024x768 client - and the
+// place is persisted. The default follows the screen now and the frame is clamped so a stored place cannot leave it.
+matrix("C9b/1: the default place of the window fits a small client and it is clamped to the screen", (env) => {
+  env.login();
+  env.run(`
+    -- the client's frames: remember that SetClampedToScreen was asked for
+    local origCreate = CreateFrame
+    CreateFrame = function(...)
+      local f = origCreate(...)
+      f.SetClampedToScreen = function(self, on) self._clamped = on end
+      return f
+    end
+    UIParent._w, UIParent._h = 1024, 768
+    ADDON:GetConfig().tournamentPoint = nil
+    SlashCmdList.FOREVERROLL("tour")
+    local f = ADDON.TournamentUI.frame
+    local point, _, relPoint, x = f:GetPoint(1)
+    CK("centred on the screen", point == "CENTER" and relPoint == "CENTER", true)
+    local half = f:GetWidth() / 2
+    CK("left of the middle", x < 0, true)
+    CK("its left edge is on the screen", 512 + x - half >= 0, true)
+    CK("its right edge is on the screen", 512 + x + half <= 1024, true)
+    CK("it asks to be clamped", f._clamped, true)
+    -- 1920 wide: the old place (left of the roll stage) is kept
+    f:Hide() ADDON:GetConfig().tournamentPoint = nil
+    UIParent._w = 1920
+    ADDON.TournamentUI:ApplyPosition()
+    local _, _, _, x2 = f:GetPoint(1)
+    CK("on a wide screen it stays left of the stage", x2, -470)
+  `);
+  noFails(env);
+});
+
 matrix("C9b/1: /fr tournament and /fr tour open the window, the help names them, Escape closes it", (env) => {
   env.login();
   env.run(`${PRE}

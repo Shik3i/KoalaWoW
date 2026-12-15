@@ -400,6 +400,9 @@ local EVENTS = { "LOOT_OPENED", "LOOT_CLOSED", "LOOT_SLOT_CLEARED", "LOOT_SLOT_C
     "OPEN_MASTER_LOOT_LIST", "UPDATE_MASTER_LOOT_LIST", "PARTY_LOOT_METHOD_CHANGED", "PARTY_LEADER_CHANGED" }
 
 function MasterLoot:OnEvent(event, a1, a2)
+    -- the card and the history are redrawn only when the event changed something: the client sends UI_ERROR_MESSAGE
+    -- for everything (a spell out of range, the bags full), and most of them mean nothing for an award
+    local changed = true
     if event == "LOOT_OPENED" then
         self.open = true
     elseif event == "LOOT_CLOSED" then
@@ -411,21 +414,23 @@ function MasterLoot:OnEvent(event, a1, a2)
     elseif event == "UI_ERROR_MESSAGE" then
         local p = self.pending
         if not p then return end -- the game says such things all the time (combat): without an award on its way it is no news
-        if p then
-            local msg = Addon.SafeRead(a2)
-            if type(msg) == "string" and msg ~= "" then
-                -- the message need not be about the award (a spell, the bags): it decides nothing yet. A LOOT_SLOT_CLEARED
-                -- meanwhile means the item went out; still in its slot a moment later, the message was the answer
+        local msg = Addon.SafeRead(a2)
+        changed = false
+        if type(msg) == "string" and msg ~= "" then
+            -- the message need not be about the award (a spell, the bags): it decides nothing yet. A LOOT_SLOT_CLEARED
+            -- meanwhile means the item went out; still in its slot a moment later, the message was the answer
+            if p.error ~= msg then
                 p.error = msg
-                if not p.errorCheck and C_Timer and C_Timer.After then
-                    p.errorCheck = true
-                    local token = p.token
-                    C_Timer.After(ERROR_WAIT, function() MasterLoot:OnTimeout(token) end)
-                end
+                changed = true
+            end
+            if not p.errorCheck and C_Timer and C_Timer.After then
+                p.errorCheck = true
+                local token = p.token
+                C_Timer.After(ERROR_WAIT, function() MasterLoot:OnTimeout(token) end)
             end
         end
     end
-    Refresh(self)
+    if changed then Refresh(self) end
 end
 
 function MasterLoot:OnGroupChanged()

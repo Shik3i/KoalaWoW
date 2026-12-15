@@ -565,9 +565,12 @@ function History:UndoAge()
     return ((GetTime and GetTime()) or 0) - op.at
 end
 
--- a run is safe from automatic removal when it is pinned, holds a pinned entry, or (setting) an epic win of the owner
+-- A run is safe from automatic removal when it is pinned, holds a pinned entry, or (setting) an epic win of the owner.
+-- A run an undo of a prune brought back is held for the rest of the session only: the next login may take it again,
+-- a permanent pin would make it immortal.
+History.sessionHolds = setmetatable({}, { __mode = "k" })
 function History:IsRunProtected(run)
-    if run.pinned then return true end
+    if run.pinned or self.sessionHolds[run] then return true end
     local keepEpic = Addon:GetConfig().keepEpicWins
     for _, item in ipairs(run.items or {}) do
         if item.pinned then return true end
@@ -616,10 +619,18 @@ function History:PruneHistory()
             Addon:Print(Addon:L("HIST_PRUNED", #removed - byCount))
         end
     end
+    -- the /roll entries follow the same rule: every removal goes onto the undo stack (one op for all of them, and
+    -- one invalidation - the rivals used to be rebuilt once per removed entry)
     local maxCustom = cfg.maxCustomRolls or 500
+    local removedCustom = {}
     while #ForeverRollDB.customRolls > maxCustom do
-        tremove(ForeverRollDB.customRolls)
+        local entry = tremove(ForeverRollDB.customRolls)
+        removedCustom[#removedCustom + 1] = { entry = entry, index = #ForeverRollDB.customRolls + 1 }
+    end
+    if #removedCustom > 0 then
         self:InvalidateRivals()
+        self.version = (self.version or 0) + 1
+        PushUndo(self, { kind = "CUSTOM_PRUNE", entries = removedCustom })
     end
 end
 
@@ -638,10 +649,12 @@ function History:ClearHistory()
     RefreshUI()
 end
 
--- pins: a pinned run or entry is exempt from every automatic removal
+-- pins: a pinned run or entry is exempt from every automatic removal. Unpinning also lets go of the hold an undo put
+-- on the run, so the player decides when a run may go again.
 function History:SetRunPinned(run, pinned)
     if not run then return end
     run.pinned = pinned and true or nil
+    if not run.pinned then self.sessionHolds[run] = nil end
     RefreshUI()
 end
 
@@ -739,10 +752,16 @@ function History:Undo()
     elseif op.kind == "PRUNE" then
         MarkRuns(op.runs, nil)
         for _, run in ipairs(op.runs) do
-            run.pinned = true -- otherwise the next cleanup would take it away again
+            self.sessionHolds[run] = true -- otherwise the next cleanup of this session would take it away again
             tinsert(runs, run)
         end
         table.sort(runs, function(a, b) return (a.startedAt or 0) > (b.startedAt or 0) end)
+    elseif op.kind == "CUSTOM_PRUNE" then
+        -- the /roll entries of a cleanup come back where they were (the oldest ones last, in their old order)
+        for _, e in ipairs(op.entries) do
+            tinsert(ForeverRollDB.customRolls, math.min(e.index, #ForeverRollDB.customRolls + 1), e.entry)
+        end
+        self.version = (self.version or 0) + 1
     elseif op.kind == "TOURNAMENT" or op.kind == "AWARD" then
         tinsert(ForeverRollDB.customRolls, math.min(op.index, #ForeverRollDB.customRolls + 1), op.entry)
     elseif op.kind == "DEBT" then
@@ -1081,6 +1100,21 @@ function History:GetStatsEx(opts)
     return { loot = loot, custom = custom }
 end
 
+-- The search box folds every item it looks at: name, winner and boss were lowered again on every keystroke, up to
+-- 500 runs deep. The folded line is kept per item until the history changes (History.version).
+local foldCache, foldVersion = {}, nil
+function History:FoldedItem(item)
+    if foldVersion ~= self.version then
+        foldCache, foldVersion = {}, self.version
+    end
+    local hay = foldCache[item]
+    if not hay then
+        hay = strlower((item.itemName or "") .. " " .. (item.winner or "") .. " " .. (item.boss or ""))
+        foldCache[item] = hay
+    end
+    return hay
+end
+
 function History:ItemMatchesFilter(item, searchLower, qualityFilter, typeFilter)
     if qualityFilter and qualityFilter >= 0 and (item.quality or 1) ~= qualityFilter then
         return false
@@ -1099,7 +1133,7 @@ function History:ItemMatchesFilter(item, searchLower, qualityFilter, typeFilter)
         end
     end
     if searchLower and searchLower ~= "" then
-        local hay = strlower((item.itemName or "") .. " " .. (item.winner or "") .. " " .. (item.boss or ""))
+        local hay = self:FoldedItem(item)
         if not strfind(hay, searchLower, 1, true) then
             return false
         end

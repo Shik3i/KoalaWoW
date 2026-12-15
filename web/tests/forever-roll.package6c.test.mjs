@@ -390,6 +390,35 @@ matrix("6c/7: dependent options are greyed while their main option is off, and d
   noFails(env);
 });
 
+matrix("6c/7: a slider sets the options it gates at once, and the whole row of a checkbox is the button", (env) => {
+  env.login();
+  env.run(OPTIONS_LUA);
+  env.run(`
+    local C = ADDON.ConfigUI C:Toggle()
+    local function dis(key) return Ctl(key).widget.frDisabled == true end
+    Cfg().retainDays = 0 C:Refresh()
+    CK("greyed while the retention is off", dis("keepEpicWins"), true)
+    -- the slider is moved (what a drag does), not the table written behind its back
+    local sl = Ctl("retainDays").widget
+    sl:SetValue(30)
+    CK("the value is written", Cfg().retainDays, 30)
+    CK("the option it gates is free at once, without opening the window again", dis("keepEpicWins"), false)
+    sl:SetValue(0)
+    CK("greyed again at 0", dis("keepEpicWins"), true)
+    -- a click on the text of a checkbox has to toggle it: the button covers the box and its label
+    local cb, lbl = Ctl("keepEpicWins").widget, Ctl("keepEpicWins").label
+    CK("the button covers the box and the text", cb:GetWidth() >= 22 + 4 + lbl:GetStringWidth(), true)
+    CK("its height stays the height of the row", cb:GetHeight(), 22)
+    -- a long label that has to wrap keeps the whole row clickable
+    local wrapped
+    for _, c in ipairs(C.controls) do
+      if c.kind == "CHECK" and c.label._w and c.label._w > 0 then wrapped = c break end
+    end
+    if wrapped then CK("a wrapped label: the button is the row", wrapped.widget:GetWidth() >= wrapped.label:GetWidth() + 20, true) end
+  `);
+  noFails(env);
+});
+
 matrix("6c/8: the page reset resets only the fields of its page, after two clicks, and announces it", (env) => {
   env.login();
   env.run(OPTIONS_LUA);

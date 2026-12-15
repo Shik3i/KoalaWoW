@@ -121,6 +121,8 @@ test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => 
   const enMatch = text.match(/enUS\s*=\s*\{([\s\S]*?)\n\s*\},\s*\n\s*deDE\s*=\s*\{([\s\S]*?)\n\s*\},/);
   assert.ok(enMatch, "Could not parse enUS and deDE blocks in Locales.lua");
 
+  // a key written twice would silently keep only the last text (Lua takes the later field) and the first one is
+  // dead - that is how the first-start tour once carried the tournament's title
   const extractKeys = (block) => {
     const keys = new Set();
     for (const line of block.split(/\r?\n/)) {
@@ -129,10 +131,23 @@ test("ForeverRoll Locales.lua has 100% key parity between enUS and deDE", () => 
     }
     return keys;
   };
+  const duplicateKeys = (block) => {
+    const seen = new Set();
+    const dups = [];
+    for (const line of block.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+      if (!m) continue;
+      if (seen.has(m[1])) dups.push(m[1]);
+      else seen.add(m[1]);
+    }
+    return dups;
+  };
 
   const enKeys = extractKeys(enMatch[1]);
   const deKeys = extractKeys(enMatch[2]);
   assert.ok(enKeys.size > 80, "Expected >80 locale keys");
+  assert.deepEqual(duplicateKeys(enMatch[1]), [], "A key must not be defined twice in enUS");
+  assert.deepEqual(duplicateKeys(enMatch[2]), [], "A key must not be defined twice in deDE");
 
   const missingInDe = [...enKeys].filter((k) => !deKeys.has(k));
   const missingInEn = [...deKeys].filter((k) => !enKeys.has(k));

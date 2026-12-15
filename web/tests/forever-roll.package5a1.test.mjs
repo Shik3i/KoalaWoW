@@ -767,8 +767,10 @@ matrix("C10/11: /reload in the middle: the stored round is closed, nothing hangs
   env.login();
   env.run(`${PRE}
     Group(4)
-    Raid("Ring 30") Roll("Mira Wald", 70) Roll("Torben Stein", 30)
+    Raid("Ring 30") Roll("Mira Wald", 70) Roll("Torben Stein", 30) Roll(PNAME, 60)
+    -- the round is in the stored history from the own roll on (other people's rolls alone do not write it per line)
     CK("stored while running", ForeverRollDB.customRolls[1].finished, false)
+    CK("with all three rolls", #ForeverRollDB.customRolls[1].rolls, 3)
   `);
   const sv = env.dumpSavedVariables();
   withEnv({ client, locale, savedVariables: sv }, (e) => {
@@ -776,7 +778,7 @@ matrix("C10/11: /reload in the middle: the stored round is closed, nothing hangs
     e.run(`${PRE}
       local stored = ForeverRollDB.customRolls[1]
       CK("closed after the reload", stored.finished == true and stored.aborted == true, true)
-      CK("rolls kept", #stored.rolls, 2)
+      CK("rolls kept", #stored.rolls, 3)
       CK("no round", RS(), nil)
       PRINTS = {} Raid("stop") CK("nothing to stop", Printed("RAID_STOP_NONE"), true)
       Party(4) Fire("GROUP_ROSTER_UPDATE")

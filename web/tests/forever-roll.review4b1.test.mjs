@@ -13,12 +13,55 @@ matrix("tie-break: the first roll of a player who had not rolled yet counts, als
   env.login();
   env.run(`${PRE}
     Roll("Mira Wald", 80) Roll("Torben Stein", 80) Roll("Lena Frost", 95)
-    CK("the higher first roll wins", group().winner, "Lena Frost") CK("no tie left", group().tie, nil)
-    Roll("Mira Wald", 99) CK("a second roll does not win it back", group().winner, "Lena Frost")
+    local first = group()
+    CK("the higher first roll wins", first.winner, "Lena Frost") CK("no tie left", first.tie, nil)
+    -- a player who already rolled starts the next round with his next roll: the result of the first one stands
+    Roll("Mira Wald", 99)
+    CK("a second roll does not win it back", first.winner, "Lena Frost")
+    CK("it opens the next round", group() ~= first and group().winner, "Mira Wald")
     Advance(60)
     Roll("Mira Wald", 80) Roll("Torben Stein", 80) Roll("Lena Frost", 20) Roll("Lena Frost", 99)
     CK("a second roll of an outsider still does not count", group().winner, nil)
     Roll("Mira Wald", 3) Roll("Torben Stein", 4) CK("decided", group().winner, "Torben Stein")
+  `);
+  noFails(env);
+});
+
+// Two rounds of the same /roll range a few seconds apart are two rounds: the group of the first one is over when its
+// round is over (before, the second round joined it and every one of its rolls was marked "ignored").
+matrix("/roll: a second round of the same range within the window is a round of its own (two results)", (env) => {
+  env.login();
+  env.run(`${PRE}
+    Advance(200)
+    Roll("Mira Wald", 45) Roll("Torben Stein", 67)
+    CK("round one has its winner", group().winner, "Torben Stein")
+    CK("one result so far", #ForeverRollDB.customRolls, 1)
+    Advance(5)
+    -- the same /roll 100 again, started by a player who already rolled in the first round
+    Roll("Mira Wald", 100)
+    CK("a new group, the old one is closed", #E.activeCustomGroups, 1)
+    Roll("Torben Stein", 20)
+    CK("the second round has its winner", group().winner, "Mira Wald")
+    CK("both of its rolls count", (function()
+      local n = 0
+      for _, r in ipairs(group().rolls) do if not r.ignored then n = n + 1 end end
+      return n
+    end)(), 2)
+    CK("two results", #ForeverRollDB.customRolls, 2)
+    local newest = ForeverRollDB.customRolls[1]
+    CK("the newest is the second round", newest.winner, "Mira Wald")
+    CK("with both rolls", #newest.rolls, 2)
+    local ignored = 0
+    for _, r in ipairs(newest.rolls) do if r.ignored then ignored = ignored + 1 end end
+    CK("nothing of the second round is ignored", ignored, 0)
+    local oldest = ForeverRollDB.customRolls[2]
+    CK("the first round keeps its result", oldest.winner, "Torben Stein")
+    CK("and its own rolls", #oldest.rolls, 2)
+    -- and a third round works the same way
+    Advance(5)
+    Roll("Torben Stein", 30) Roll("Mira Wald", 70)
+    CK("three results", #ForeverRollDB.customRolls, 3)
+    CK("the third round has its winner", group().winner, "Mira Wald")
   `);
   noFails(env);
 });

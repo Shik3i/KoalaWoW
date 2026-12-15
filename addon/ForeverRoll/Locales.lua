@@ -253,6 +253,7 @@ local LOCALES = {
         HELP_RESETPARTY = "/fr resetparty | partyreset — Reset party member frame counters",
         HELP_STATUS = "/fr status — Show mode, open rolls, Blizzard frames and detected loot addons",
         HELP_ALIASES = "Aliases: /froll, /foreverroll, /rolls  (also: /fr hist | log = history, /fr testdr = testdeathroll)",
+        MIG_FAILED = "Saved data could not be read (%s). Nothing was changed; it is tried again at the next login.",
 
         -- Package 4b part 2
         UPGRADE_LINE = "Item level %s vs. equipped",
@@ -476,7 +477,6 @@ local LOCALES = {
         SEC_PROFILE = "Profile",
         -- Package 3
         PRICE_APPROX = "≈ %s",
-        PRICE_APPROX_OLD = "≈ %s (%d d old)",
         PRICE_VENDOR = "Vendor %s",
         CFG_SHOW_PRICE = "Show item value",
         CFG_SHOW_PRICE_TT = "Shows the vendor price and the auction value: the average sale price of TSM, otherwise Auctioneer's market value, otherwise Auctionator. No auction value for soulbound items.",
@@ -695,7 +695,7 @@ local LOCALES = {
         LOOTADDON_ROLLS = "shows its own roll windows too - switch them off in its options",
         LOOTADDON_IDLE = "loaded, its roll windows are off",
         LOOTADDON_LOADED = "loaded - if it shows roll windows, switch them off in its options",
-        TOUR_TITLE = "Welcome to ForeverRoll",
+        INTRO_TITLE = "Welcome to ForeverRoll",
         TOUR_STEP = "%d/%d",
         TOUR_1 = "Item rolls, /roll groups and deathrolls appear as cards on the stage. Move the stage in Edit Mode or with /fr move; the green bar only shows while you move it.",
         TOUR_2 = "Who shows the item rolls? If another addon (like FlareUI) also has roll windows, choose at the top of the page General. /fr owner forever brings ForeverRoll back.",
@@ -708,7 +708,7 @@ local LOCALES = {
         TOUR_CLOSE = "Close",
         BTN_TOUR = "Show the tour",
         BTN_TOUR_TT = "Shows the three hint cards of the first start again.",
-        HELP_TOUR = "/fr intro - The three hint cards of the first start",
+        HELP_INTRO = "/fr intro - The three hint cards of the first start",
         BROKER_TEXT = "%d won - %d rolls",
         BROKER_TT_SESSION = "This session: %d won, %d rolls",
         BROKER_TT_CLICK = "Left-click: history - Right-click: options",
@@ -1346,6 +1346,7 @@ local LOCALES = {
         HELP_RESETPARTY = "/fr resetparty | partyreset — Gruppenfenster-Zähler zurücksetzen",
         HELP_STATUS = "/fr status — Modus, offene Würfe, Blizzard-Fenster und erkannte Loot-Addons anzeigen",
         HELP_ALIASES = "Aliase: /froll, /foreverroll, /rolls  (außerdem: /fr hist | log = history, /fr testdr = testdeathroll)",
+        MIG_FAILED = "Gespeicherte Daten konnten nicht gelesen werden (%s). Es wurde nichts geändert, beim nächsten Login wird es erneut versucht.",
 
         -- Package 4b part 2
         UPGRADE_LINE = "Item-Level %s ggü. angelegt",
@@ -1569,7 +1570,6 @@ local LOCALES = {
         SEC_PROFILE = "Profil",
         -- Package 3
         PRICE_APPROX = "≈ %s",
-        PRICE_APPROX_OLD = "≈ %s (%d Tage alt)",
         PRICE_VENDOR = "Händler %s",
         CFG_SHOW_PRICE = "Item-Wert anzeigen",
         CFG_SHOW_PRICE_TT = "Zeigt den Händlerpreis und den Auktionswert: den Durchschnitts-Verkaufspreis von TSM, sonst den Marktwert von Auctioneer, sonst Auctionator. Kein Auktionswert für seelengebundene Items.",
@@ -1788,7 +1788,7 @@ local LOCALES = {
         LOOTADDON_ROLLS = "zeigt ebenfalls eigene Würfelfenster - dort in den Optionen abschalten",
         LOOTADDON_IDLE = "geladen, seine Würfelfenster sind aus",
         LOOTADDON_LOADED = "geladen - zeigt es Würfelfenster, dort in den Optionen abschalten",
-        TOUR_TITLE = "Willkommen bei ForeverRoll",
+        INTRO_TITLE = "Willkommen bei ForeverRoll",
         TOUR_STEP = "%d/%d",
         TOUR_1 = "Item-Würfe, /roll-Gruppen und Deathrolls erscheinen als Karten auf der Bühne. Verschieben im Bearbeitungsmodus oder mit /fr move; die grüne Leiste erscheint nur beim Verschieben.",
         TOUR_2 = "Wer zeigt die Item-Würfe? Hat ein anderes Addon (etwa FlareUI) auch Würfelfenster, wählst du das oben auf der Seite Allgemein. /fr owner forever holt ForeverRoll zurück.",
@@ -1801,7 +1801,7 @@ local LOCALES = {
         TOUR_CLOSE = "Schließen",
         BTN_TOUR = "Tour zeigen",
         BTN_TOUR_TT = "Zeigt die drei Hinweiskarten vom ersten Start noch einmal.",
-        HELP_TOUR = "/fr intro - Die drei Hinweiskarten vom ersten Start",
+        HELP_INTRO = "/fr intro - Die drei Hinweiskarten vom ersten Start",
         BROKER_TEXT = "%d gewonnen - %d Würfe",
         BROKER_TT_SESSION = "Diese Sitzung: %d gewonnen, %d Würfe",
         BROKER_TT_CLICK = "Linksklick: Historie - Rechtsklick: Optionen",

@@ -226,7 +226,7 @@ end
 function RaidRoll:Finish(s)
     if s.phase ~= "TIEBREAK" then return end
     Close(s)
-    self:Changed(s)
+    self:Changed(s, nil, true)
 end
 
 -- after the end of the countdown and after every tie-break roll
@@ -253,7 +253,7 @@ function RaidRoll:End(s, reason)
     else
         return false
     end
-    self:Changed(s)
+    self:Changed(s, nil, true) -- the final state of the round goes into the history
     return true
 end
 
@@ -274,9 +274,11 @@ function RaidRoll:OnGroupChanged()
     if Addon.RollStageUI then Addon.RollStageUI:UpdateCard(s, nil) end -- the button depends on the group
 end
 
--- the result of a round is in the history and the card: one place for both
-function RaidRoll:Changed(s, animate)
-    if #s.rolls > 0 and Addon.History then
+-- The result of a round is in the history and the card: one place for both. The history is written on a change of the
+-- round (a tie-break, the end) and on the own roll only; every other line of a 40 player round would copy the whole list
+-- into the SavedVariables, rebuild the rivals and the history window, per roll.
+function RaidRoll:Changed(s, animate, record)
+    if record and #s.rolls > 0 and Addon.History then
         Addon.History:RecordCustomRollSession(s)
     end
     -- C11: a round that ended with a winner goes onto the award list, its card may offer "give to <winner>"
@@ -355,7 +357,9 @@ function RaidRoll:OnRoll(priority, player, full, value, minVal, maxVal, classFil
         end
     end
     if tieRoll then Settle(self, s) end
-    self:Changed(s, (isOwn and not roll.ignored) and value or nil)
+    -- own roll, a phase change (the tie-break, the end) or a roll that came after the end: those go into the history
+    local record = isOwn or s.phase ~= phase or s.finished
+    self:Changed(s, (isOwn and not roll.ignored) and value or nil, record)
     return true
 end
 

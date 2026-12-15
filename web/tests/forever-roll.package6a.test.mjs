@@ -797,6 +797,34 @@ const TIP = `
   function Mark() return ADDON:L("RAID_TT_LINE", "") :gsub("%s+$", "") end
 `;
 
+// The session is persisted: a name from a chat line of somebody outside the group created an entry that never went away.
+matrix("6a/1: the party counters only hold players of the group; a stranger's result creates nothing", (env) => {
+  env.login();
+  env.run(`${PRE}
+    Group(4)
+    local P = ADDON.PartyTracker
+    local function count() local n = 0 for _ in pairs(P.members) do n = n + 1 end return n end
+    Win("Mira Wald")
+    CK("a member counts", P.members["mira wald"].wins, 1)
+    CK("one member", count(), 1)
+    Win("Fremder Held")
+    CK("no entry for somebody outside the group", P.members["fremder held"], nil)
+    CK("still one member", count(), 1)
+    -- the own direct loot still counts: the own character is a member of its group
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ITEM_SELF, ItemLink(StartRoll("Grau")), 1))
+    CK("the own character is a member of its group", P.members[ADDON:NormalizePlayerKey(PNAME)] ~= nil, true)
+    CK("nobody else came in", count(), 2)
+    -- a new group starts a fresh session; a session taken over after a /reload keeps only the players in the group
+    ForeverRollDB.partySession.members["weg gegangen"] = { wins = 3, directLoot = 0, need = 0, greed = 0, de = 0, pass = 0, totalChoices = 0, rollSum = 0, rollCount = 0 }
+    P.restorable = ForeverRollDB.partySession
+    P.wasInGroup = false
+    Fire("GROUP_ROSTER_UPDATE")
+    CK("a player who is not in the group is gone after the reload", P.members["weg gegangen"], nil)
+    CK("the members stay", P.members["mira wald"] ~= nil, true)
+  `);
+  noFails(env);
+});
+
 matrix("6a/9: raid tooltip: one line with the session counter for raid members that have one; nothing else", (env) => {
   env.run(`${PRE} ${TIP}`);
   env.login();

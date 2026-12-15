@@ -572,6 +572,38 @@ matrix("6d/6: the note of a person is written in the window with the notes funct
   noFails(env);
 });
 
+matrix("6d/6: the note of a person survives a redraw of the list and is saved when the box loses the focus", (env) => {
+  env.login();
+  env.run(`${PRE}
+    Evening()
+    local H = ADDON.HistoryUI
+    Open()
+    local function noteRow() for _, r in ipairs(Shown(H.rightRows)) do if r.personRow and r.personRow.kind == "note" then return r end end end
+    local r = noteRow()
+    local p = r.personRow.p
+    local name = ADDON.People:NoteName(p)
+    r._s.OnMouseUp(r, "LeftButton")
+    CK("the box opens", H.noteBox:IsShown(), true)
+    H.noteBox:SetText("kommt spaeter")
+    -- another roll comes in and redraws the window: the text being written may not be thrown away
+    H:Refresh()
+    CK("still open after the redraw", H.noteBox:IsShown(), true)
+    CK("with the text that was being written", H.noteBox:GetText(), "kommt spaeter")
+    CK("nothing saved yet", ADDON.Notes:Get(name), nil)
+    -- the focus goes elsewhere: that is the end of the writing, it is saved (it used to be dropped)
+    H.noteBox._s.OnEditFocusLost(H.noteBox)
+    CK("saved when the focus goes", ADDON.Notes:Get(name) and ADDON.Notes:Get(name).text, "kommt spaeter")
+    CK("and the box is closed", H.noteBox:IsShown(), false)
+    -- Enter still saves, Escape still throws away
+    r = noteRow() r._s.OnMouseUp(r, "LeftButton")
+    H.noteBox:SetText("anders")
+    H.noteBox._s.OnEscapePressed(H.noteBox)
+    CK("escape: not saved", ADDON.Notes:Get(name).text, "kommt spaeter")
+    CK("escape closes", H.noteBox:IsShown(), false)
+  `);
+  noFails(env);
+});
+
 matrix("6d/6: a click on a shared run opens it in the run tab", (env) => {
   env.login();
   env.run(`${PRE}

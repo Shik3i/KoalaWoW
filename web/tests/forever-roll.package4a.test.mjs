@@ -306,14 +306,16 @@ matrix("E18: retention by age is off by default, protects pins and epic wins, an
     CK("the player was told", #PRINTS >= 1, true)
     CK("undo", H:Undo(), "PRUNE") CK("all back", #ForeverRollDB.runs, 4)
     CK("sorted newest first", ForeverRollDB.runs[1].id, "r1") CK("oldest last", ForeverRollDB.runs[4].id, "r4")
-    CK("brought back for good", ForeverRollDB.runs[2].pinned and ForeverRollDB.runs[4].pinned, true)
-    -- pin protects, epic switch off exposes the epic run
-    ForeverRollDB.runs[2].pinned = nil cfg.keepEpicWins = false
+    -- what an undo brings back is not pinned for good: it is held for the rest of this session only
+    CK("brought back without a permanent pin", (ForeverRollDB.runs[2].pinned or ForeverRollDB.runs[4].pinned) == nil, true)
+    CK("the cleanup of this session leaves them alone", (function() H:PruneHistory() return #ForeverRollDB.runs end)(), 4)
+    -- unpinning releases that hold; with epics no longer kept the epic run goes
+    H:SetRunPinned(ForeverRollDB.runs[2], false) cfg.keepEpicWins = false
     H:PruneHistory()
     ids = {} for _, r in ipairs(ForeverRollDB.runs) do ids[#ids + 1] = r.id end
-    CK("pinned stays, epic run goes now", table.concat(ids, ","), "r1,r4")
-    -- count limit never removes pinned runs
-    H:Undo() cfg.retainDays = 0 cfg.maxRuns = 2 for i = 1, 3 do ForeverRollDB.runs[i].pinned = nil end
+    CK("the rest of the session keeps a run an undo brought back", table.concat(ids, ","), "r1,r4")
+    -- count limit never removes a run an undo brought back (until it is unpinned)
+    H:Undo() cfg.retainDays = 0 cfg.maxRuns = 2 for i = 1, 3 do H:SetRunPinned(ForeverRollDB.runs[i], false) end
     H:PruneHistory() ids = {} for _, r in ipairs(ForeverRollDB.runs) do ids[#ids + 1] = r.id end
     CK("count limit keeps the pinned run", ids[#ids], "r4") CK("count limit removed what it could", #ForeverRollDB.runs <= 3, true)
     CK("an empty history does not fail", pcall(function() ForeverRollDB.runs = {} cfg.retainDays = 10 H:PruneHistory() end), true)

@@ -161,6 +161,9 @@ local function Count(set)
     return n
 end
 
+local SCAN_TRIES = 3
+local scanTries = {} -- per character key, this session only (never saved)
+
 -- the store of the character that plays now (created on first use), its key and its comparable name.
 -- nil while the identity is not certain. Old history is entered here, once per list version.
 function Ach:Ready()
@@ -175,10 +178,21 @@ function Ach:Ready()
         root[key] = store
     end
     Normalize(store)
+    -- The mark is only set when the scan really ran through: a scan that broke halfway through leaves the rest of the
+    -- runs unscanned, and marking it would lose them forever. It is tried again, but only a few times per session (a
+    -- broken client must not throw on every event); the next login looks again.
     if (tonumber(store.scan) or 0) < VERSION then
-        local ok, err = pcall(self.Scan, self, store, myKey)
-        if not ok then self:Fail("SCAN", err) end
-        store.scan = VERSION
+        local tries = scanTries[key] or 0
+        if tries < SCAN_TRIES then
+            scanTries[key] = tries + 1
+            local ok, err = pcall(self.Scan, self, store, myKey)
+            if ok then
+                store.scan = VERSION
+                scanTries[key] = nil
+            else
+                self:Fail("SCAN", err)
+            end
+        end
     end
     return store, key, myKey
 end

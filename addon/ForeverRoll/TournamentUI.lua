@@ -266,13 +266,17 @@ function UI:SavePosition()
     Addon:GetConfig().tournamentPoint = { point = point or "CENTER", relPoint = relPoint or "CENTER", x = floor((x or 0) + 0.5), y = floor((y or 0) + 0.5) }
 end
 
+-- The default place is left of the middle, but never so far left that the window leaves a narrow screen (1024x768 used to
+-- push 40% of it out of sight, and the place is persisted). A stored place is clamped by the frame itself.
 function UI:ApplyPosition()
     local p = Addon:GetConfig().tournamentPoint
     self.frame:ClearAllPoints()
     if type(p) == "table" and p.point then
         self.frame:SetPoint(p.point, UIParent, p.relPoint or p.point, p.x or 0, p.y or 0)
     else
-        self.frame:SetPoint("CENTER", UIParent, "CENTER", -470, 0)
+        local screen = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1920
+        local x = min(470, max(0, floor(screen / 2) - floor(W / 2) - 16))
+        self.frame:SetPoint("CENTER", UIParent, "CENTER", -x, 0)
     end
 end
 
@@ -293,6 +297,7 @@ function UI:Build()
     f:SetSize(W, H)
     f:SetFrameStrata("LOW")
     f:SetMovable(true)
+    f:SetClampedToScreen(true) -- a dragged or stored place never leaves the screen
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)

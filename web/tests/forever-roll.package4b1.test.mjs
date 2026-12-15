@@ -272,6 +272,31 @@ matrix("C6: settle, delete and undo; open debts survive every automatic cleanup;
   noFails(env);
 });
 
+// The /roll tab has a limit too, and every removal in this file's area goes onto the undo stack: the cleanup of the
+// /roll entries used to drop them without a way back.
+matrix("F10: the cleanup of the /roll tab can be undone and puts the entries back where they were", (env) => {
+  env.login();
+  env.run(`Party(4) Fire('GROUP_ROSTER_UPDATE')
+    local H = ADDON.History
+    local cfg = ADDON:GetConfig()
+    cfg.maxRuns = 500 cfg.maxCustomRolls = 10
+    ForeverRollDB.customRolls = {}
+    for i = 1, 12 do table.insert(ForeverRollDB.customRolls, 1, { id = "c" .. i, kind = "CUSTOM", rolls = {}, startedAt = 1000 + i }) end
+    H:PruneHistory()
+    CK("cut to the limit", #ForeverRollDB.customRolls, 10)
+    CK("the newest stay, the oldest go", ForeverRollDB.customRolls[1].id .. "|" .. ForeverRollDB.customRolls[10].id, "c12|c3")
+    CK("something to undo", H:CanUndo(), true)
+    CK("undo", H:Undo(), "CUSTOM_PRUNE")
+    CK("both are back", #ForeverRollDB.customRolls, 12)
+    CK("in their old order", ForeverRollDB.customRolls[1].id .. "|" .. ForeverRollDB.customRolls[12].id, "c12|c1")
+    CK("the two came back where they were", ForeverRollDB.customRolls[11].id .. "|" .. ForeverRollDB.customRolls[12].id, "c2|c1")
+    -- a /roll entry is not held like a run: the next cleanup may take it again
+    H:PruneHistory()
+    CK("cut again", #ForeverRollDB.customRolls, 10)
+  `);
+  noFails(env);
+});
+
 matrix("C6: the debt tab lists open debts first and its menu settles and deletes the debt in the visible row", (env) => {
   env.login();
   env.run(`Party(4) Fire('GROUP_ROSTER_UPDATE')

@@ -446,6 +446,30 @@ matrix("G5: v1 data are backed up, cleaned and marked as schema 2", (env) => {
   assert.equal(env.eval("ForeverRollDB.runs[1].roster['koala bär'] ~= nil and ForeverRollDB.runs[1].roster['koala'] == nil"), true);
 }, { savedVariables: V1_DB() });
 
+// A database that already carries schemaVersion = 1 missed the ladder (the v1 -> v2 step only ran for a database without
+// any version), and one damaged entry used to abort the whole login before anything was marked as done.
+const V1_MARKED = `{
+  schemaVersion = 1,
+  runs = { "kaputt",
+    { id = "36_1000_X", instanceName = "Todesminen", instanceID = 36, startedAt = 1000, updatedAt = 1000, roster = { ["koala bär"] = "DRUID" },
+      items = { { id = "item_1_1", outcome = "WON", winner = "Euch", itemName = "Schwert",
+                  participants = { { name = "Euch", rollType = "NEED", rollValue = 77, isWinner = true } } },
+                { id = "sim_item_1", outcome = "WON", winner = "Tharok", participants = {} } } } },
+  customRolls = { "auch kaputt", { id = "sim_custom_3", kind = "CUSTOM", rolls = {} } },
+}`;
+
+matrix("G5: a database marked schemaVersion 1 still walks the ladder, and a damaged entry does not stop it", (env) => {
+  env.login();
+  assert.equal(env.eval("ForeverRollDB.schemaVersion"), 2, "the step from 1 to 2 ran");
+  assert.equal(env.eval("ADDON.dbMigrated"), true, "and it is marked as done");
+  assert.equal(env.eval("#ForeverRollDB.runs"), 1, "the damaged entry is dropped, the good run stays");
+  assert.equal(env.eval("#ForeverRollDB.backupV1.runs"), 1, "the backup keeps what was readable");
+  assert.equal(env.eval("#ForeverRollDB.backupV1.runs[1].items"), 2);
+  assert.equal(env.eval("#ForeverRollDB.runs[1].items"), 1, "the simulated item is gone");
+  assert.equal(env.eval("ForeverRollDB.runs[1].items[1].winner"), ME);
+  assert.equal(env.eval("#ForeverRollDB.customRolls"), 0, "the damaged /roll entry is dropped and the simulated one removed");
+}, { savedVariables: V1_MARKED });
+
 const V1_AMBIG = `{
   config = { schemaVersion = 1 },
   runs = {

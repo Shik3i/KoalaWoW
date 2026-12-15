@@ -489,7 +489,11 @@ local function Push(t, k, v)
     l[#l + 1] = v
 end
 
--- every member of the group once (the own character included, also alone), indexed for the lookups below
+-- every member of the group once (the own character included, also alone), indexed for the lookups below.
+-- The index is built once per roster change and reused: a raid round asks it for every roll of a player who did not
+-- reserve the item, and building it walks the whole group (up to 40 units) every time.
+local indexCache, indexMembers
+
 local function BuildIndex()
     local idx = { list = {}, byCanon = {}, byFirst = {}, byName = {} }
     local forever = Addon.GetSurnameSeparator() ~= nil
@@ -525,6 +529,17 @@ local function BuildIndex()
         for i = 1, 4 do add("party" .. i) end
     end
     return idx
+end
+
+-- the index of this moment, for the hot path only (a round asks it per unreserved roll). A roster change throws it
+-- away (OnGroupChanged), and so does a changed member count, in case an event was missed. The window and the cards keep
+-- building their own: a name the client learns later must show up there without a roster event.
+local function GroupIndex()
+    local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+    if not indexCache or indexMembers ~= n then
+        indexCache, indexMembers = BuildIndex(), n
+    end
+    return indexCache
 end
 
 -- "OK", member | "AMBIG" | "ABSENT" for one imported name
@@ -659,7 +674,7 @@ end
 -- somebody rolls who was not matched when the round started: perhaps a player of the frozen list who joined the group (or
 -- whose name the client did not know yet). True when the player reserved the item; the list of the round does not change.
 function SoftRes:LateMatch(sr, key)
-    local idx = BuildIndex()
+    local idx = GroupIndex()
     for _, e in ipairs(sr.entries or {}) do
         local status, m = Match(idx, e.name)
         if status == "OK" and m.key == key then
@@ -710,6 +725,7 @@ end
 
 -- the group changed: the names are matched again (nothing stored changes)
 function SoftRes:OnGroupChanged()
+    indexCache, indexMembers = nil, nil -- the cached index of the group is stale
     if not Data() then return end
     self:RefreshCards()
     if Addon.SoftResUI and Addon.SoftResUI.Refresh then Addon.SoftResUI:Refresh() end

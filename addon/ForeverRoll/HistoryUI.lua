@@ -841,23 +841,59 @@ function HistoryUI:PersonRowClick(row, d)
     end
 end
 
-function HistoryUI:CloseNote()
+-- the box alone: the person being written about and the text stay, so a redraw can put the same box back
+function HistoryUI:HideNoteBox()
     local nb = self.noteBox
-    if nb and nb:IsShown() then nb:Hide() end
-    if nb then nb.person = nil end
+    if not nb then return end
+    nb.person = nil -- losing the focus now must not save anything
+    if nb:IsShown() then nb:Hide() end
 end
 
-function HistoryUI:EditNote(row, p)
+function HistoryUI:CloseNote()
+    self.noteKey = nil
+    self.noteDraft = nil
+    self:HideNoteBox()
+end
+
+function HistoryUI:EditNote(row, p, draft)
     local nb = self.noteBox
     if not nb or not p then return end
     local note = Addon.Notes:Get(Addon.People:NoteName(p))
     nb.person = p
+    self.noteKey = p.key or Addon.People:NoteName(p)
+    self.noteDraft = nil
     nb:ClearAllPoints()
     nb:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -2)
     nb:SetWidth(row:GetWidth() - 16)
-    nb:SetText(note and tostring(note.text or "") or "")
+    nb:SetText(draft or (note and tostring(note.text or "") or ""))
     nb:Show()
     nb:SetFocus()
+end
+
+-- 6d: a redraw (a row of the list changed, another player's roll came in) must not throw away what is being written:
+-- the text is kept aside with the key of the person and the box is put back on its row afterwards
+function HistoryUI:StashNote()
+    local nb = self.noteBox
+    if not (nb and self.noteKey) then
+        self:HideNoteBox()
+        return
+    end
+    if nb:IsShown() and nb.person then self.noteDraft = nb:GetText() or "" end
+    self:HideNoteBox()
+end
+
+function HistoryUI:RestoreNote()
+    local key, draft = self.noteKey, self.noteDraft
+    if not key then return end
+    for _, row in ipairs(self.rightRows or {}) do
+        local d = row.personRow
+        if d and d.kind == "note" and d.p and row:IsShown() then
+            if (d.p.key or Addon.People:NoteName(d.p)) == key then
+                self:EditNote(row, d.p, draft)
+                return
+            end
+        end
+    end
 end
 
 -- Enter: the note is saved with the notes function that /fr note uses (an empty text deletes it; undo brings it back)
@@ -888,7 +924,7 @@ function HistoryUI:BindRightWindow()
     local cr = self.rightCustom
     local drops = self.activeTab == "DROPS"
     local people = self.activeTab == "PEOPLE"
-    self:CloseNote() -- 6d: a note being written belongs to the row it was opened on
+    self:StashNote() -- 6d: a note being written belongs to the row it was opened on, and comes back with it
     for slot = 1, people and PEOPLE_POOL or (drops and DROP_POOL or RIGHT_POOL) do
         local row = self:GetOrCreateRightRow(slot)
         local i = first + slot - 1
@@ -913,6 +949,7 @@ function HistoryUI:BindRightWindow()
         end
     end
     self:UpdateScrollbar(self.rightBar, total, RIGHT_VIEW_H, self.rightY)
+    self:RestoreNote()
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -1083,7 +1120,7 @@ function HistoryUI:Refresh()
         end
     end
     self:UpdateTabs()
-    self:CloseNote()
+    if self.activeTab == "PEOPLE" then self:StashNote() else self:CloseNote() end
     if self.wishBtn then
         if self.activeTab == "WISH" then self.wishBtn:Show() else self.wishBtn:Hide() end
     end
@@ -1653,6 +1690,7 @@ function HistoryUI:Initialize()
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
     f:SetMovable(true)
+    f:SetClampedToScreen(true) -- dragged or stored: the window never leaves the screen
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
@@ -1882,7 +1920,8 @@ function HistoryUI:Initialize()
     noteBox:SetFrameLevel((rightView:GetFrameLevel() or 1) + 30)
     noteBox:SetScript("OnEnterPressed", function() self:SaveNote() end)
     noteBox:SetScript("OnEscapePressed", function() self:CloseNote() end)
-    noteBox:SetScript("OnEditFocusLost", function() self:CloseNote() end)
+    -- clicking beside the box is a finished note, not a discarded one (Enter, Escape and the X still decide)
+    noteBox:SetScript("OnEditFocusLost", function(eb) if eb.person then self:SaveNote() end end)
     noteBox:Hide()
     self.noteBox = noteBox
 
@@ -1923,6 +1962,7 @@ function HistoryUI:ShowWishImport(text)
         f:SetPoint("CENTER")
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
+        f:SetClampedToScreen(true)
         f:EnableMouse(true)
         f:RegisterForDrag("LeftButton")
         f:SetScript("OnDragStart", f.StartMoving)

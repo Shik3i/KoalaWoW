@@ -356,10 +356,21 @@ function Addon:EnsureDB()
         ForeverRollDB.achievements = {} -- C8: [character key] = { got = { [id] = date }, prog = { [id] = { [entry id] = true } }, scan = n }
     end
 
+    -- a damaged saved variable must not break every event (a string where a table belongs): the containers are
+    -- checked here, the entries once per login in Migration
+    if type(ForeverRollDB.profiles) ~= "table" then
+        ForeverRollDB.profiles = {}
+    end
+    if type(ForeverRollDB.profileKeys) ~= "table" then
+        ForeverRollDB.profileKeys = {}
+    end
     local cfg = ForeverRollDB.config
     local name = self:GetProfileName()
     if name ~= self.DEFAULT_PROFILE then
         cfg = ForeverRollDB.profiles[name]
+        if type(cfg) ~= "table" then
+            cfg = ForeverRollDB.config -- the profile is gone (damaged data): the character falls back to Default
+        end
     end
     CopyDefaults(ForeverRollDB.config, DEFAULT_CONFIG)
     if cfg ~= ForeverRollDB.config then CopyDefaults(cfg, DEFAULT_CONFIG) end
@@ -1350,7 +1361,7 @@ local function HandleSlashCommand(rawMsg)
         Addon:Print(Addon:L("HELP_ACH"))
         Addon:Print(Addon:L("HELP_LOCK"))
         Addon:Print(Addon:L("HELP_MOVE"))
-        Addon:Print(Addon:L("HELP_TOUR"))
+        Addon:Print(Addon:L("HELP_INTRO"))
         Addon:Print(Addon:L("HELP_SHARE"))
         Addon:Print(Addon:L("HELP_SPLIT"))
         Addon:Print(Addon:L("HELP_OWNER"))

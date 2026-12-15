@@ -20,7 +20,7 @@ matrix("item value: vendor price always, the auction value from TSM's sale avera
     AucAdvanced = { API = { GetMarketValue = function() return 990000 end } }
     Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function() return 10 end } } }
     P:Invalidate()
-    local price, _, src = P:GetPrice(1234)
+    local price, src = P:GetPrice(1234)
     CK("TSM first", src, "TSM")
     CK("the sale average", asked, "DBRegionSaleAvg")
     CK("its price", price, 50000)
@@ -31,12 +31,12 @@ matrix("item value: vendor price always, the auction value from TSM's sale avera
     -- no sale average: Auctioneer
     TSM_API = { GetCustomPriceValue = function() return nil end }
     P:Invalidate()
-    price, _, src = P:GetPrice(1234)
+    price, src = P:GetPrice(1234)
     CK("then Auctioneer", src .. " " .. price, "Auctioneer 990000")
     -- no Auctioneer either: Auctionator
     AucAdvanced = nil
     P:Invalidate()
-    price, _, src = P:GetPrice(1234)
+    price, src = P:GetPrice(1234)
     CK("then Auctionator", src .. " " .. price, "Auctionator 10")
     -- soulbound: the vendor price, no auction value
     text = P:CardText(1234, 1, true)

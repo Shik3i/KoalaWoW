@@ -1038,11 +1038,41 @@ function RollEngine:OnChatMsgSystem(msg)
         return
     end
 
-    local targetGroup = nil
+    -- A /roll group is over when its round is over: a repeated roll of a player who already rolled in a group of at least
+    -- two players (and who is not one of the tied players answering a tie-break) opens the next round instead of joining
+    -- the old group. Without that the old group stayed open for the whole window, so every roll of the second round
+    -- joined it and was marked "ignored".
+    local window = cfg.customRollWindow or 20
+    local playerKey = Addon:NormalizePlayerKey(player)
     for i = #self.activeCustomGroups, 1, -1 do
         local g = self.activeCustomGroups[i]
-        if not g.finished and g.minVal == minVal and g.maxVal == maxVal and (now - (g.updatedAt or 0)) <= (cfg.customRollWindow or 20) then
-            targetGroup = g
+        if not g.finished and (now - (g.updatedAt or 0)) > window then
+            tremove(self.activeCustomGroups, i) -- out of its window: that round is over and takes no more rolls
+        end
+    end
+    local targetGroup, openTie, tieRoll = nil, nil, false
+    for i = #self.activeCustomGroups, 1, -1 do
+        local g = self.activeCustomGroups[i]
+        if not g.finished and g.minVal == minVal and g.maxVal == maxVal then
+            local _, tie = RollEngine.ResolveGroup(g)
+            local already, others = false, false
+            for _, r in ipairs(g.rolls) do
+                if Addon:NormalizePlayerKey(r.player) == playerKey then already = true else others = true end
+            end
+            if tie then
+                for _, p in ipairs(tie.pending) do
+                    if Addon:NormalizePlayerKey(p) == playerKey then tieRoll = true break end
+                end
+            end
+            -- while a tie-break runs the group takes every roll (the tied players answer, everybody else is marked).
+            -- A repeat in a round of at least two players is the start of the next round; a player who rolls twice in a
+            -- round nobody else joined yet is still the repeated roll it always was.
+            if tie or not (already and others) then
+                targetGroup, openTie = g, tie
+            else
+                g.finished = true -- that round is over and nothing is left to answer: a new one starts here
+                tremove(self.activeCustomGroups, i)
+            end
             break
         end
     end
@@ -1076,14 +1106,11 @@ function RollEngine:OnChatMsgSystem(msg)
         maxVal = maxVal,
         timestamp = now,
     }
-    local _, openTie = RollEngine.ResolveGroup(targetGroup)
-    local playerKey = Addon:NormalizePlayerKey(player)
-    for _, r in ipairs(targetGroup.rolls) do
-        if Addon:NormalizePlayerKey(r.player) == playerKey then newRoll.ignored = true break end
-    end
-    for _, p in ipairs(openTie and openTie.pending or {}) do
-        if Addon:NormalizePlayerKey(p) == playerKey then
-            newRoll.tie, newRoll.ignored = openTie.round, nil
+    if tieRoll then
+        newRoll.tie = openTie.round
+    else
+        for _, r in ipairs(targetGroup.rolls) do
+            if Addon:NormalizePlayerKey(r.player) == playerKey then newRoll.ignored = true break end
         end
     end
     tinsert(targetGroup.rolls, newRoll)

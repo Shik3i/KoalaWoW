@@ -208,6 +208,18 @@ local function OwnNameKnown()
     return name ~= (UNKNOWNOBJECT or "Unknown") and name ~= "Unknown"
 end
 
+-- one damaged entry must not abort the whole login: the ladder runs guarded and every stored element is checked
+local function Sanitize(db)
+    if type(db.runs) ~= "table" then db.runs = {} end
+    if type(db.customRolls) ~= "table" then db.customRolls = {} end
+    for i = #db.runs, 1, -1 do
+        if type(db.runs[i]) ~= "table" then table.remove(db.runs, i) end
+    end
+    for i = #db.customRolls, 1, -1 do
+        if type(db.customRolls[i]) ~= "table" then table.remove(db.customRolls, i) end
+    end
+end
+
 -- Called once per login after EnsureDB. Safe to call again: nothing changes the second time.
 function Addon:MigrateDB()
     if self.dbMigrated then
@@ -215,20 +227,22 @@ function Addon:MigrateDB()
     end
     self:EnsureDB()
     local db = ForeverRollDB
+    Sanitize(db)
     local version = tonumber(db.schemaVersion)
     if (not version or version <= CURRENT_SCHEMA) and (#db.runs > 0 or #db.customRolls > 0) and not OwnNameKnown() then
         return -- too early (name not available yet): retried at PLAYER_LOGIN / PLAYER_ENTERING_WORLD, nothing marked
     end
-    self.dbMigrated = true
 
     if version and version > CURRENT_SCHEMA then
+        self.dbMigrated = true
         self.dbFromNewerVersion = true -- written by a newer addon: read it as is, never rewrite it
         return
     end
 
-    if not version then
+    if not version or version < CURRENT_SCHEMA then
         if #db.runs == 0 and #db.customRolls == 0 then
-            db.schemaVersion = CURRENT_SCHEMA -- fresh database
+            db.schemaVersion = CURRENT_SCHEMA -- fresh database (or one whose history is empty): nothing to migrate
+            self.dbMigrated = true
             return
         end
         db.backupV1 = db.backupV1 or {
@@ -237,14 +251,28 @@ function Addon:MigrateDB()
             createdAt = time and time() or 0,
             logins = 0,
         }
-        self:RebuildRosterIndex()
-        self:MigrateToV2()
+        local ok, err = pcall(function()
+            self:RebuildRosterIndex()
+            self:MigrateToV2()
+        end)
+        if not ok then
+            -- the database stays as it is and is tried again at the next login (nothing is marked as done)
+            if self.Print then self:Print(self:L("MIG_FAILED", tostring(err):sub(1, 120))) end
+            return
+        end
         db.schemaVersion = CURRENT_SCHEMA
+        self.dbMigrated = true
         return
     end
 
-    self:RebuildRosterIndex()
-    self:ClaimOldRuns() -- old runs of a character that logs in for the first time since the migration
+    self.dbMigrated = true
+    local ok = pcall(function()
+        self:RebuildRosterIndex()
+        self:ClaimOldRuns() -- old runs of a character that logs in for the first time since the migration
+    end)
+    if not ok then
+        self.dbMigrated = false -- a damaged run must not stop the rest of the login; try again next time
+    end
 
     -- current schema: count logins and drop an old backup
     local backup = db.backupV1

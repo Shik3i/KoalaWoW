@@ -2,6 +2,8 @@ local addonName, Addon = ...
 
 -- C13/G7: optional auction value of an item. Nothing here is required: without any price addon every call
 -- answers nil and the UI shows nothing. Answers of other addons are never trusted blindly.
+-- No price addon tells how old its number is (TSM, Auctioneer and Auctionator answer a value and nothing else), so
+-- there is no age and no "old price" marker: a price is shown the way its source gives it.
 -- The order: the average sale price of TSM (what items really sold for), then Auctioneer's market value, then
 -- Auctionator (a scan is a snapshot: a single cheap or dear auction moves it a lot). The vendor price comes from the
 -- client itself.
@@ -13,7 +15,6 @@ local time = time
 
 local CACHE_SECONDS = 60
 local MAX_COPPER = 100000 * 10000 -- 100k gold: anything above is treated as garbage
-local STALE_SECONDS = 3 * 24 * 3600
 
 local cache = {}
 
@@ -31,16 +32,14 @@ local function FromAuctionator(itemID)
     local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
     if type(v1) ~= "table" or type(v1.GetAuctionPriceByItemID) ~= "function" then return nil end
     local ok, price = pcall(v1.GetAuctionPriceByItemID, "ForeverRoll", itemID)
-    price = ok and Sane(price) or nil
-    return price, nil
+    return ok and Sane(price) or nil
 end
 
 local function FromTSM(itemID)
     local api = _G["TSM_API"]
     if type(api) ~= "table" or type(api.GetCustomPriceValue) ~= "function" then return nil end
     local ok, price = pcall(api.GetCustomPriceValue, "DBRegionSaleAvg", "i:" .. itemID)
-    price = ok and Sane(price) or nil
-    return price, nil
+    return ok and Sane(price) or nil
 end
 
 local function ItemLinkOf(itemID)
@@ -57,8 +56,7 @@ local function FromAuctioneer(itemID)
     if type(api) ~= "table" or type(api.GetMarketValue) ~= "function" then return nil end
     local link = ItemLinkOf(itemID)
     local ok, price = pcall(api.GetMarketValue, type(link) == "string" and link or ("item:" .. itemID))
-    price = ok and Sane(price) or nil
-    return price, nil
+    return ok and Sane(price) or nil
 end
 
 local SOURCES = {
@@ -75,7 +73,7 @@ function PriceSource:VendorPrice(itemID)
     return Sane(sell)
 end
 
--- copper, ageInSeconds (nil = unknown), sourceName; nil when there is no usable price
+-- copper and the name of the source it came from; nil when there is no usable price
 function PriceSource:GetPrice(itemID)
     itemID = tonumber(itemID)
     if not itemID or itemID <= 0 or not Addon:GetConfig().showItemPrice then
@@ -84,26 +82,22 @@ function PriceSource:GetPrice(itemID)
     local now = time and time() or 0
     local hit = cache[itemID]
     if hit and now - hit.at < CACHE_SECONDS then
-        return hit.price, hit.age, hit.source
+        return hit.price, hit.source
     end
-    local price, age, source
+    local price, source
     for _, src in ipairs(SOURCES) do
-        local ok, p, a = pcall(src[2], itemID)
+        local ok, p = pcall(src[2], itemID)
         if ok and p then
-            price, age, source = p, a, src[1]
+            price, source = p, src[1]
             break
         end
     end
-    cache[itemID] = { at = now, price = price, age = age, source = source }
-    return price, age, source
+    cache[itemID] = { at = now, price = price, source = source }
+    return price, source
 end
 
 function PriceSource:Invalidate()
     cache = {}
-end
-
-function PriceSource:IsStale(age)
-    return age ~= nil and age > STALE_SECONDS
 end
 
 -- "12g 50s" style; copper below one silver stays in copper
@@ -117,8 +111,8 @@ function PriceSource:Format(copper)
     return format("%dc", copper)
 end
 
--- text for a card: the vendor price, then "≈ 12g" from the auction house (greyed and with the age when the price
--- is old; none for soulbound items); nil without any price
+-- text for a card: the vendor price, then "≈ 12g" from the auction house (none for soulbound items); nil without
+-- any price
 function PriceSource:CardText(itemID, count, isBoP)
     if not Addon:GetConfig().showItemPrice then return nil end
     local n = tonumber(count) or 1
@@ -126,15 +120,10 @@ function PriceSource:CardText(itemID, count, isBoP)
     local vendor = self:VendorPrice(itemID)
     local vtext = vendor and self:Format(vendor * n)
     if vtext then parts[#parts + 1] = "|cffcbd5e1" .. Addon:L("PRICE_VENDOR", vtext) .. "|r" end
-    local price, age = nil, nil
-    if not isBoP then price, age = self:GetPrice(itemID) end
+    local price = (not isBoP) and self:GetPrice(itemID) or nil
     local text = price and self:Format(price * n)
     if text then
-        if self:IsStale(age) then
-            parts[#parts + 1] = "|cff94a3b8" .. Addon:L("PRICE_APPROX_OLD", text, floor(age / 86400)) .. "|r"
-        else
-            parts[#parts + 1] = "|cffffd24d" .. Addon:L("PRICE_APPROX", text) .. "|r"
-        end
+        parts[#parts + 1] = "|cffffd24d" .. Addon:L("PRICE_APPROX", text) .. "|r"
     end
     if #parts == 0 then return nil end
     return table.concat(parts, " |cff64748b·|r ")

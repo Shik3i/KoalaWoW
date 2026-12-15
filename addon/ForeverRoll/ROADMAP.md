@@ -62,3 +62,6 @@ Effort: S up to about 1 day, M 2–4 days, L more than a week.
   - Does the data bar show up in Titan Panel or ElvUI?
   - Does Q4 recognise "already known" on Era through the scan tooltip?
   - Does the text-to-speech output (Q9) work on both clients?
+- The audit round: the note box of a person (is the text saved when the box loses the focus, does the box come back on
+  its row after a redraw), the checkbox rows of the options window (is the whole label clickable), the clamped windows
+  (history, wish import, soft reserve, tournament) and the default place of the tournament window on a 1024x768 client.

@@ -21,9 +21,14 @@ Addon.PartyTracker = PartyTracker
 local BACKDROP_TPL = BackdropTemplateMixin and "BackdropTemplate" or nil
 local TRACKED_UNITS = { "party1", "party2", "party3", "party4", "player" }
 
-local function EnsureMember(name)
+-- allowed (optional) is the set of keys that may get an entry: the session is persisted, so a name from a chat line or a
+-- loot message of somebody outside the group must not create anything (the table only ever grew)
+local function EnsureMember(name, allowed)
     local key = Addon:NormalizePlayerKey(name)
     if not key or key == "" then
+        return nil
+    end
+    if allowed and not allowed[key] then
         return nil
     end
     local m = PartyTracker.members[key]
@@ -311,6 +316,38 @@ local function CurrentRosterKeys()
     return keys
 end
 
+-- A session that is taken over after a /reload only keeps the players that are in the group now: it is written into the
+-- SavedVariables, so nothing may pile up in it over the evening. The own character always stays (the own balance of the
+-- last dungeon stays readable alone).
+local function PruneMembers(members, roster)
+    if type(members) ~= "table" then return end
+    local keep = roster or CurrentRosterKeys()
+    local own = Addon:GetPlayerName()
+    local ownKey = own and Addon:NormalizePlayerKey(own) or nil
+    for key in pairs(members) do
+        if not keep[key] and key ~= ownKey then members[key] = nil end
+    end
+end
+
+-- who may get an entry: a player of the group right now (a raid included), or the own character
+local function MemberKeys()
+    local keys = {}
+    local own = Addon:GetPlayerName()
+    if own then keys[Addon:NormalizePlayerKey(own)] = true end
+    local num = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+    if num > 0 then
+        local prefix = (IsInRaid and IsInRaid()) and "raid" or "party"
+        for i = 1, num do
+            local unit = prefix .. i
+            if UnitExists and UnitExists(unit) then
+                local name = Addon:GetUnitNameSafe(unit)
+                if name then keys[Addon:NormalizePlayerKey(name)] = true end
+            end
+        end
+    end
+    return keys
+end
+
 -- Counters live in ForeverRollDB.partySession so a /reload keeps them. The session is the one of the last group: it
 -- starts when a new group is joined (and after /fr resetparty) and goes on being shown after the group is left, also
 -- alone, so the own balance of the last dungeon stays readable. After a /reload or a relog it is taken up again when it
@@ -396,6 +433,8 @@ function PartyTracker:OnGroupRosterUpdate()
         if sameGroup then
             ForeverRollDB.partySession = saved
             self.members = saved.members
+            -- a session taken over after a /reload may hold players who left meanwhile: it only keeps this group
+            PruneMembers(self.members, roster)
         else
             self:StartSession()
         end
@@ -454,8 +493,9 @@ function PartyTracker:RecordItemRollResult(session)
     session.partyCounted = {}
     session.partyWinnerKey = nil
 
+    local allowed = MemberKeys()
     for _, p in ipairs(session.participants or {}) do
-        local m = EnsureMember(p.name)
+        local m = EnsureMember(p.name, allowed)
         if m then
             ApplyChoice(m, p.rollType, p.rollValue, 1)
             session.partyCounted[Addon:NormalizePlayerKey(p.name)] = { rollType = p.rollType, rollValue = p.rollValue }
@@ -463,7 +503,7 @@ function PartyTracker:RecordItemRollResult(session)
     end
 
     if session.outcome == "WON" and session.winner then
-        local wm = EnsureMember(session.winner)
+        local wm = EnsureMember(session.winner, allowed)
         if wm then
             wm.wins = wm.wins + 1
             session.partyWinnerKey = Addon:NormalizePlayerKey(session.winner)
@@ -475,7 +515,7 @@ end
 
 function PartyTracker:RecordDirectLoot(playerName)
     if not playerName then return end
-    local m = EnsureMember(playerName)
+    local m = EnsureMember(playerName, MemberKeys())
     if m then
         m.directLoot = m.directLoot + 1
         self:RefreshAll()

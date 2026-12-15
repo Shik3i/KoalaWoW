@@ -124,7 +124,7 @@ function Tour:Render()
     local f = self.frame
     if not f then return end
     local s = STEPS[self.step]
-    f.title:SetText("|cff34d399" .. Addon:L("TOUR_TITLE") .. "|r")
+    f.title:SetText("|cff34d399" .. Addon:L("INTRO_TITLE") .. "|r")
     f.counter:SetText(Addon:L("TOUR_STEP", self.step, #STEPS))
     f.body:SetText(Addon:L(s.text))
     f.act:SetText(Addon:L(s.act))

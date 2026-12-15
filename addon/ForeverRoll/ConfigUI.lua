@@ -289,20 +289,25 @@ function Layout:Check(configKey, labelKey, o)
             if need <= half then
                 lbl:SetWidth(0)
                 if lbl.SetWordWrap then lbl:SetWordWrap(false) end
+                ctrl.hitW = need - 8
                 return "half", m.row
             elseif need <= W then
                 lbl:SetWidth(0)
                 if lbl.SetWordWrap then lbl:SetWordWrap(false) end
+                ctrl.hitW = need - 8
                 return "full", m.row
             end
             lbl:SetWidth(W - 30)
             if lbl.SetWordWrap then lbl:SetWordWrap(true) end
+            ctrl.hitW = W - 4 -- the whole row: box and both lines of the text
             local h = lbl.GetStringHeight and lbl:GetStringHeight() or m.line
             return "full", max(m.row, ceil(tonumber(h) or m.line) + 8)
         end,
         place = function(m, x, y, w, h)
             cb:ClearAllPoints()
             cb:SetPoint("TOPLEFT", page, "TOPLEFT", x, -(y + floor((h - 22) / 2)))
+            -- the button covers the box and its text: a click on the label used to do nothing at all
+            cb:SetSize(ctrl.hitW or 22, 22)
         end,
     })
     return cb, ctrl
@@ -338,8 +343,12 @@ function Layout:Slider(configKey, labelKey, minVal, maxVal, step, formatter, o)
         -- SetValue fires this while the window refreshes: the step-snapped value must not be written back
         if ConfigUI.refreshing then return end
         local rounded = floor((value / step) + 0.5) * step
-        Addon:GetConfig()[configKey] = rounded
+        local cfg = Addon:GetConfig()
+        cfg[configKey] = rounded
         valTxt:SetText(formatter and formatter(rounded) or tostring(rounded))
+        -- a slider can gate other options (retainDays -> keepEpicWins): without this they stay greyed out until the
+        -- window is opened again
+        ConfigUI:ApplyDependencies(cfg)
         if o.onChanged then o.onChanged(rounded) end
     end)
     local ttKey = o.tt or (labelKey .. "_TT")
@@ -379,6 +388,7 @@ function Layout:Cycle(configKey, prefixKey, options, formatter, o)
     local function Apply(value)
         local holder, field = ConfigUI.ResolvePath(Addon:GetConfig(), configKey)
         holder[field] = value
+        ConfigUI:ApplyDependencies(Addon:GetConfig()) -- a choice can gate other options (as a slider can)
         ConfigUI:Refresh()
         if o.onChanged then o.onChanged(value) end
     end
