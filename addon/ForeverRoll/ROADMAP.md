@@ -42,7 +42,10 @@ Effort: S up to about 1 day, M 2–4 days, L more than a week.
 ## Open in-game checks
 
 - Edit mode and `/fr move`.
-- Pop-up words (RARE!/EPIC!, CLOSE!): position over the die, readability on the light theme, the pop on Era.
+- Leveling BiS wish list: do the stars (BiS, pre-BiS, account lists) give the golden card on Forever, and does a card show
+  "Wish list (Leveling BiS)"?
+- Pop-up words (RARE!/EPIC!, CLOSE!): position over the die, readability on the light theme, the pop and the light
+  behind the big ones on both clients, a LibSharedMedia font, the tone for an epic item.
 - The badge with FlareUI and `/fr owner`.
 - The raid tooltip.
 - Dice skins, animations and sounds.

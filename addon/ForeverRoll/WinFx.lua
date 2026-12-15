@@ -91,14 +91,44 @@ local function EnsureBeam(card)
     return beam
 end
 
--- a short word on the card (the frame is made with the card, RollStageUI)
-function WinFx:Callout(card, word, color)
-    local callout = card.callout
-    if callout.group:IsPlaying() then callout.group:Stop() end
-    callout.text:SetText(word)
-    callout.text:SetTextColor(color[1], color[2], color[3], 1)
-    callout.frame:Show()
-    callout.group:Play()
+-- A short word on the card (the frame is made with the card, RollStageUI). Big moments pop further, stay longer and
+-- have a light behind them. Words that come at once on several cards (a boss with four items) follow each other.
+local STAGGER, MAX_DELAY, BURST_GAP = 0.12, 0.48, 0.6
+local MAX_WIDTH, MIN_SIZE = 72, 10
+local burst, lastCall = 0, -100
+
+function WinFx:Callout(card, word, color, big)
+    local c = card.callout
+    if c.group:IsPlaying() then c.group:Stop() end
+    Addon:ApplyFont(c.text) -- the font and size chosen for the cards
+    c.text:SetText(word)
+    c.text:SetTextColor(color[1], color[2], color[3], 1)
+    -- over the die; a long word gets smaller (never wider than the free place next to the die: the title and the
+    -- status line end 72 pixels from the card's edge)
+    local width = c.text:GetStringWidth()
+    if type(width) == "number" and width > MAX_WIDTH then
+        local face, size, flags = c.text:GetFont()
+        if face then c.text:SetFont(face, math.max(MIN_SIZE, math.floor(size * MAX_WIDTH / width)), flags) end
+    end
+    if big then
+        c.glow:SetVertexColor(color[1], color[2], color[3], 0.85)
+        c.glow:Show()
+    else
+        c.glow:Hide()
+    end
+    local peak = big and 1.5 or 1.3
+    Addon.SetAnimScale(c.grow, 1.0, peak, peak)
+    Addon.SetAnimScale(c.settle, peak, 1.0, 1 / peak)
+    local hold = big and 0.7 or 0.45
+    c.rise:SetStartDelay(hold)
+    c.fadeOut:SetStartDelay(hold)
+    local now = GetTime()
+    if now - lastCall > BURST_GAP then burst = 0 end
+    c.delay = math.min(burst * STAGGER, MAX_DELAY)
+    burst, lastCall = burst + 1, now
+    c.wait:SetDuration(c.delay + 0.01)
+    c.frame:Show()
+    c.group:Play()
 end
 
 -- everything of the card's win animation ends on the spot and is out of sight (a card that is released or reused,

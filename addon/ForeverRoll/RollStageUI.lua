@@ -448,41 +448,53 @@ end
 
 -- A short word ("EPIC!", "CLOSE!") that pops up over the die, drifts up and is gone after about a second. It stays
 -- inside its own card (a stack of cards is never covered), below the close button and above the button row. It takes
--- no mouse and leaves the layout alone.
+-- no mouse and leaves the layout alone. WinFx:Callout sets word, size and timing.
+local CALLOUT_GLOW = "Interface\\AddOns\\ForeverRoll\\Textures\\d100_glow.tga"
 local function CreateCallout(card)
     local frame = CreateFrame("Frame", nil, card)
     frame:SetSize(112, 18)
-    frame:SetPoint("RIGHT", card, "TOPRIGHT", -6, -36)
+    frame:SetPoint("CENTER", card, "TOPRIGHT", -39, -36)
     frame:SetFrameLevel(card:GetFrameLevel() + 20) -- above the die and the buttons
     frame:Hide()
+    local glow = frame:CreateTexture(nil, "BACKGROUND")
+    glow:SetTexture(CALLOUT_GLOW)
+    glow:SetBlendMode("ADD")
+    glow:SetPoint("CENTER", frame, "CENTER", 0, 0)
+    glow:SetSize(100, 36)
+    glow:Hide()
     local text = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     text:SetPoint("CENTER", frame, "CENTER", 0, 0)
     local face, size = text:GetFont()
     if face then text:SetFont(face, size, "OUTLINE") end
     local group = frame:CreateAnimationGroup()
-    local pop = group:CreateAnimation("Scale")
-    pop:SetOrder(1)
-    pop:SetDuration(0.18)
-    pop:SetSmoothing("OUT")
-    Addon.SetAnimScale(pop, 1.35, 1.0, 1.0)
-    local fadeIn = group:CreateAnimation("Alpha")
-    fadeIn:SetOrder(1)
-    fadeIn:SetDuration(0.12)
-    fadeIn:SetFromAlpha(0)
-    fadeIn:SetToAlpha(1)
+    local function Alpha(order, from, to, duration)
+        local a = group:CreateAnimation("Alpha")
+        a:SetOrder(order)
+        a:SetFromAlpha(from)
+        a:SetToAlpha(to)
+        a:SetDuration(duration)
+        return a
+    end
+    -- the same two steps as the settle bounce of the die, so the pop works with SetScale as well (DiceWidget)
+    local function Scale(order, duration)
+        local a = group:CreateAnimation("Scale")
+        a:SetOrder(order)
+        a:SetDuration(duration)
+        a:SetOrigin("CENTER", 0, 0)
+        return a
+    end
+    local wait = Alpha(1, 0, 0, 0.01) -- unseen while the words of other cards go first
+    local grow = Scale(2, 0.12)
+    Alpha(2, 0, 1, 0.12)
+    local settle = Scale(3, 0.18)
     local rise = group:CreateAnimation("Translation")
-    rise:SetOrder(2)
-    rise:SetStartDelay(0.55)
+    rise:SetOrder(4)
     rise:SetDuration(0.35)
     rise:SetOffset(0, 10)
-    local fadeOut = group:CreateAnimation("Alpha")
-    fadeOut:SetOrder(2)
-    fadeOut:SetStartDelay(0.55)
-    fadeOut:SetDuration(0.35)
-    fadeOut:SetFromAlpha(1)
-    fadeOut:SetToAlpha(0)
+    local fadeOut = Alpha(4, 1, 0, 0.35)
     group:SetScript("OnFinished", function() frame:Hide() end)
-    card.callout = { frame = frame, text = text, group = group }
+    card.callout = { frame = frame, text = text, glow = glow, group = group, wait = wait, grow = grow, settle = settle,
+        rise = rise, fadeOut = fadeOut, delay = 0 }
 end
 
 local function CreateCard(parent)
@@ -1075,7 +1087,11 @@ local function RaidTimerOnUpdate(self, elapsed)
     local frac = min(1, left / max(1, s.seconds or 15))
     self.timerFill:SetWidth(max(1, self.timerBg:GetWidth() * frac))
     local c = TIMER_COLORS[(frac > 0.5 and 1) or (frac > 0.2 and 2) or 3]
-    self.timerFill:SetColorTexture(c[1], c[2], c[3], c[4])
+    local a = c[4]
+    if left <= 5 and left > 0 and Motion() then
+        a = 0.55 + 0.4 * (0.5 + 0.5 * sin(GetTime() * 8))
+    end
+    self.timerFill:SetColorTexture(c[1], c[2], c[3], a)
     local sec = ceil(left)
     if self.lastShownSec ~= sec then
         self.lastShownSec = sec
@@ -1227,7 +1243,10 @@ function RollStageUI:BuildCardModel(session)
     -- the index is built once, never per frame). Computed once per roll, nothing here asks the client.
     local parts = {}
     if not session.settled and not session.isSimulated then
-        if session.wish then parts[#parts + 1] = "|cffffd24d" .. Addon:L("WISH_TAG") .. "|r" end
+        if session.wish then
+            local tag = session.wishSource == "LEVELING_BIS" and Addon:L("WISH_TAG_SRC", "Leveling BiS") or Addon:L("WISH_TAG")
+            parts[#parts + 1] = "|cffffd24d" .. tag .. "|r"
+        end
         if session.passReason then parts[#parts + 1] = "|cffffffff" .. Addon:L("PASSHINT_" .. session.passReason) .. "|r" end
         if session.upgrade ~= nil and Addon.ItemRules then parts[#parts + 1] = Addon.ItemRules:UpgradeText(session.upgrade) end
         if session.itemID and Addon.History and Addon.History.GetItemStat then
@@ -2220,6 +2239,9 @@ end
 -- The words on a card. Returns the key of the moment (said once per roll), the word and its colour.
 local CLOSE_COLOR = { 1.00, 0.55, 0.15 }
 local QUALITY_CALLOUT = { [3] = "CALLOUT_RARE", [4] = "CALLOUT_EPIC", [5] = "CALLOUT_LEGENDARY" }
+local TIE_COLOR = { 0.75, 0.55, 1.00 }
+local QUALITY_WINDOW = 3 -- an item is new for this long: no "EPIC!" after a fight or a /reload
+local RESULT_WINDOW = 6 -- a result is news for this long (the die and the lines take their time): none after a fight
 
 -- Greed and disenchant roll against each other
 local function Tier(rollType) return rollType == "DE" and "GREED" or rollType end
@@ -2234,19 +2256,28 @@ local function WonByOne(rolls, winValue, counts)
     return winValue ~= nil and second ~= nil and winValue - second == 1
 end
 
+-- returns the key of the moment, the word, its colour and whether it is a big one (larger, with a light behind it)
 local function ResultCallout(s)
     local k = s.kind
     if k == "ITEM" then
         if not s.settled or not s.winner or s.inferred or s.outcome ~= "WON" then return nil end
-        if s.winRoll == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100 end
+        if s.winRoll == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100, true end
+        for _, p in ipairs(s.participants) do
+            if p.rollValue == 1 and Addon:IsLocalPlayer(p.name) then
+                return "result", Addon:L("CALLOUT_OUCH"), Addon.ROLL_COLORS.FAIL1
+            end
+        end
         if WonByOne(s.participants, s.winRoll, function(p)
             return not p.isWinner and Tier(p.rollType) == Tier(s.winType) and p.rollValue or nil
         end) then
             return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
         end
     elseif k == "RAID" then
+        if s.phase == "TIEBREAK" and s.tie then
+            return "tie" .. (s.tie.round or 1), Addon:L("CALLOUT_TIE"), TIE_COLOR, true
+        end
         if not s.finished or not s.winnerKey then return nil end
-        if s.winValue == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100 end
+        if s.winValue == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100, true end
         if WonByOne(s.rolls, s.winValue, function(r)
             return r.spec == s.winSpec and r.key ~= s.winnerKey and not r.ignored and r.value or nil
         end) then
@@ -2256,7 +2287,7 @@ local function ResultCallout(s)
         local last = s.rolls and s.rolls[#s.rolls]
         if not last or s.aborted then return nil end
         if s.finished then
-            if last.value == 1 then return "result", Addon:L("ROLL_BOOM") .. "!", Addon.ROLL_COLORS.FAIL1 end
+            if last.value == 1 then return "result", Addon:L("ROLL_BOOM") .. "!", Addon.ROLL_COLORS.FAIL1, true end
         elseif last.value == 2 then
             return "roll" .. #s.rolls, Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
         end
@@ -2264,9 +2295,15 @@ local function ResultCallout(s)
         -- an open round has no end: the word is about the roll that has just come in
         local rolls = s.rolls or {}
         local last = rolls[#rolls]
+        if s.tie and not s.winner then
+            return "tie" .. (s.tie.round or 1), Addon:L("CALLOUT_TIE"), TIE_COLOR, true
+        end
         if not last or last.ignored or last.tie then return nil end
         if last.value == last.maxVal and last.maxVal >= 100 then
-            return "roll" .. #rolls, last.value .. "!", Addon.ROLL_COLORS.CRIT100
+            return "roll" .. #rolls, last.value .. "!", Addon.ROLL_COLORS.CRIT100, true
+        end
+        if last.value == 1 and last.maxVal >= 100 and Addon:IsLocalPlayer(last.player) then
+            return "roll" .. #rolls, Addon:L("CALLOUT_OUCH"), Addon.ROLL_COLORS.FAIL1
         end
         local best
         for i = 1, #rolls - 1 do
@@ -2280,29 +2317,52 @@ local function ResultCallout(s)
     return nil
 end
 
-local function Say(card, key, word, color)
-    local s = card.session
-    s.callouts = s.callouts or {}
-    if s.callouts[key] then return end
-    s.callouts[key] = true
-    Addon.WinFx:Callout(card, word, color)
+-- what was said on a roll, and when a moment was first seen: kept here, not in the session (sessions are copied and saved)
+local said = setmetatable({}, { __mode = "k" })
+local function Memo(s)
+    local m = said[s]
+    if not m then
+        m = { done = {}, seen = {} }
+        said[s] = m
+    end
+    return m
+end
+
+local function Say(card, key, word, color, big)
+    local m = Memo(card.session)
+    if m.done[key] then return end
+    m.done[key] = true
+    Addon.WinFx:Callout(card, word, color, big)
 end
 
 -- The quality of an item as soon as its roll is offered; a result only once it is on the card (die at rest, lines in).
 function RollStageUI:TryCallout(card)
     local s = card.session
     local cfg = Addon:GetConfig()
-    if not s or not card.inUse or not cfg.rollCallouts or cfg.reducedMotion or Dense(s) or not card:IsVisible() then return end
+    if not s or not card.inUse or not cfg.rollCallouts or cfg.reducedMotion or Dense(s) then return end
     if s.kind == "ITEM" and not s.settled then
+        if not card:IsVisible() then return end
+        if s.minimized or self.queuedMini[s.id] then return end
+        if s.expiresAt and s.rollTime and GetTime() - (s.expiresAt - s.rollTime) > QUALITY_WINDOW then return end
         local q = min(s.quality or 0, 5)
-        if QUALITY_CALLOUT[q] and not s.minimized and not self.queuedMini[s.id] then
-            Say(card, "quality", Addon:L(QUALITY_CALLOUT[q]), { Addon:GetQualityColor(q) })
+        if s.wish then
+            Say(card, "quality", Addon:L("CALLOUT_WISH"), WISH_BORDER, true)
+        elseif QUALITY_CALLOUT[q] then
+            Say(card, "quality", Addon:L(QUALITY_CALLOUT[q]), { Addon:GetQualityColor(q) }, q >= 4)
         end
         return
     end
-    if card.revealing or card.inBegin or card.deferResult or card.dice.scrambleActive then return end
-    local key, word, color = ResultCallout(s)
-    if key then Say(card, key, word, color) end
+    local key, word, color, big = ResultCallout(s)
+    if not key then return end
+    local m = Memo(s)
+    if m.done[key] then return end
+    m.seen[key] = m.seen[key] or GetTime()
+    if not card:IsVisible() or card.revealing or card.inBegin or card.deferResult or card.dice.scrambleActive then return end
+    if GetTime() - m.seen[key] > RESULT_WINDOW then
+        m.done[key] = true -- it happened while nobody looked
+        return
+    end
+    Say(card, key, word, color, big)
 end
 
 -- The win animation of a card, once per roll: when the result is there (die at rest, lines in). Own wins always,
@@ -2444,7 +2504,8 @@ function RollStageUI:ToggleWish(session)
     elseif result == "REMOVED" then Addon:Print(Addon:L("WISH_REMOVED_UNDO", name))
     else Addon:Print(Addon:L("WISH_ERR")) end
     if result then
-        session.wish = Addon.Wishlist:IsWished(session.itemID) or nil
+        session.wishSource = Addon.Wishlist:WishSource(session.itemID)
+        session.wish = session.wishSource and true or nil
         if session.wish and session.compactRow and not session.noCard then session.compactRow = nil end
         self:UpdateCard(session, nil)
         self:OrderForWish()

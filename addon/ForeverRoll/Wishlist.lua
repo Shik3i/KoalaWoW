@@ -31,9 +31,36 @@ function Wishlist:Has(itemID)
     return t ~= nil and t[itemID] ~= nil
 end
 
--- only for rolls: switched off = no hit
+-- Forever Leveling BiS (its documented API, version 6 and up): the items the player starred on any list they see. Read at
+-- the moment of a roll, never copied or saved (its terms). Items an alt put on an account list are left out: the golden
+-- card is for the items of this character. Every answer of another addon is checked, nothing here can raise an error.
+local function LevelingBiSHas(itemID)
+    local api = _G.ForeverLevelingBiS_API
+    if type(api) ~= "table" or (tonumber(api.version) or 1) < 6 or type(api.GetWishLists) ~= "function" then return false end
+    local ok, lists = pcall(api.GetWishLists)
+    if not ok or type(lists) ~= "table" then return false end
+    for _, list in ipairs(lists) do
+        if type(list) == "table" and type(list.items) == "table" then
+            for _, item in ipairs(list.items) do
+                if type(item) == "table" and tonumber(item.id) == itemID and item.by == nil then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- "OWN" (the list of this addon), "LEVELING_BIS" or nil. Only for rolls: switched off = no hit.
+function Wishlist:WishSource(itemID)
+    itemID = tonumber(itemID)
+    local cfg = Addon:GetConfig()
+    if not itemID or not cfg.wishlistEnabled then return nil end
+    if self:Has(itemID) then return "OWN" end
+    if cfg.wishFromLevelingBiS and LevelingBiSHas(itemID) then return "LEVELING_BIS" end
+    return nil
+end
+
 function Wishlist:IsWished(itemID)
-    return Addon:GetConfig().wishlistEnabled and self:Has(itemID) or false
+    return self:WishSource(itemID) ~= nil
 end
 
 function Wishlist:Count()

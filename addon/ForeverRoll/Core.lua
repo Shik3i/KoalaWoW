@@ -150,6 +150,7 @@ local DEFAULT_CONFIG = {
     showItemPrice = true,     -- auction value from an installed price addon (optional)
     showRivalLine = true, -- C7: the record against the opponent on a Deathroll card
     showPassAllButton = true, -- one click passes all open rolls on screen
+    wishFromLevelingBiS = true, -- the stars of Forever Leveling BiS count as wish list too (read live, never copied)
     wishlistEnabled = true,   -- C14: a roll for an item of the wish list gets a golden card, a sound and the top place
     softResShow = true,       -- C12: a loot card says who reserved the item (soft reserve list); only a hint
     masterLootHelp = true,    -- C11: the raid roll card offers "give to <winner>" while the master looter has the loot window open
@@ -164,7 +165,7 @@ local DEFAULT_CONFIG = {
     fontScale = 100,    -- E5: 80-140 (percent)
     cardTexture = "DEFAULT", -- M6: DEFAULT (plain colour) or the name of a LibSharedMedia background/statusbar texture
     fontFace = "DEFAULT", -- E4: DEFAULT (the client font) or the name of a LibSharedMedia font (only read when present)
-    soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT", WISH = "DEFAULT" }, -- E8
+    soundChoices = { WIN = "DEFAULT", CRIT100 = "DEFAULT", FAIL1 = "DEFAULT", NEWROLL = "DEFAULT", WARN = "DEFAULT", ROLL = "DEFAULT", WISH = "DEFAULT", EPICDROP = "DEFAULT" }, -- E8
     colorblind = false,  -- E7: blue/yellow/purple plus symbols; a win is not shown by green alone
     retainDays = 0,        -- E18: runs older than this many days are removed (0 = never; a removal can be undone)
     keepEpicWins = true,   -- E18: runs with an epic win of yours are never removed automatically
@@ -839,7 +840,7 @@ end
 -- Only SOUNDKIT names that exist in both clients. isOwn: the roll belongs to the local player.
 -- At most one sound per SOUND_GAP seconds: inside that window only a more important sound gets through.
 local SOUND_GAP = 0.5
-local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NEWROLL = 1, WISH = 2 }
+local SOUND_PRIORITY = { WIN = 3, CRIT100 = 2, FAIL1 = 2, WARN = 2, ROLL = 1, NEWROLL = 1, WISH = 2, EPICDROP = 2 }
 local lastSoundAt, lastSoundPrio = -100, 0
 
 -- E8: sounds the player can pick per event (all SOUNDKIT keys exist on both clients)
@@ -894,6 +895,8 @@ local function ResolveSound(kind, cfg, ignoreSwitches)
         return (sk and sk.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
     elseif kind == "NEWROLL" and (on or cfg.soundNewRoll) then
         return sk and sk.IG_QUEST_LIST_OPEN
+    elseif kind == "EPICDROP" and (on or cfg.soundNewRoll) then
+        return sk and sk.UI_BNET_TOAST
     elseif kind == "WARN" and (on or cfg.soundWarn) then
         return sk and sk.ALARM_CLOCK_WARNING_2
     end

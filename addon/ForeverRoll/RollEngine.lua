@@ -514,7 +514,8 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     session.compactRow = (mode == "COMPACT" or (session.quality or 1) < (cfg.minCardQuality or 0)) or nil
 
     -- C14: an item of the wish list always gets a full card (never a slim row) and the top place; C15 / F3: hints
-    session.wish = (not session.isSimulated and session.itemID and Addon.Wishlist and Addon.Wishlist:IsWished(session.itemID)) or nil
+    session.wishSource = (not session.isSimulated and session.itemID and Addon.Wishlist and Addon.Wishlist:WishSource(session.itemID)) or nil
+    session.wish = session.wishSource and true or nil
     if session.wish and not session.noCard then session.compactRow = nil end
     if Addon.ItemRules then Addon.ItemRules:Evaluate(session) end
     -- C12: who reserved the item is a hint on the card. When the player is one of them the card is a full one (like the
@@ -549,7 +550,9 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
             end
         end
     else
-        Addon:PlayRollSound("NEWROLL", true)
+        -- an epic or legendary item has a tone of its own, under the same switch as the "new roll" tone
+        local epic = (session.quality or 1) >= 4 and Addon:GetConfig().soundNewRoll and not session.restored
+        Addon:PlayRollSound(epic and "EPICDROP" or "NEWROLL", true)
     end
     Addon:FlashTaskbar()
 
@@ -1229,7 +1232,8 @@ function RollEngine:SimulateItemRoll(forceWin)
         { name = "Truestrike Shoulders", link = "|cff0070dd|Hitem:12927::::::::60:::::::|h[Truestrike Shoulders]|h|r", quality = 3, tex = "Interface\\Icons\\INV_Shoulder_10" },
         { name = "Felcloth Gloves", link = "|cff1eff00|Hitem:18407::::::::60:::::::|h[Felcloth Gloves]|h|r", quality = 2, tex = "Interface\\Icons\\INV_Gauntlets_19" },
     }
-    local pick = sampleItems[((self.simCounter - 1) % #sampleItems) + 1]
+    -- the preview shows the epic one, so that its word and light can be seen
+    local pick = forceWin and sampleItems[1] or sampleItems[((self.simCounter - 1) % #sampleItems) + 1]
     local me = Addon:GetPlayerName()
     local myClass = Addon:GetUnitClassFile("player")
 

@@ -114,3 +114,146 @@ matrix("callouts: open rounds, deathroll, and the switches", (env) => {
   `);
   assert.deepEqual(env.eval("FAILS"), []);
 });
+
+matrix("callouts: several drops follow each other, an old roll is not new, wish, tie and a 1", (env) => {
+  env.login();
+  env.run(`${PRE}
+    Cfg().maxVisibleCards = 12
+    local delays = {}
+    for i = 1, 3 do delays[i] = CardOf(StartRoll("Beute" .. i, { q = 4 })).callout.delay end
+    CK("first at once", delays[1], 0)
+    CK("second a moment later", delays[2] > delays[1], true)
+    CK("third after the second", delays[3] > delays[2], true)
+    Advance(2)
+    CK("after a quiet moment at once again", CardOf(StartRoll("Spaet", { q = 4 })).callout.delay, 0)
+
+    Cfg().rollCallouts = false
+    local old = CardOf(StartRoll("Alt", { q = 4 }))
+    Advance(5)
+    Cfg().rollCallouts = true
+    ADDON.RollStageUI:UpdateCard(old.session)
+    CK("no EPIC for a roll that is not new any more", Callout(old), nil)
+
+    ADDON.Wishlist:Toggle(Link(555, "Traum"))
+    CK("a wish item says so", Said(CardOf(StartRoll("Traum", { id = 555, q = 4 }))), W("WISH"))
+
+    Party(3) Fire("GROUP_ROSTER_UPDATE") Advance(100)
+    local function Custom() for _, c in ipairs(ADDON.RollStageUI.activeCards) do if c.session.kind == "CUSTOM" then return c end end end
+    Roll("Mira Wald", 40, 100) Advance(2)
+    Roll("Torben Stein", 40, 100) Advance(2)
+    CK("same top value", Said(Custom()), W("TIE"))
+    CK("the big ones have their light", Custom().callout.glow:IsShown() or not Custom().callout.frame:IsShown(), true)
+  `);
+  assert.deepEqual(env.eval("FAILS"), []);
+});
+
+matrix("callouts: an own 1 and a tone of its own for an epic item", (env) => {
+  env.login();
+  env.run(`${PRE}
+    local function Heard(id) local n = 0 for _, x in ipairs(SOUNDS) do if x == id then n = n + 1 end end return n end
+    local function Open(name, o) SOUNDS = {} Advance(10) local r = StartRoll(name, o) return r end
+    local NEW, EPIC = SOUNDKIT.IG_QUEST_LIST_OPEN, SOUNDKIT.UI_BNET_TOAST
+    Cfg().maxVisibleCards = 12
+    Open("Lila", { q = 4 })
+    CK("epic: its own tone", Heard(EPIC), 1)
+    CK("epic: not the plain one as well", Heard(NEW), 0)
+    Open("Blau", { q = 3 })
+    CK("rare: the plain tone", Heard(NEW), 1)
+    CK("rare: no epic tone", Heard(EPIC), 0)
+    ADDON.Wishlist:Toggle(Link(556, "Wunsch"))
+    Open("Wunsch", { id = 556, q = 4 })
+    CK("wish keeps precedence", Heard(SOUNDKIT.READY_CHECK) == 1 and Heard(EPIC) == 0, true)
+    Cfg().soundNewRoll = false
+    Open("Stumm", { q = 4 })
+    CK("new roll tone off: no tone", #SOUNDS, 0)
+    Cfg().soundNewRoll = true
+    Cfg().soundChoices.EPICDROP = "OFF"
+    Open("Aus", { q = 4 })
+    CK("choice off: no tone", #SOUNDS, 0)
+    Cfg().soundChoices.EPICDROP = nil -- a profile from before this key
+    Open("Alt", { q = 4 })
+    CK("no key: the default", Heard(EPIC), 1)
+
+    local own = StartRoll("Pech", { q = 2 })
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_NEED, LOOTHISTORY_ID, 1, ItemLink(own), PNAME))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_NEED, LOOTHISTORY_ID, 50, ItemLink(own), "Mira Wald"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Mira Wald", ItemLink(own)))
+    Pass(3)
+    CK("my 1", Said(CardOf(own)), W("OUCH"))
+  `);
+  assert.deepEqual(env.eval("FAILS"), []);
+});
+
+matrix("callouts: raid roll - tie and one point", (env) => {
+  env.login();
+  env.run(`${PRE}
+    Cfg().maxVisibleCards = 12
+    Party(3) Fire("GROUP_ROSTER_UPDATE") Advance(100)
+    local function Round(name, a, b)
+      ADDON.RaidRoll:Start(name, 60)
+      local card
+      for _, c in ipairs(ADDON.RollStageUI.activeCards) do if c.session.kind == "RAID" and not c.session.finished then card = c end end
+      Roll("Mira Wald", a, 100) Advance(1) Roll("Torben Stein", b, 100) Advance(1)
+      ADDON.RaidRoll:End(card.session, "STOP") Pass(3)
+      return card
+    end
+    CK("raid: one point", Said(Round("Dolch", 61, 60)), W("CLOSE"))
+    CK("raid: tie", Said(Round("Ring", 70, 70)), W("TIE"))
+  `);
+  assert.deepEqual(env.eval("FAILS"), []);
+});
+
+matrix("callouts: a long word shrinks instead of covering the title, only my own 1, nothing for what nobody saw", (env) => {
+  env.login();
+  env.run(`${PRE}
+    Cfg().maxVisibleCards = 12
+    Cfg().fontScale = 140
+    for _, q in ipairs({ 5, 4 }) do
+      local card = CardOf(StartRoll("Lang" .. q, { q = q }))
+      local word = Said(card)
+      local _, size = Callout(card).text:GetFont()
+      CK("word " .. word .. " fits the free place", size * 0.6 * #word <= 72.5, true)
+      local at = Callout(card).frame._pts[1]
+      CK("it stays over the die", at[4] == -39, true)
+    end
+    Cfg().fontScale = 100
+
+    Party(3) Fire("GROUP_ROSTER_UPDATE") Advance(100)
+    local function Custom() for _, c in ipairs(ADDON.RollStageUI.activeCards) do if c.session.kind == "CUSTOM" then return c end end end
+    PLAYED = {} -- the cards of the pool are used again: count what plays from here
+    Roll("Mira Wald", 1, 100) Advance(2)
+    CK("the 1 of another is not worth a word", Times(Custom()), 0)
+    Roll("Torben Stein", 50, 100) Advance(2)
+    Roll(PNAME, 1, 100) Pass(3)
+    CK("my own 1", Said(Custom()), W("OUCH"))
+    CK("my own 1: once", Times(Custom()), 1)
+
+    -- a result that came while the card was hidden is not announced afterwards
+    Cfg().autoHideLost = 0 -- the card stays (0), so that there is one to look at afterwards
+    local r = StartRoll("Versteckt", { q = 2 })
+    local card = CardOf(r)
+    ADDON.RollStageUI.anchor:Hide() -- the stage is hidden (combat)
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_NEED, LOOTHISTORY_ID, 61, ItemLink(r), "Mira Wald"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_NEED, LOOTHISTORY_ID, 60, ItemLink(r), "Torben Stein"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Mira Wald", ItemLink(r)))
+    Advance(10)
+    ADDON.RollStageUI.anchor:Show()
+    PLAYED = {}
+    ADDON.RollStageUI:UpdateCard(card.session)
+    CK("old news stays quiet", Times(card), 0)
+  `);
+  assert.deepEqual(env.eval("FAILS"), []);
+});
+
+matrix("callouts: a restored roll keeps the plain new-roll tone; the sessions stay clean", (env) => {
+  env.run("Party(4) Fire('GROUP_ROSTER_UPDATE') R = ReloadRoll('Zurueck', 20, { q = 4 }) SOUNDS = {}");
+  env.login();
+  env.run(`${PRE}
+    local n = 0 for _, id in ipairs(SOUNDS) do if id == SOUNDKIT.UI_BNET_TOAST then n = n + 1 end end
+    CK("no epic tone after a reload", n, 0)
+    local s = Session(R)
+    local keys = 0 for _ in pairs(s) do keys = keys + 1 end
+    CK("nothing of the words in the session", s.callouts, nil)
+  `);
+  assert.deepEqual(env.eval("FAILS"), []);
+});

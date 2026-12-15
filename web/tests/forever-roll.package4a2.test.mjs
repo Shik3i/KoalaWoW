@@ -208,7 +208,7 @@ matrix("D7: dependent options are greyed out and ignore clicks", (env) => {
     CK("channel greyed too", ctrl("soundChannel").disabled, true)
     local tests = 0
     for _, a in ipairs(ADDON.ConfigUI.actionButtons) do if a.dep == "soundEnabled" then tests = tests + 1 CK("test button greyed", a.disabled, true) end end
-    CK("seven test buttons (C14 added the wish list tone to the six events)", tests, 7)
+    CK("eight test buttons (C14 added the wish list tone to the six events, the epic item tone came after)", tests, 8)
     cfg.soundEnabled = true ADDON.ConfigUI:Refresh()
     CK("on again", ctrl("soundOnWin").disabled, false)
     CK("on again: alpha", ctrl("soundOnWin").widget:GetAlpha(), 1)

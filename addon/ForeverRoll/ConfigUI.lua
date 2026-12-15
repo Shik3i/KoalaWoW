@@ -1154,6 +1154,7 @@ local function BuildPages(X)
         end })
         L:Header("CS_HINTS")
         L:Check("wishlistEnabled", "CFG_WISHLIST")
+        L:Check("wishFromLevelingBiS", "CFG_WISH_FLB", { dep = "wishlistEnabled" })
         L:Check("showUpgradeHint", "CFG_UPGRADE_HINT")
         L:Check("passHints", "CFG_PASS_HINTS")
         L:Check("classHints", "CFG_CLASS_HINTS", { onChanged = X.redrawCards })
@@ -1334,7 +1335,7 @@ local function BuildPages(X)
             return Addon:L("CHANNEL_" .. tostring(v))
         end, { dep = "soundEnabled" })
         L:Header("SEC_SOUND_CHOICE")
-        for _, kind in ipairs({ "NEWROLL", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1", "WISH" }) do
+        for _, kind in ipairs({ "NEWROLL", "EPICDROP", "WARN", "ROLL", "WIN", "CRIT100", "FAIL1", "WISH" }) do
             L:Cycle("soundChoices." .. kind, "SND_" .. kind, function() return Addon:ListSoundChoices() end, function(v)
                 if type(v) == "string" and v:sub(1, 4) == "LSM:" then return v:sub(5) end -- M6: LibSharedMedia
                 return Addon:L("SNDCHOICE_" .. tostring(v))
