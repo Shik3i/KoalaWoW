@@ -1084,6 +1084,9 @@ function HistoryUI:Refresh()
     end
     self:UpdateTabs()
     self:CloseNote()
+    if self.wishBtn then
+        if self.activeTab == "WISH" then self.wishBtn:Show() else self.wishBtn:Hide() end
+    end
 
     self:ClearPool(self.leftRows)
     self:ClearPool(self.rightRows)
@@ -1735,6 +1738,16 @@ function HistoryUI:Initialize()
     end)
     self.srBtn = srBtn
 
+    -- the text import of the wish list: a way in, shown on the wish tab only
+    local wishBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    wishBtn:SetSize(100, 22)
+    wishBtn:SetPoint("RIGHT", srBtn, "LEFT", -6, 0)
+    wishBtn:SetText(Addon:L("BTN_WISH_IMPORT"))
+    FitButton(wishBtn, 100)
+    wishBtn:SetScript("OnClick", function() HistoryUI:ShowWishImport() end)
+    wishBtn:Hide()
+    self.wishBtn = wishBtn
+
     local filterBar = CreateFrame("Frame", nil, f)
     filterBar:SetSize(668, 28)
     filterBar:SetPoint("TOPLEFT", 16, -74)
@@ -1892,6 +1905,98 @@ function HistoryUI:Initialize()
     self.frame = f
 end
 
+-- the text import of the wish list: one box, the preview below, nothing is saved before "Add". Built when first opened.
+function HistoryUI:RefreshWishImport()
+    local f = self.wishImport
+    if not f then return end
+    local plan = Addon.Wishlist:PlanImport(f.edit:GetText())
+    f.plan = plan
+    local empty = (f.edit:GetText() or ""):match("^%s*$") ~= nil
+    f.summary:SetText(empty and Addon:L("WISH_IMP_HINT") or Addon.Wishlist:ImportSummary(plan))
+    if #plan.new > 0 then f.apply:Enable() else f.apply:Disable() end
+end
+
+function HistoryUI:ShowWishImport(text)
+    if not self.wishImport then
+        local f = CreateFrame("Frame", "ForeverRollWishImportFrame", UIParent, BACKDROP_TPL)
+        f:SetSize(520, 330)
+        f:SetPoint("CENTER")
+        f:SetFrameStrata("DIALOG")
+        f:SetMovable(true)
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+        if f.SetBackdrop then
+            f:SetBackdrop({
+                bgFile = "Interface\\Buttons\\WHITE8X8",
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                tile = true, tileSize = 16, edgeSize = 16,
+                insets = { left = 4, right = 4, top = 4, bottom = 4 },
+            })
+            f:SetBackdropColor(0.05, 0.07, 0.11, 0.97)
+            f:SetBackdropBorderColor(0.24, 0.34, 0.48, 0.95)
+        end
+        f:Hide()
+        if UISpecialFrames then table.insert(UISpecialFrames, "ForeverRollWishImportFrame") end
+        f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        f.title:SetPoint("TOPLEFT", 16, -14)
+        local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", -6, -6)
+        close:SetScript("OnClick", function() f:Hide() end)
+        f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.hint:SetPoint("TOPLEFT", 16, -42)
+        f.hint:SetWidth(488)
+        f.hint:SetHeight(44)
+        f.hint:SetJustifyH("LEFT")
+        f.hint:SetJustifyV("TOP")
+        local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 16, -92)
+        scroll:SetSize(468, 110)
+        local edit = CreateFrame("EditBox", nil, scroll)
+        edit:SetMultiLine(true)
+        edit:SetAutoFocus(false)
+        edit:SetFontObject(ChatFontNormal or GameFontHighlightSmall)
+        edit:SetWidth(448)
+        if edit.SetMaxBytes then edit:SetMaxBytes(64 * 1024) end
+        scroll:SetScrollChild(edit)
+        edit:SetScript("OnTextChanged", function() HistoryUI:RefreshWishImport() end)
+        edit:SetScript("OnEscapePressed", function() f:Hide() end)
+        f.edit = edit
+        f.summary = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        f.summary:SetPoint("TOPLEFT", 16, -210)
+        f.summary:SetWidth(488)
+        f.summary:SetHeight(70)
+        f.summary:SetJustifyH("LEFT")
+        f.summary:SetJustifyV("TOP")
+        f.apply = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        f.apply:SetSize(150, 24)
+        f.apply:SetPoint("BOTTOMLEFT", 16, 16)
+        f.apply:SetScript("OnClick", function()
+            local n = Addon.Wishlist:ApplyImport(f.plan)
+            Addon:Print(Addon:L("WISH_IMP_DONE", n))
+            f:Hide()
+        end)
+        f.close = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        f.close:SetSize(110, 24)
+        f.close:SetPoint("LEFT", f.apply, "RIGHT", 8, 0)
+        f.close:SetScript("OnClick", function() f:Hide() end)
+        -- closing it in any way throws the text away
+        f:SetScript("OnHide", function() edit:SetText("") edit:ClearFocus() end)
+        self.wishImport = f
+    end
+    local f = self.wishImport
+    f.title:SetText("|cff34d399" .. Addon:L("WISH_IMP_TITLE") .. "|r")
+    f.hint:SetText(Addon:L("WISH_IMP_TEXT"))
+    f.apply:SetText(Addon:L("WISH_IMP_APPLY"))
+    FitButton(f.apply, 150)
+    f.close:SetText(Addon:L("WISH_IMP_CLOSE"))
+    f:Show()
+    f.edit:SetText(type(text) == "string" and text or "")
+    self:RefreshWishImport()
+    f.edit:SetFocus()
+end
+
 function HistoryUI:RefreshLocale()
     if not self.frame then return end
     self.titleText:SetText("|cff34d399" .. Addon:L("HIST_TITLE") .. "|r")
@@ -1900,5 +2005,7 @@ function HistoryUI:RefreshLocale()
     self.exportBtn:SetText(Addon:L("BTN_EXPORT"))
     self.srBtn:SetText(Addon:L("BTN_SR"))
     FitButton(self.srBtn, 100)
+    self.wishBtn:SetText(Addon:L("BTN_WISH_IMPORT"))
+    FitButton(self.wishBtn, 100)
     self:Refresh()
 end

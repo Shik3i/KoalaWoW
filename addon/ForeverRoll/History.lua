@@ -752,6 +752,8 @@ function History:Undo()
         op.entry.settledAt = op.before
     elseif op.kind == "WISH" then
         Addon.Wishlist:Restore(op.charKey, op.entry) -- C14
+    elseif op.kind == "WISH_IMPORT" then
+        Addon.Wishlist:UndoImport(op.charKey, op.entries) -- an import takes back all of its items at once
     elseif op.kind == "NOTE" then
         Addon.Notes:Restore(op.key, op.entry) -- C19
     elseif op.kind == "SR" then

@@ -42,6 +42,8 @@ Effort: S up to about 1 day, M 2–4 days, L more than a week.
 ## Open in-game checks
 
 - Edit mode and `/fr move`.
+- Wish list text import (wish tab, "Import", or `/fr wish import`): does pasting a Wowhead address, item links and an ID list
+  work in the real edit box, and do the names fill in after a moment?
 - Leveling BiS wish list: do the stars (BiS, pre-BiS, account lists) give the golden card on Forever, and does a card show
   "Wish list (Leveling BiS)"?
 - Pop-up words (RARE!/EPIC!, CLOSE!): position over the die, readability on the light theme, the pop and the light

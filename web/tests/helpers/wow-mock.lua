@@ -75,6 +75,9 @@ function M:SetTexture(p) self._tex = p end
 function M:SetBackdrop(t) self._backdrop = t end
 function M:SetEnabled(b) self._en = b end
 function M:IsEnabled() return self._en ~= false end
+function M:Enable() self._en = true end
+function M:Disable() self._en = false end
+function M:Click() if self._en ~= false and self._s.OnClick then self._s.OnClick(self) end end
 function M:SetSize(w, h) self._w = w self._h = h end
 function M:SetWidth(w) self._w = w end
 function M:SetHeight(h) self._h = h end
@@ -365,7 +368,9 @@ local function itemInfo(l)
   local id = tonumber(tostring(l):match("item:(%d+)"))
   local i = id and ITEMINFO[id]
   if not i then return nil end
-  return i[1], l, i[2], 60, 1, "Armor", "Cloth", 1, "INVTYPE_CHEST", i[3], 100, 4, 1, 1, 0
+  -- asked by an ID or "item:ID" the client answers with the real link
+  local link = tostring(l):find("|H", 1, true) and l or Link(id, i[1])
+  return i[1], link, i[2], 60, 1, "Armor", "Cloth", 1, "INVTYPE_CHEST", i[3], 100, 4, 1, 1, 0
 end
 -- item data of the item APIs: ITEMDATA[id] = { loc = equipLoc, class = classID, sub = subClassID, ilvl = n, uncached = true }
 -- (no ilvl = the client has not loaded the item: the item level is nil, the load is requested)
@@ -373,6 +378,7 @@ ITEMDATA, LOADREQ, EQUIPPED, PLEVEL, DEAD, CHAT_LOCKDOWN = {}, {}, {}, 60, false
 local function instantInfo(l)
   local id = tonumber(tostring(l):match("item:(%d+)"))
   local d = ITEMDATA[id] or {}
+  if d.unknown then return nil end -- an ID the client does not know
   return id, "Armor", "Cloth", d.loc or "INVTYPE_CHEST", 134400, d.class or 4, d.sub or 1
 end
 C_Item = {
