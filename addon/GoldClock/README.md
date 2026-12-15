@@ -1,0 +1,102 @@
+# GoldClock
+
+Gold per hour for **World of Warcraft: Forever** (TOC `16001`) and Classic Era (`11503`): what you pick
+up, per session and with a stopwatch, and — at a profession window — the profit per hour of a recipe.
+Own saved variable `GoldClockDB`, no dependency on the other KoalaWoW addons. Optional price addons:
+TSM (`TradeSkillMaster`), Auctionator, Auctioneer (`Auc-Advanced`).
+
+Install: copy this folder to `<WoW>/_forever_/Interface/AddOns/GoldClock/`, `/reload`. Help: `/goldclock`.
+
+## Slash commands
+
+`/goldclock` (alias `/gclock`) `[show | hide | start | pause | reset | details | session | watch |
+instance | history | settings | goal 100g | idle | coins icon/letters/color | silver | copper | lock |
+unlock | craft | report | status]`
+
+| Command | Effect |
+|---|---|
+| `craft` | status of the profession panel: switch, auction cut, price sources, API, window, sale-rate limit and whether TSM has sale-rate data |
+| `craft on` / `craft off` | show / hide the panel (also a switch in the settings) |
+| `craft cut N` | auction house cut in percent (default 5) |
+| `craft rate X` | minimum TSM sale rate, `0` shows everything (default 0.25) |
+| `craft scan` | update prices, same as the button (auction house open, Auctionator only) |
+
+## How counting works (Core.lua)
+
+A tracker remembers the bags when it starts (base); an item counts when you hold more of it than at
+the start. Money counts only where it was picked up (loot window, loot line in chat, quest); vendor,
+mail, trade and auction money never counts, and those windows hold the items still for a moment after
+closing, so selling loot never counts twice. Items are valued at vendor price or auction price,
+whichever is higher (soulbound: vendor only); auction price: TSM average sale price, else Auctioneer
+market value, else Auctionator. This valuation is deliberately independent of the profession panel.
+
+## The profession panel (Profession.lua)
+
+A flat card under the profession window (`ProfessionsFrame` on Forever, `TradeSkillFrame` on Classic;
+flips above the window when it would leave the screen). It reads the window and **never changes it**
+and does not replace the cost/profit line of Auctionator or TSM — its numbers can differ from theirs.
+Header: product icon, name, time per craft, auction cut. Body: one **column per price source**, rows
+profit per hour (large) / profit per craft / reagent cost / sale value; below, "best learned recipes per
+hour" with a bar per rate. Buttons: update prices, fold.
+
+Columns (`SOURCES` in the file):
+
+| Column | Result (sale value, less cut) | Price of a reagent not sold by a vendor |
+|---|---|---|
+| TSM | `DBMarket`, else `DBRegionSaleAvg` | the same TSM price |
+| Auctionator | its AH price | its AH price |
+| Auctioneer (only if Auc-Advanced is installed) | market value | market value |
+| Safe (TSM **and** Auctionator) | TSM `DBRegionSaleAvg`, else `DBHistorical` | Auctionator's price now |
+
+A reagent that Auctionator knows a vendor for costs the vendor's buy price in every column.
+
+Rules in `GC:CraftEstimate(r, memo, key)`:
+- value of the result = max(auction price net of cut, vendor sell price); soulbound results: vendor only;
+- a reagent without a vendor or auction price falls back to its vendor sell price and the number is
+  marked `~` (approximate); a recipe with a reagent that has no price at all is not rated;
+- time per craft = the recipe's cast time (default 2 s when unknown);
+- **cooldown recipes** (transmutes, Mooncloth; spell cooldown > 30 s) get no hourly rate;
+- **slow sellers**: where TSM has a sale rate (`DBRegionSaleRate`, 0..1) below the limit the recipe is not
+  rated (TSM and Safe columns); unknown rate hides nothing. `/goldclock craft` reports whether TSM has data;
+- `perHour = floor(profit * 3600 / seconds)`.
+
+Structure:
+- Two adapters, `Retail` (`C_TradeSkillUI`: `GetRecipeSchematic`, `GetRecipeInfo`, `GetAllRecipeIDs`,
+  selection via `ProfessionsFrame.CraftingPage.SchematicForm:GetRecipeInfo()`) and `Classic` (`GetTradeSkill*`),
+  both producing `{ id, name, learned, outId, outMin, outMax, reagents = {{id, n}}, castSec, cooldown }`.
+  `GC:CraftAPI()` picks one; the panel stays hidden for linked, guild and NPC crafting windows.
+- Prices are asked through a memo (`Panel:Memo()`): once per item and source, kept 30 s (8 s within 10
+  minutes after a price search), shared by the columns, the selected recipe and the best list.
+- The best list is computed by `GC:CraftBestJob`, a resumable job stepped from `Panel:StepJob` with a
+  ~4 ms budget per frame; the last finished list stays on screen while a new one is computed.
+- Updates run from an `OnUpdate` on a child frame of the *profession window* (`f.driver`), because a
+  hidden panel gets no `OnUpdate`; it hides itself when there is no API, no database or no price source.
+- Events: `TRADE_SKILL_SHOW/CLOSE/LIST_UPDATE/DATA_SOURCE_CHANGED/UPDATE`, `GET_ITEM_INFO_RECEIVED`.
+
+### "Update prices" (the button)
+
+`GC:CraftScan(selectedOnly)`: with the auction house open and Auctionator installed, it builds one
+search term per item of your learned recipes (results unless soulbound, plus all reagents, selected recipe
+first, at most 150) and hands them to `Auctionator.API.v1.MultiSearchAdvanced("GoldClock", terms)` under
+`pcall`. Names the client does not know yet are requested first (`C_Item.RequestLoadItemDataByID`) and
+the search starts when they arrived (retry every 0.5 s, up to 10 times). The chat line reports
+`N items: x results, y reagents, z without a known name`. Shift-click: only the selected recipe.
+It is a plain Auctionator search (the same as its own shopping lists), started by the player's click or
+slash command; it buys, posts and automates nothing.
+
+Unverified in game: whether the search refreshes Auctionator's price database on Forever (the legacy-AH
+path writes it; the modern-AH path was only found for full and incremental scans), whether a search that
+starts from the name-loading timer instead of the click is accepted, and the Retail frame names. The
+Auctionator column shows the age of its price so a stale price is visible.
+
+## Files
+
+| File | Content |
+|---|---|
+| `Locales.lua` | all texts, enUS and deDE (identical key sets, tested) |
+| `Core.lua` | counting model, session/stopwatch/instance runs, history, goal, price lookup for loot |
+| `UI.lua` | main window, details, history, settings window, slash command |
+| `Profession.lua` | the profession panel described above, `/goldclock craft` |
+
+Tests: `web/tests/goldclock.test.mjs` (numbered groups 1–30 on the mock client, both clients × both
+languages; groups 23–30 cover the profession panel). Run `node --test --test-concurrency=1 web/tests/goldclock.test.mjs`.

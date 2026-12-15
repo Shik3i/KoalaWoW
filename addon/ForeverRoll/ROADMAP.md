@@ -1,6 +1,6 @@
 # ForeverRoll — Roadmap
 
-Open features from the second audit. Q1–Q9 are done, and from phase 1 also M2, M6 and M8.
+Open features from the second audit (status: the code of `main`; features not listed here are done). Q1–Q9 are done, and from phase 1 also M2, M6 and M8.
 
 Standing rules:
 - No auto-rolling.
@@ -37,7 +37,7 @@ Effort: S up to about 1 day, M 2–4 days, L more than a week.
 
 - [ ] **V1 Local points light** (DKP replacement for guild leaders, L)
 - [ ] **V2 Run planner:** "where is the next run worth it?" (M, builds on Q5)
-- [ ] **V3 BiS list import** into the wish list (L)
+- [ ] **V3 BiS list import** into the wish list (L) — *partly done: text import (Wowhead address, item links, ID list; `/fr wish import`) and the stars of Forever Leveling BiS as a wish-list source. Open: a real BiS-site import and per-spec lists.*
 
 ## Open in-game checks
 

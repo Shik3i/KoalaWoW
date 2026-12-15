@@ -23,6 +23,17 @@ Each addon is self-contained: its own folder, its own `.toc`, its own saved vari
 dependencies on the others. Optional integrations (TSM, Auctionator, Auctioneer) are only read when
 those addons are present.
 
+## Documentation
+
+| File | For |
+|---|---|
+| this README | what the suite is, install, what each addon does, privacy, development |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how to send a change: setup, tests, commits, bug reports |
+| [AGENTS.md](AGENTS.md) | technical map for coding agents and contributors: layout, test harness, conventions, product rules, per-addon notes |
+| [addon/GoldClock/README.md](addon/GoldClock/README.md) | GoldClock in depth: counting model, the profession panel, price sources, the update-prices button |
+| [addon/ForeverRoll/ROADMAP.md](addon/ForeverRoll/ROADMAP.md) | open ForeverRoll features and the list of checks that need the real game |
+| [research/translate-chat](research/translate-chat) | TranslateChat proof of concept, design notes, measurements ([README](research/translate-chat/README.md), [RESEARCH](research/translate-chat/RESEARCH.md), [probe](research/translate-chat/probe/README.md)) |
+
 CurseForge releases: in preparation — the links will be added here and in each `.toc` as
 `## X-Website` once the projects exist.
 
@@ -66,6 +77,8 @@ update them individually.
 
 ## GoldClock
 
+Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
+
 - Counts money and items you actually pick up: per session (from login) and with a stopwatch that
   snapshots money and bags when you start it.
 - Each item counts at its vendor price or its auction price, whichever is higher; soulbound items
@@ -76,32 +89,24 @@ update them individually.
   them) hold the items still, so selling something you looted never counts twice.
 - Loot money, quest money and junk are counted separately; a profession window does not count.
 - Settings behind the gear next to the close button (`/goldclock settings`): coin display, idle
-  pause, lock, window size.
+  pause, lock, window size, profession panel on/off.
 - Instance tab: a run starts and ends with the instance by itself; finished runs go into a history
   ranked by gold per hour. Optional goal (`/goldclock goal 100g`) with progress and time left.
-- Profession window: a flat panel under it shows the selected recipe with profit per hour, profit per
-  craft, reagent cost and sale value, one column per installed price source (TSM, Auctionator,
-  Auctioneer), plus the best learned recipes by profit per hour with a bar per rate. Time per craft
-  is the recipe's cast time. Reagents cost the vendor price where Auctionator knows a vendor, else
-  the auction price. The auction house cut is 5% (`/goldclock craft cut 15`).
-- TSM column: today's market value (`DBMarket`, else the region sale average); recipes whose result
-  has a TSM sale rate below 0.25 are not rated (`/goldclock craft rate 0.5`, `rate 0` shows all).
-- "Safe" column (when TSM and Auctionator are both installed): reagents at Auctionator's price now
-  (update the prices first; its heading shows how old they are), the result at TSM's average sale
-  price (`DBRegionSaleAvg`, else `DBHistorical`) - what you make buying today's cheapest and selling
-  at the long-run price. Slow sellers are not rated there either. Keep in mind that the cheapest
-  offer is the price of the first few pieces only. Each heading explains itself when pointed at.
-- Prices are asked of the price addons once per item and kept for 30 seconds, shared by the columns,
-  the selected recipe and the best list (recipes share reagents).
-- "Update prices" button (or `/goldclock craft scan`, at an open auction house, Auctionator only):
-  searches every item of your recipes (results and reagents; names the client does not know yet are
-  loaded first) with Auctionator so its prices are current (the chat line says how many results, reagents and unnamed items); Shift-click only
-  the selected recipe. Auctionator's column shows how old its price of the result is.
-- Cooldown recipes (transmutes, Mooncloth) get no hourly rate; with no price addon the panel stays
-  hidden, as it is for linked, guild and NPC crafting windows (`/goldclock craft off` or the switch in the
-  settings hides it, `/goldclock craft` tells what it found). It reads the
-  window and does not replace the cost and profit line of Auctionator or TSM; its numbers can differ
-  from theirs. Supports the Retail-style (`C_TradeSkillUI`) and the Classic window.
+- **Profession panel**: a flat panel under the profession window shows the selected recipe with profit
+  per hour, per craft, reagent cost and sale value — one column per price source — plus the best
+  learned recipes by profit per hour. Time per craft is the recipe's cast time; the auction cut is 5%
+  (`/goldclock craft cut 15`). Columns: **TSM** (market value), **Auctionator**, **Auctioneer** (only with
+  Auc-Advanced) and **Safe** (with TSM and Auctionator: reagents at Auctionator's price now, the result at
+  TSM's average sale price). Recipes with a TSM sale rate below 0.25 are not rated
+  (`/goldclock craft rate 0.5`, `rate 0` shows all); cooldown recipes get no hourly rate; `~` marks
+  estimated prices.
+- **Update prices** button (or `/goldclock craft scan`, at an open auction house, Auctionator only):
+  one Auctionator search over the items of your recipes (results and reagents; names the client does not
+  know yet are loaded first), started by your click; the chat line says how many results, reagents and
+  unnamed items it covered. Shift-click: only the selected recipe.
+- The panel is hidden without a price addon and for linked, guild and NPC crafting windows. It reads the
+  window and does not replace the cost line of Auctionator or TSM; its numbers can differ from theirs.
+  Works with the Retail-style (`C_TradeSkillUI`) and the Classic window.
 - Own saved variable (`GoldClockDB`), no link to the other addons.
 
 ## Shut the Clam Up!
@@ -155,24 +160,38 @@ All money math runs in integer copper (`1g = 100s = 10,000c`) to avoid floating-
 
 - No memory reading, no DLL injection, no input automation, no client patching.
 - Auction-house queries only from a real user click (`OnClick`), always behind
-  `CanSendAuctionQuery()` and the 15-minute cooldown.
+  `CanSendAuctionQuery()` and the 15-minute cooldown (ForeverAHProfit). GoldClock's "update prices"
+  hands a plain search to Auctionator on a click or slash command; it never buys, posts or sells.
 - Data leaves the game only through the client's own `SavedVariables` file, which the client writes
   on `/reload` or logout — and it stays on disk, in the browser.
 - No analytics, no telemetry, no outbound requests, no external fonts or scripts.
 
 ## Development
 
-Requires Node.js (the web cockpit has no runtime dependencies; Node is used for the static server
-and the tests) and Python 3 only for the research tooling.
+Requires Node.js (the web cockpit has no runtime dependencies; Node runs the static server and the
+tests; `npm install` pulls `fengari`, the Lua VM of the addon tests). Python 3 is needed only for the
+research tooling.
 
 ```bash
-npm start          # serve the web cockpit on http://127.0.0.1:4173
-npm test           # unit tests
+npm install             # once
+npm start               # serve the web cockpit on http://127.0.0.1:4173
+npm test                # everything (a few minutes)
 npm run build:vendors   # rebuild the vendor database from the game data export
+node --test --test-concurrency=1 web/tests/goldclock.test.mjs   # one file
 ```
 
-The addon sources are plain Lua, checked with `luacheck`-style syntax checks and the in-repo Lua
-tests; textures are generated by `scripts/generate-roll-textures.mjs`.
+The addon sources are plain Lua. There is no linter: the tests load the real files in TOC order on a
+mock client (`web/tests/helpers/wow-mock.lua`, run in `fengari`) for both clients (Forever `16001`,
+Era `11503`) and both languages (enUS, deDE), drive them through events and buttons, and fail on leaked
+globals and on events or APIs the real client does not have. Textures of ForeverRoll are generated by
+`scripts/generate-roll-textures.mjs`. What only the real game can show is not covered; see the open
+in-game checks in the ForeverRoll roadmap and the "unverified" notes in the GoldClock README.
+
+```
+addon/<Name>/   the addon (.toc, Lua, Locales.lua)        web/tests/     all tests, mock client, fixtures
+web/            cockpit (index.html, js/, styles/)        scripts/       generators for data and textures
+research/       notes and proofs of concept                docs/          local analysis reports
+```
 
 ## Research
 
@@ -182,9 +201,10 @@ is research, not a shipped addon.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please keep the shape of the project: one folder per addon,
-no new globals beyond that addon's saved variable, no dependencies on the other addons, English in
-code and docs, German and English for user-visible strings. Run `npm test` before opening a PR.
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and
+[AGENTS.md](AGENTS.md) for the technical map. In short: keep one folder per addon, no dependencies on the
+other addons, no new globals beyond the addon's saved variable, slash entries and frames, English in
+code and docs, German and English for user-visible strings, and run the tests before opening a PR.
 
 ## License
 
