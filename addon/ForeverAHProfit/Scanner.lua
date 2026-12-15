@@ -63,6 +63,21 @@ function Scanner:GetCooldownRemaining()
     return 0
 end
 
+-- the cooldown is the server's, not ours: a scan that was aborted before a single auction arrived has not used it
+function Scanner:ResetCooldown()
+    if ForeverAHProfitDB and ForeverAHProfitDB.meta then
+        ForeverAHProfitDB.meta.lastFullScan = nil
+    end
+end
+
+-- the first batch that really arrived marks the cooldown; setting it when the query is sent locked the user out
+-- for 15 minutes even when the auction house was closed again before any data came
+function Scanner:MarkScanArrived()
+    if ForeverAHProfitDB and ForeverAHProfitDB.meta then
+        ForeverAHProfitDB.meta.lastFullScan = time()
+    end
+end
+
 function Scanner:GetFallbackPrice(itemID)
     if TSM_API and TSM_API.GetCustomPriceValue then
         local ok, val = pcall(TSM_API.GetCustomPriceValue, "DBMinBuyout", "i:" .. itemID)
@@ -90,7 +105,6 @@ function Scanner:RequestFullScan()
     if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
         self.pendingFullScan = true
         C_AuctionHouse.ReplicateItems()
-        ForeverAHProfitDB.meta.lastFullScan = time()
         Addon:Print(Addon:L("SCAN_REPLICATE_STARTED"))
         return true
     end
@@ -108,7 +122,6 @@ function Scanner:RequestFullScan()
         end
 
         self.pendingFullScan = true
-        ForeverAHProfitDB.meta.lastFullScan = time()
         QueryAuctionItems("", nil, nil, 0, false, 0, true, false, nil)
         Addon:Print(Addon:L("SCAN_GETALL_STARTED"))
         return true
@@ -146,7 +159,8 @@ function Scanner:OnAuctionHouseClosed()
     end
 end
 
-local function CommitItemAggregate(itemID, minBuyout, secondMinBuyout, numListings, totalVolume, name, vendorSell, maxStack)
+local function CommitItemAggregate(itemID, minBuyout, secondMinBuyout, numListings, totalVolume, name, vendorSell,
+    maxStack, fromFullScan)
     if not itemID or not minBuyout or minBuyout <= 0 then
         return
     end
@@ -167,6 +181,16 @@ local function CommitItemAggregate(itemID, minBuyout, secondMinBuyout, numListin
             maxStackSize = maxStack or 1,
             depositUnit = max(1, floor(((vendorSell or 0) * 15) / 100)),
         }
+    elseif not fromFullScan then
+        -- a single browse page is not the market: it may lower the price and refresh the age, but its row count,
+        -- its "second cheapest" and its volume say nothing about the market and must not replace a scan
+        if not entry.minBuyout or minBuyout < entry.minBuyout then
+            entry.minBuyout = minBuyout
+        end
+        entry.lastSeenTimestamp = nowTs
+        if name and name ~= "" and entry.name == nil then
+            entry.name = name
+        end
     else
         entry.minBuyout = minBuyout
         entry.secondMinBuyout = refSecond
@@ -186,7 +210,7 @@ local function CommitItemAggregate(itemID, minBuyout, secondMinBuyout, numListin
     end
 end
 
-function Scanner:FinishBatchScan(totalProcessed)
+function Scanner:FinishBatchScan(totalProcessed, marketTotal, mode)
     self.isScanning = false
     self.pendingFullScan = false
     if self.activeTicker then
@@ -200,10 +224,20 @@ function Scanner:FinishBatchScan(totalProcessed)
         Addon.TooltipAndUI:InvalidateCache()
         Addon.TooltipAndUI:UpdateScanProgress(totalProcessed, totalProcessed, true)
     end
-    Addon:Print(Addon:L("SCAN_COMPLETE_CHAT", totalProcessed))
+    -- say what was actually read: on the classic auction house one browse page is one page, not the market
+    if mode == "classic" and marketTotal and marketTotal > totalProcessed then
+        Addon:Print(Addon:L("SCAN_PAGE_CHAT", totalProcessed, marketTotal))
+    else
+        Addon:Print(Addon:L("SCAN_COMPLETE_CHAT", totalProcessed))
+    end
 end
 
-function Scanner:StartCoroutineScan(totalItems, mode)
+function Scanner:StartCoroutineScan(totalItems, mode, marketTotal)
+    -- one scan at a time: a second call cancelled the running ticker and wiped the buffers the first one was still
+    -- filling, so its aggregates were lost and the progress line jumped
+    if self.isScanning then
+        return
+    end
     if self.activeTicker then
         self.activeTicker:Cancel()
         self.activeTicker = nil
@@ -228,14 +262,17 @@ function Scanner:StartCoroutineScan(totalItems, mode)
         for i = 1, totalItems do
             local name, count, buyoutPrice, itemID, itemLink
             if mode == "replicate" and C_AuctionHouse and C_AuctionHouse.GetReplicateItemInfo then
-                local rName, _, rCount, _, _, _, _, _, _, rBuyout, _, _, _, _, _, _, rItemID =
-                    C_AuctionHouse.GetReplicateItemInfo(i - 1)
-                name = rName
-                count = rCount
-                buyoutPrice = rBuyout
-                itemID = rItemID
-                if C_AuctionHouse.GetReplicateItemLink then
-                    itemLink = C_AuctionHouse.GetReplicateItemLink(i - 1)
+                -- the modern client answers with a record table, not with the classic tuple; reading it as a tuple
+                -- put itemID at position 17 where there is nothing (1-based index, like GetNumReplicateItems)
+                local ok, info = pcall(C_AuctionHouse.GetReplicateItemInfo, i)
+                info = ok and info or nil
+                if type(info) == "table" then
+                    itemID = tonumber(info.itemID)
+                    name = info.itemName
+                    count = tonumber(info.quantity)
+                    local unit, total = tonumber(info.unitPrice), tonumber(info.totalPrice)
+                    buyoutPrice = (unit and count and unit * count) or total
+                    itemLink = info.itemLink
                 end
             elseif GetAuctionItemInfo then
                 local aName, _, aCount, _, _, _, _, _, _, aBuyout, _, _, _, _, _, _, aItemID =
@@ -254,8 +291,9 @@ function Scanner:StartCoroutineScan(totalItems, mode)
                 local unitPrice = floor(buyoutPrice / qty)
                 if unitPrice > 0 then
                     RecordScannedPrice(itemID, unitPrice, qty, name)
-                    if not scratchMaxStack[itemID] and GetItemInfo then
-                        local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemLink or itemID)
+                    local get = Addon.GetItemInfo
+                    if not scratchMaxStack[itemID] and get then
+                        local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = get(itemLink or itemID)
                         if infoName then
                             scratchMaxStack[itemID] = maxStack or 1
                             scratchVendorSell[itemID] = sellPrice or 0
@@ -286,7 +324,8 @@ function Scanner:StartCoroutineScan(totalItems, mode)
                 scratchTotalVolume[itemID] or 1,
                 scratchName[itemID],
                 scratchVendorSell[itemID],
-                scratchMaxStack[itemID]
+                scratchMaxStack[itemID],
+                true -- a scan run, its counts and its second-cheapest are the market
             )
         end
     end)
@@ -298,24 +337,28 @@ function Scanner:StartCoroutineScan(totalItems, mode)
             return
         end
         if not self.activeCoroutine or coroutine_status(self.activeCoroutine) == "dead" then
-            self:FinishBatchScan(totalItems)
+            self:FinishBatchScan(totalItems, marketTotal, mode)
             return
         end
         local ok, err = coroutine_resume(self.activeCoroutine)
         if not ok then
             Addon:Print(Addon:L("SCAN_ERROR", tostring(err)))
-            self:FinishBatchScan(0)
+            self:FinishBatchScan(0, marketTotal, mode)
             return
         end
         if coroutine_status(self.activeCoroutine) == "dead" then
-            self:FinishBatchScan(totalItems)
+            self:FinishBatchScan(totalItems, marketTotal, mode)
         end
     end)
 end
 
--- Passive live-search hook: < 0.2ms update on normal page browsing
+-- Passive live-search hook: a browse page updates the price of what it shows, nothing more
 function Scanner:OnAuctionListUpdate()
     if not GetNumAuctionItems then
+        return
+    end
+    -- while a scan runs its buffers belong to it
+    if self.isScanning then
         return
     end
     local numBatch, totalAuctions = GetNumAuctionItems("list")
@@ -323,8 +366,10 @@ function Scanner:OnAuctionListUpdate()
         return
     end
 
-    if self.pendingFullScan or numBatch > 100 then
-        self:StartCoroutineScan(numBatch, "classic")
+    if self.pendingFullScan then
+        -- the data arrived: only now the server's cooldown is used up
+        self:MarkScanArrived()
+        self:StartCoroutineScan(numBatch, "classic", totalAuctions)
         return
     end
 
@@ -346,10 +391,11 @@ function Scanner:OnAuctionListUpdate()
         end
     end
 
+    local get = Addon.GetItemInfo
     for itemID, minPrice in pairs(scratchMinPrice) do
         local linkInfoMaxStack, linkInfoSell = 1, 0
-        if GetItemInfo then
-            local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemID)
+        if get then
+            local infoName, _, _, _, _, _, _, maxStack, _, _, sellPrice = get(itemID)
             if infoName then
                 linkInfoMaxStack = maxStack or 1
                 linkInfoSell = sellPrice or 0
@@ -365,7 +411,8 @@ function Scanner:OnAuctionListUpdate()
             scratchTotalVolume[itemID] or 1,
             scratchName[itemID],
             linkInfoSell,
-            linkInfoMaxStack
+            linkInfoMaxStack,
+            false -- one page: price and age only
         )
     end
 
@@ -378,8 +425,14 @@ function Scanner:OnReplicateListUpdate()
     if not C_AuctionHouse or not C_AuctionHouse.GetNumReplicateItems then
         return
     end
+    if self.isScanning then
+        return
+    end
     local count = C_AuctionHouse.GetNumReplicateItems()
     if count and count > 0 then
-        self:StartCoroutineScan(count, "replicate")
+        if self.pendingFullScan then
+            self:MarkScanArrived()
+        end
+        self:StartCoroutineScan(count, "replicate", count)
     end
 end

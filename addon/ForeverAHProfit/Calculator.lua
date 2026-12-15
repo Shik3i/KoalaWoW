@@ -219,7 +219,10 @@ function Calculator:EvaluateTooltipItem(itemID, stackCount, vendorSell, maxStack
     local verdict = "NO AH DATA"
     local r, g, b = 0.65, 0.70, 0.78
 
-    if ahMin > 0 and vendorSell and vendorSell > ahMin then
+    -- both routes net to the pocket: the auction keeps the buyout less the cut, so a raw comparison against the
+    -- vendor price called every margin inside the cut an auction profit (and the other way round by luck)
+    local ahNetUnit = ahMin > 0 and (ahMin - RoundPctCopper(ahMin, ahCutPct)) or 0
+    if ahMin > 0 and vendorSell and vendorSell > ahNetUnit then
         verdict = "VENDOR IT!"
         r, g, b = 0.96, 0.77, 0.26
     elseif ahMin > 0 then

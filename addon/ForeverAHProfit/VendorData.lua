@@ -260,8 +260,9 @@ function VendorData:OnMerchantShow()
                 or unitObservedPrice
 
             local itemStackCount, sellPrice
-            if GetItemInfo then
-                local _, _, _, _, _, _, _, stackMax, _, _, itemSell = GetItemInfo(link or itemID)
+            local get = Addon.GetItemInfo
+            if get then
+                local _, _, _, _, _, _, _, stackMax, _, _, itemSell = get(link or itemID)
                 itemStackCount = stackMax
                 sellPrice = itemSell
             end

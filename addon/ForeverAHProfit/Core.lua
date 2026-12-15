@@ -6,7 +6,20 @@ local tostring, tonumber, pairs, type, wipe = tostring, tonumber, pairs, type, w
 local time = time
 
 Addon.name = addonName
-Addon.version = "1.2.0"
+Addon.version = "1.3.0"
+
+-- both clients expose the item cache under C_Item; the bare global is not there on the Forever client, so every
+-- lookup goes through this one adapter (it used to be four separate `if GetItemInfo then` guards that never fired)
+local GetItem = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+Addon.GetItemInfo = GetItem
+
+-- the market the prices in the cache belong to: realm and faction have separate auction houses
+local function MarketKey()
+    local realm = GetRealmName and GetRealmName() or "?"
+    local faction = UnitFactionGroup and UnitFactionGroup("player") or ""
+    return tostring(realm) .. "-" .. tostring(faction)
+end
+Addon.MarketKey = MarketKey
 Addon.pendingItemInfo = {}
 
 local DEFAULT_CONFIG = {
@@ -141,6 +154,15 @@ function Addon:EnsureDB()
     end
     if UnitFactionGroup then
         ForeverAHProfitDB.meta.faction = UnitFactionGroup("player")
+    end
+
+    -- prices belong to one market: when the realm or the faction changed, the cached buyouts are another market's
+    -- and must not be shown (the vendor table is the same everywhere and stays)
+    local market = MarketKey()
+    if ForeverAHProfitDB.meta.marketKey ~= market then
+        ForeverAHProfitDB.meta.marketKey = market
+        wipe(ForeverAHProfitDB.items)
+        ForeverAHProfitDB.meta.lastFullScan = nil
     end
 end
 
@@ -279,33 +301,6 @@ local function HandleSlashCommand(rawMsg)
         return
     end
 
-    if cmd == "test62" then
-        local res = Addon.Calculator:CalculateBatch({
-            baseCost = 100,
-            repDiscountPct = 10,
-            totalQuantity = 62,
-            maxStackSize = 10,
-            targetPostingSize = 10,
-            unitBuyoutPrice = 110,
-            ahCutPct = 5,
-            depositUnitCost = 50,
-            minAuctionDeposit = 100,
-            durationMultiplier = 1,
-            riskPeriods = 1,
-            targetRoiPct = 25,
-        })
-        Addon:Print(format(
-            "62x Teleportation Runes | Cost: %s | Deposit: %s | Net(0x): %s (%.2f%% ROI) | Net(1x): %s | 1x BE: %s",
-            Addon:FormatCopper(res.totalMaterialCost),
-            Addon:FormatCopper(res.upfrontDeposit),
-            Addon:FormatCopper(res.netProfit0),
-            res.roiPct0,
-            Addon:FormatCopper(res.netProfitR),
-            Addon:FormatCopper(res.unitBreakEvenR)
-        ))
-        return
-    end
-
     if cmd == "rep" then
         local pct = tonumber(arg)
         if pct == 0 or pct == 10 or pct == 15 or pct == 20 then
@@ -321,10 +316,15 @@ local function HandleSlashCommand(rawMsg)
     end
 
     if cmd == "scan" then
-        -- ToS-compliant: slash commands are hardware-triggered by Enter keypress,
-        -- and Scanner still checks CanSendAuctionQuery() + 15m GetAll cooldown.
+        -- a click (button or Enter) is the trigger; the scanner still waits for CanSendAuctionQuery and the
+        -- 15-minute GetAll cooldown. "reset" clears a cooldown that an aborted scan left behind.
         if Addon.Scanner then
-            Addon.Scanner:RequestFullScan()
+            if arg == "reset" then
+                Addon.Scanner:ResetCooldown()
+                Addon:Print(Addon:L("SCAN_COOLDOWN_RESET"))
+            else
+                Addon.Scanner:RequestFullScan()
+            end
         end
         return
     end
@@ -351,7 +351,7 @@ local function HandleSlashCommand(rawMsg)
         return
     end
 
-    Addon:Print("Commands: /fah config | /fah lang [auto|en|de] | /fah tooltip [compact|mod] | /fah bar [lock|unlock|scale] | /fah scan | /fah stats")
+    Addon:Print("Commands: /fah config | /fah lang [auto|en|de] | /fah tooltip [compact|mod] | /fah bar [lock|unlock|scale] | /fah scan [reset] | /fah stats")
 end
 
 -- Event Dispatcher Frame
@@ -372,15 +372,15 @@ local function OnGetItemInfoReceived(itemID, success)
     if not success or not itemID or not Addon.pendingItemInfo[itemID] or not ForeverAHProfitDB then
         return
     end
-    Addon.pendingItemInfo[itemID] = nil
-    if not GetItemInfo then
+    if not GetItem then
         return
     end
-    local name, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItemInfo(itemID)
+    local name, _, _, _, _, _, _, maxStack, _, _, sellPrice = GetItem(itemID)
     if not name then
-        return
+        return -- the answer is not usable yet: keep the flag so the next event retries
     end
 
+    local touched = false
     local ahEntry = ForeverAHProfitDB.items and ForeverAHProfitDB.items[itemID]
     if ahEntry then
         ahEntry.name = name
@@ -391,6 +391,7 @@ local function OnGetItemInfoReceived(itemID, success)
         if maxStack and maxStack > 0 then
             ahEntry.maxStackSize = maxStack
         end
+        touched = true
     end
 
     local vendorEntry = ForeverAHProfitDB.vendorBuy and ForeverAHProfitDB.vendorBuy[itemID]
@@ -402,6 +403,13 @@ local function OnGetItemInfoReceived(itemID, success)
         if maxStack and maxStack > 0 then
             vendorEntry.maxStackSize = maxStack
         end
+        touched = true
+    end
+
+    -- the flag is cleared only when an entry was actually written: clearing it up front lost the answer of every
+    -- item whose entry is committed later (the scan aggregates after the coroutine ends)
+    if touched then
+        Addon.pendingItemInfo[itemID] = nil
     end
 
     if Addon.TooltipAndUI and Addon.TooltipAndUI.InvalidateCache then

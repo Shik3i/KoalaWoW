@@ -58,8 +58,9 @@ local function RenderTooltipLines(tooltip, itemID, stackCount)
 
     if cached.dbVersion ~= TooltipAndUI.dbVersion or cached.stackCount ~= qty then
         local infoName, maxStack, sellPrice
-        if GetItemInfo then
-            local name, _, _, _, _, _, _, stackMax, _, _, itemSell = GetItemInfo(itemID)
+        local get = Addon.GetItemInfo
+        if get then
+            local name, _, _, _, _, _, _, stackMax, _, _, itemSell = get(itemID)
             infoName = name
             maxStack = stackMax
             sellPrice = itemSell
@@ -334,8 +335,9 @@ local function ResolveSellSlotItemID(itemName)
     if not itemName or itemName == "" then
         return nil
     end
-    if GetItemInfo then
-        local _, link = GetItemInfo(itemName)
+    local get = Addon.GetItemInfo
+    if get then
+        local _, link = get(itemName)
         local id = Addon:GetItemIDFromLink(link)
         if id then
             return id
@@ -356,10 +358,17 @@ end
 -- and updates the non-intrusive Live Sell Advisor strip on the AH window.
 function TooltipAndUI:OnNewAuctionUpdate()
     if not GetAuctionSellItemInfo then
+        -- the Forever client has no sell-slot advisor API: hide the strip instead of showing a prompt that can
+        -- never resolve (it used to say "place an item in the sell slot" forever)
+        if self.sellAdvisorText and self.sellAdvisorText:IsShown() then
+            self.sellAdvisorText:Hide()
+        end
         return
     end
 
-    local name, _, count, _, _, _, _, _, _, buyoutPrice, itemID = GetAuctionSellItemInfo()
+    -- the API returns 17 values: itemID is the last one, the 11th is bidAmount (a number, so it was always
+    -- "truthy" and deposit data landed on item 0)
+    local name, _, count, _, _, _, _, _, _, buyoutPrice, _, _, _, _, _, _, itemID = GetAuctionSellItemInfo()
     if not name or name == "" then
         if self.sellAdvisorText then
             self.sellAdvisorText:SetText(Addon:L("BAR_SELL_EMPTY"))
@@ -375,7 +384,10 @@ function TooltipAndUI:OnNewAuctionUpdate()
     end
     local observedUnitDeposit = (exactDeposit > 0) and floor(exactDeposit / stackQty) or 0
 
-    local resolvedID = itemID or ResolveSellSlotItemID(name)
+    local resolvedID = itemID
+    if not resolvedID or resolvedID <= 0 then
+        resolvedID = ResolveSellSlotItemID(name)
+    end
     local vendorInfo = resolvedID and Addon.VendorData and Addon.VendorData:GetVendorInfo(resolvedID) or nil
     local baseCost = vendorInfo and vendorInfo.baseCost or 0
 
