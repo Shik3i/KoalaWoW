@@ -9,11 +9,11 @@ import { CLIENTS, LOCALES, createWowEnv } from "./helpers/wow-env.mjs";
 import { skip } from "./helpers/matrix.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const DIR = path.resolve(here, "../../addon/GoldClock");
+const DIR = path.resolve(here, "../../addon/KoalaGold");
 const noFails = (env) => assert.deepEqual(env.eval("FAILS"), []);
 
 function make(client, locale, savedVariables = null) {
-  return createWowEnv({ client, locale, savedVariables, addonDir: DIR, addonName: "GoldClock", savedVariablesName: "GoldClockDB" });
+  return createWowEnv({ client, locale, savedVariables, addonDir: DIR, addonName: "KoalaGold", savedVariablesName: "GoldClockDB" });
 }
 
 function gmatrix(name, fn) {
@@ -62,7 +62,7 @@ const PRE = `
   -- money picked up from a corpse or a chest (the loot window is open); Sell: money from anywhere else
   function Earn(c) Fire("LOOT_OPENED") MONEY = MONEY + c Fire("PLAYER_MONEY") Fire("LOOT_CLOSED") end
   function Sell(c) MONEY = MONEY + c Fire("PLAYER_MONEY") end
-  function Enter() Fire("ADDON_LOADED", "GoldClock") Fire("PLAYER_ENTERING_WORLD") end
+  function Enter() Fire("ADDON_LOADED", "KoalaGold") Fire("PLAYER_ENTERING_WORLD") end
   function R(w) return GC:Result(w or "session") end
   function ItemOf(r, id) for _, e in ipairs(r.items) do if e.id == id then return e end end end
   function Slash(m) SlashCmdList.GOLDCLOCK(m) end
@@ -920,7 +920,7 @@ gmatrix("GoldClock/21: an instance run starts inside, stands still outside and b
 });
 
 test("GoldClock/8: own folder, own saved variable, no other addon of this repository, no automation, both languages complete", () => {
-  const toc = fs.readFileSync(path.join(DIR, "GoldClock.toc"), "utf8");
+  const toc = fs.readFileSync(path.join(DIR, "KoalaGold.toc"), "utf8");
   assert.match(toc, /^## Interface: 11503, 16001$/m);
   assert.match(toc, /^## SavedVariables: GoldClockDB$/m);
   const files = toc.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith("#"));

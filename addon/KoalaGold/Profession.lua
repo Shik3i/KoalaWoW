@@ -281,7 +281,7 @@ BY_KEY.SAFE.guard = true
 local function Label(s)
     return s.labelKey and GC:L(s.labelKey) or s.label
 end
-local CALLER = "GoldClock"
+local CALLER = "KoalaGold"
 
 local Present
 function Present(key)

@@ -1101,4 +1101,8 @@ end
 SLASH_GOLDCLOCK1 = "/goldclock"
 SLASH_GOLDCLOCK2 = "/gclock"
 SlashCmdList["GOLDCLOCK"] = Slash
+-- the addon is called Koala Gold now: the old slash stays, the new ones come along
+SLASH_KOALAGOLD1 = "/koalagold"
+SLASH_KOALAGOLD2 = "/kg"
+SlashCmdList["KOALAGOLD"] = Slash
 UI.Slash = Slash

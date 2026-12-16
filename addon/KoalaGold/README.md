@@ -1,11 +1,13 @@
-# GoldClock
+# Koala Gold
 
 Gold per hour for **World of Warcraft: Forever** (TOC `16001`) and Classic Era (`11503`): what you pick
 up, per session and with a stopwatch, and — at a profession window — the profit per hour of a recipe.
-Own saved variable `GoldClockDB`, no dependency on the other KoalaWoW addons. Optional price addons:
+The folder and TOC are called `KoalaGold` (the addon was called GoldClock before); the saved variable keeps
+its old name `GoldClockDB`, so nothing counted so far is lost. Slash commands: `/koalagold`, `/kg`,
+`/goldclock`, `/gclock`. No dependency on the other KoalaWoW addons. Optional price addons:
 TSM (`TradeSkillMaster`), Auctionator, Auctioneer (`Auc-Advanced`).
 
-Install: copy this folder to `<WoW>/_forever_/Interface/AddOns/GoldClock/`, `/reload`. Help: `/goldclock`.
+Install: copy this folder to `<WoW>/_forever_/Interface/AddOns/KoalaGold/`, `/reload`. Help: `/koalagold`.
 
 ## Slash commands
 

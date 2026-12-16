@@ -1,6 +1,6 @@
 local addonName, GC = ...
 
--- GoldClock: what you pick up, in money and items, per session and with a stopwatch.
+-- Koala Gold (folder KoalaGold, saved variables GoldClockDB): what you pick up, in money and items, per session and with a stopwatch.
 -- Model: a tracker remembers your bags when it starts (base). An item counts as picked up when you have more of it
 -- than at the start. Money counts only where it was picked up: while a loot window is open (and a moment after), with
 -- a loot line in the chat ("You loot ...", "Your share of the loot ...") and at a quest. Money from a vendor, the mail,
@@ -44,7 +44,7 @@ end
 
 function GC:Print(msg)
     if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffffd24dGoldClock|r: " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffffd24dKoala Gold|r: " .. tostring(msg))
     end
 end
 

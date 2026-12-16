@@ -16,7 +16,7 @@ touch what the client offers an addon — its frames, its events and its `SavedV
 |---|---|---|
 | [**ForeverAHProfit**](addon/ForeverAHProfit) | Auction-house profit, deposit risk, stack splitting and arbitrage analysis, with a cached tooltip overlay and a vendor-price learner. | `/fah` |
 | [**ForeverRoll**](addon/ForeverRoll) | Animated d100 roll stage that replaces the Blizzard loot-roll frames, plus Deathroll tournaments, soft reserve, dungeon loot history, statistics and achievements. | `/fr`, `/froll`, `/foreverroll`, `/rolls` |
-| [**GoldClock**](addon/GoldClock) | Gold per hour: counts picked-up money and items per session and with a stopwatch, with a loot/quest/junk breakdown and a per-zone history. | `/goldclock`, `/gclock` |
+| [**Koala Gold**](addon/KoalaGold) | Gold per hour: counts picked-up money and items per session and with a stopwatch, with a loot/quest/junk breakdown and a per-zone history. Bright green suit, pot of gold included. | `/koalagold`, `/kg`, `/goldclock`, `/gclock` |
 | [**Shut the Clam Up!**](addon/ShutTheClamUp) | Clam shucker, bag unclogger and pearl counter — one click per clam, with interaction safety guards and an optional pun generator. | `/stcu`, `/shuttheclamup`, `/clam`, `/shuck` |
 
 Each addon is self-contained: its own folder, its own `.toc`, its own saved variable, no required
@@ -75,9 +75,13 @@ update them individually.
 - Deliberately no auto-roll and no inspecting other players. Open work is tracked in
   [ROADMAP.md](addon/ForeverRoll/ROADMAP.md).
 
-## GoldClock
+## Koala Gold
 
-Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
+Details: [addon/KoalaGold/README.md](addon/KoalaGold/README.md).
+
+The folder and the TOC are called `KoalaGold`; the saved variables keep their old name `GoldClockDB`, so the
+counted sessions, the price book and the profession settings of an older install are simply there. The old slash
+commands still work.
 
 - Counts money and items you actually pick up: per session (from login) and with a stopwatch that
   snapshots money and bags when you start it.
