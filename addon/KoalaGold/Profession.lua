@@ -2194,3 +2194,96 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         Panel.dirty = true -- an item name or price arrived
     end
 end)
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the recipe tooltip: what one craft of the hovered recipe costs and what it brings, per price source, after the
+-- house's cut. It also works for a recipe that is not learned yet — the reagent list is in the tooltip anyway, and a
+-- price addon says nothing of its own there.
+-- ---------------------------------------------------------------------------------------------------------------------
+-- which recipe is under the mouse: the modern list button carries the recipe id, the classic row is numbered
+local function HoveredRecipe(tip)
+    local api = API()
+    if not api or not tip then return nil end
+    local owner = tip.GetOwner and tip.GetOwner(tip)
+    if type(owner) ~= "table" then return nil end
+    local id = tonumber(owner.recipeID)
+    if not id and type(owner.recipeInfo) == "table" then id = tonumber(owner.recipeInfo.recipeID) end
+    if not id and type(owner.recipeSchematic) == "table" then id = tonumber(owner.recipeSchematic.recipeID) end
+    if id then
+        local r = api.Recipe(id)
+        if r then return r end
+    end
+    local index = owner.GetID and tonumber(owner:GetID())
+    if index and index > 0 and api == Classic then
+        local r = api.Recipe(index)
+        if r then return r end
+    end
+    return nil
+end
+
+-- the lines for one recipe; returns how many were written (0 = nothing to say)
+function GC:RecipeTooltip(tip)
+    if not tip or type(tip.AddLine) ~= "function" or tip.koalaGoldRecipe then return false end
+    local r = HoveredRecipe(tip)
+    if not r or r.noOutput then return false end
+    local memo = {}
+    local rows, written = {}, 0
+    for _, s in ipairs(self:CraftSources()) do
+        local est = self:CraftEstimate(r, memo, s.key)
+        if est and not est.noOutput then
+            local colour, text
+            if est.missing then
+                colour, text = GREY, self:L("RECIPE_NO_COST")
+            elseif est.noValue then
+                colour, text = GREY, self:L("RECIPE_NO_PRICE")
+            else
+                local pct = (est.cost and est.cost > 0 and est.profit) and floor(est.profit / est.cost * 100 + 0.5) or nil
+                local marks = (est.thin and RED .. "!" or "") .. (est.approxCost and ORANGE .. "~" or "")
+                colour = (est.profit or 0) >= 0 and GREEN or RED
+                text = Signed(est.profit or 0) .. (pct and format("  (%+d %%)", pct) or "") .. (marks ~= "" and marks or "")
+            end
+            rows[#rows + 1] = { hex = Hex(s), label = Label(s), colour = colour, text = text }
+            written = written + 1
+        end
+    end
+    if written == 0 then return false end
+    tip:AddLine(" ")
+    tip:AddLine(ACCENT .. self:L("RECIPE_TITLE") .. "|r", 1, 1, 1, false)
+    for _, row in ipairs(rows) do
+        tip:AddLine(row.hex .. row.label .. "|r  " .. row.colour .. row.text .. "|r", 1, 1, 1, true)
+    end
+    tip.koalaGoldRecipe = r.id
+    return true
+end
+
+-- the same numbers without a tooltip, for the tests and for a later /goldclock recipe command
+function GC:RecipeProfit(r)
+    if not r or r.noOutput then return {} end
+    local memo, out = {}, {}
+    for _, s in ipairs(self:CraftSources()) do
+        local est = self:CraftEstimate(r, memo, s.key)
+        if est then
+            out[#out + 1] = { key = s.key, label = Label(s), est = est }
+        end
+    end
+    return out
+end
+
+local recipeHooked = false
+function GC:HookRecipeTooltip()
+ 
+   if recipeHooked or type(GameTooltip) ~= "table" then return false end
+    recipeHooked = true
+    -- the classic house builds its recipe tooltip through this call, which also carries the row index
+    if type(GameTooltip.SetTradeSkillItem) == "function" and type(hooksecurefunc) == "function" then
+        hooksecurefunc(GameTooltip, "SetTradeSkillItem", function(self) GC:RecipeTooltip(self) end)
+    end
+    -- the modern window builds the lines itself: the owner of the tooltip is the recipe button
+    if type(GameTooltip.HookScript) == "function" then
+        GameTooltip:HookScript("OnShow", function(self) GC:RecipeTooltip(self) end)
+        GameTooltip:HookScript("OnHide", function(self) self.koalaGoldRecipe = nil end)
+    end
+    return true
+end
+
+GC:HookRecipeTooltip()

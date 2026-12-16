@@ -2038,3 +2038,53 @@ gmatrix("GoldClock/40 (merchant): hovering what a merchant sells shows the margi
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/41 (craft): the recipe tooltip shows the profit per price source, also for a recipe not learned yet", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 0 end
+    Enter()
+    -- the tooltip the client would build: the owner is the recipe row, which carries the recipe id
+    local lines = {}
+    local function Tip(owner)
+      return { owner = owner, AddLine = function(_, text) lines[#lines + 1] = text end,
+        GetOwner = function(self) return self.owner end }
+    end
+    -- Bronze Bar: 1s 20c worth of reagents, 6s at the house, 5% cut -> 5s 70c, 4s 50c profit, 90% on the cost
+    local tip = Tip({ recipeID = 1001 })
+    CK("it writes lines", GC:RecipeTooltip(tip), true)
+    local all = table.concat(lines, "\\n")
+    CK("the title", all:find(GC:L("RECIPE_TITLE"), 1, true) ~= nil, true)
+    CK("the profit", all:find(GC:Money(270), 1, true) ~= nil, true)
+    CK("the margin", all:find("90", 1, true) ~= nil, true)
+    CK("more than one source", select(2, all:gsub("\\n", "\\n")) >= 2, true)
+    CK("said once per tooltip", GC:RecipeTooltip(tip), false)
+
+    -- the same numbers without a tooltip, and they hold for a recipe that is not learned: the tooltip of a recipe you
+    -- have not learned yet is exactly where a price addon keeps quiet
+    local function Bronze(unlearned)
+      return { id = 1001, name = "Bronze Bar", outId = 2841, outMin = 1, outMax = 1, learned = not unlearned,
+        reagents = { { id = 2840, n = 1 }, { id = 3576, n = 1 } } }
+    end
+    local rows = GC:RecipeProfit(Bronze(true))
+    CK("one row per source", #rows >= 1, true)
+    CK("the numbers hold without learning it", rows[1] and rows[1].est.profit, 270)
+    CK("a learned one is rated the same", GC:RecipeProfit(Bronze(false))[1].est.profit, 270)
+
+    -- a recipe whose reagent has no price says so instead of inventing a margin
+    lines = {}
+    CK("unpriced reagents", GC:RecipeTooltip(Tip({ recipeID = 1004 })), true)
+    CK("it says the reagents are unpriced", table.concat(lines, "\\n"):find(GC:L("RECIPE_NO_COST"), 1, true) ~= nil, true)
+
+    -- a recipe that makes no item gets nothing at all (an enchantment, a disenchant)
+    lines = {}
+    CK("no item: nothing", GC:RecipeTooltip(Tip({ recipeID = 1005 })), false)
+    CK("and nothing was written", #lines, 0)
+
+    -- an owner that is no recipe row (an item in the bags, a spell) stays untouched
+    CK("someone else's tooltip", GC:RecipeTooltip(Tip({})), false)
+  `);
+  noFails(env);
+});

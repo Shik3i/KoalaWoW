@@ -128,6 +128,11 @@ commands still work.
   in percent — green for a profit, red for a loss. The sale price is TSM's average sale price first, then its market
   value, then Auctionator, then Auctioneer; the line says whose number it is. A merchant slot that sells a stack is
   priced per piece. Nothing is bought. `/goldclock merchant off` switches it off.
+- **Recipe tooltip** (hovering a recipe in the profession window): one line per price source with the profit of a
+  single craft and the margin on the reagent cost, after the cut — TSM, Auctionator, Auctioneer, whichever are
+  loaded. It works for a recipe you have *not* learned yet, which is exactly where a price addon's own tooltip stays
+  empty: the reagents are in the recipe tooltip anyway, so the cost can be priced. Unpriced reagents or an output
+  without an auction price are said in grey instead of a made-up number; a recipe that makes no item gets no line.
 - **List mode** "my gold": instead of the best recipes per hour, the best use of the gold you carry (less a
   10% buffer, `/goldclock craft buffer N`): how many crafts it buys through the offers seen, cost, profit and time.
 - **Price book**: prices seen at Auctionator are kept for good (per realm and faction) with the time they
