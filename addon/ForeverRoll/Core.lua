@@ -8,7 +8,7 @@ local time = time
 local date = date
 
 Addon.name = addonName
-Addon.version = "1.2.0"
+Addon.version = "1.3.0"
 
 Addon.THEMES = {
     MIDNIGHT = {
@@ -171,6 +171,15 @@ local DEFAULT_CONFIG = {
     keepEpicWins = true,   -- E18: runs with an epic win of yours are never removed automatically
     rollCallouts = true,   -- short words on the card: RARE!/EPIC!, CLOSE!, 100!, BOOM!
     reducedMotion = false, -- no spin, bounce, fades, slides or reveal: results appear at once
+
+    -- M9: what the card says and how the die looks — the player's own words. An empty field keeps the shipped text
+    dieIdleText = "",      -- what the die shows before the player rolled (empty: "d100")
+    dieInk = "SKIN",       -- SKIN | WHITE | DARK | GOLD | GREEN | RED | BLUE: the colour of that text
+    dieScale = 100,        -- 80-130 percent, size of the die inside its slot
+    cardTextPending = "",  -- the status line while the roll runs, the shipped text is "Rolling..."
+    cardTextWon = "",      -- %s = winner, %s = what they chose
+    cardTextAllPassed = "", -- everybody passed
+    cardTextTimer = "",    -- %d = seconds left in an open roll
 
     -- Position & Minimap
     stageLocked = false,
@@ -419,6 +428,33 @@ function Addon:GetConfig()
     end
     self:EnsureDB()
     return self.activeCfg
+end
+
+-- M9: a text the player typed wins over the shipped one; an empty field means the shipped text. A format string that
+-- does not match its arguments is shown as typed instead of throwing away the card (the player may delete a %s).
+function Addon:CardText(configKey, locKey, ...)
+    local cfg = self:GetConfig()
+    local typed = cfg and cfg[configKey]
+    local text = (type(typed) == "string" and typed ~= "") and typed or (locKey and self:L(locKey)) or nil
+    if not text then
+        return nil
+    end
+    if select("#", ...) > 0 then
+        local ok, out = pcall(string.format, text, ...)
+        if ok and type(out) == "string" then
+            return out
+        end
+    end
+    return text
+end
+
+-- the die's face before the player rolled: the player's text, else the ship's "d100"
+function Addon:DieIdleText()
+    local typed = self:GetConfig().dieIdleText
+    if type(typed) == "string" and typed ~= "" then
+        return typed
+    end
+    return "d100"
 end
 
 -- E5/E4: scale and face for the card fonts. A face the client cannot load falls back to the original font.

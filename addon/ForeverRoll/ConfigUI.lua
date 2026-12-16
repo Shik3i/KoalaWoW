@@ -380,6 +380,73 @@ end
 
 -- a button that steps through choices (two choices switch, three or more open a menu: D7); optional small button at its side
 local CYCLE_W = 340
+-- M9: a text field for the player's own words (the card texts and the die face). Committed on Enter or when the field
+-- loses focus; an empty field means "use the shipped text", which the label shows in grey so the reset is obvious.
+function Layout:Input(configKey, labelKey, o)
+    o = o or {}
+    local page = self.page
+    local title = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    title:SetJustifyH("LEFT")
+    local box = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
+    box:SetSize(CONTENT_W - 200, 20)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(o.maxLetters or 48)
+    box:SetHeight(20)
+    if box.SetFontObject then box:SetFontObject("ChatFontNormal") end
+
+    local function Default()
+        return o.defaultText and o.defaultText() or ""
+    end
+    local function PaintLabel()
+        local def = Default()
+        local hint = (def ~= "" and ("  |cff94a3b8(" .. def .. ")|r")) or ""
+        title:SetText(Addon:L(labelKey) .. hint)
+    end
+    local function Commit()
+        local cfg = Addon:GetConfig()
+        local text = box:GetText() or ""
+        if strtrim then text = strtrim(text) end
+        cfg[configKey] = text
+        if o.onChanged then o.onChanged(text) end
+    end
+    box:SetScript("OnEnterPressed", function(self)
+        Commit()
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        Commit()
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        local cfg = Addon:GetConfig()
+        self:SetText(cfg[configKey] or "")
+        self:ClearFocus()
+    end)
+    PaintLabel()
+    local ttKey = o.tt or (labelKey .. "_TT")
+    AttachTooltip(box, labelKey, ttKey)
+    AttachTooltip(title, labelKey, ttKey)
+    local ctrl = { kind = "INPUT", key = configKey, labelKey = labelKey, ttKey = ttKey, title = title, widget = box,
+        dep = o.dep, onChanged = o.onChanged, paintLabel = PaintLabel, cat = self.cat }
+    tinsert(ConfigUI.controls, ctrl)
+    ctrl.item = self:Add({
+        kind = "INPUT", ctrl = ctrl,
+        measure = function(m, half, W)
+            PaintLabel()
+            return "full", m.line + 4 + 20 + 4
+        end,
+        place = function(m, x, y, w)
+            title:ClearAllPoints()
+            title:SetPoint("TOPLEFT", page, "TOPLEFT", x, -y)
+            title:SetWidth(w)
+            if title.SetWordWrap then title:SetWordWrap(false) end
+            box:ClearAllPoints()
+            box:SetPoint("TOPLEFT", page, "TOPLEFT", x, -(y + m.line + 4))
+            box:SetWidth(w)
+        end,
+    })
+    return box, ctrl
+end
+
 function Layout:Cycle(configKey, prefixKey, options, formatter, o)
     o = o or {}
     local page = self.page
@@ -634,6 +701,12 @@ function ConfigUI:Refresh()
             local val = cfg[ctrl.key] or ctrl.minVal
             ctrl.widget:SetValue(val)
             ctrl.valueText:SetText(ctrl.formatter and ctrl.formatter(val) or tostring(val))
+        elseif ctrl.kind == "INPUT" then
+            -- a field the player is typing in keeps its text: Refresh runs on every toggle of the window
+            if not (ctrl.widget.HasFocus and ctrl.widget:HasFocus()) then
+                ctrl.widget:SetText(tostring(cfg[ctrl.key] or ""))
+            end
+            if ctrl.paintLabel then ctrl.paintLabel() end
         end
     end
     self.refreshing = false
@@ -680,6 +753,8 @@ function ConfigUI:RefreshLocale()
             ctrl.label:SetText(Addon:L(ctrl.labelKey))
         elseif ctrl.kind == "SLIDER" and ctrl.title then
             ctrl.title:SetText(Addon:L(ctrl.labelKey))
+        elseif ctrl.kind == "INPUT" and ctrl.paintLabel then
+            ctrl.paintLabel() -- the label carries the shipped text in grey
         end
     end
     for _, ab in ipairs(self.actionButtons) do
@@ -1102,6 +1177,7 @@ local function BuildPages(X)
         L:Check("yieldRollsToFlareUI", "CFG_YIELD_FLAREUI", { onChanged = function()
             Addon:GetConfig().flareUIAsked = true
             Addon:ApplyBlizzardRollFrameVisibility()
+            -- handing the rolls over hides the cards that are on screen (giving them back shows them again)
             if Addon.RollStageUI and Addon.RollStageUI.RefreshCards then Addon.RollStageUI:RefreshCards() end
             -- whoever hands the rolls to FlareUI here must find the way back as well
             if Addon:GetConfig().yieldRollsToFlareUI then Addon:Print(Addon:L("FLARE_BACK_HINT")) end
@@ -1217,6 +1293,26 @@ local function BuildPages(X)
         L:Check("showGlowEffects", "CFG_GLOW")
         L:Check("rollCallouts", "CFG_CALLOUTS", { dep = "!reducedMotion" })
         L:Slider("animDuration", "CFG_ANIM_DUR", 0.20, 2.50, 0.05, function(v) return format("%.2fs", v) end, { dep = "!reducedMotion" })
+
+        -- M9: the player's own texts and die. Nothing here changes what a roll does, only what it looks like.
+        local function applyTexts()
+            if Addon.RollStageUI and Addon.RollStageUI.RefreshTexts then Addon.RollStageUI:RefreshTexts() end
+        end
+        L:Header("SEC_CARD_TEXT")
+        L:Input("dieIdleText", "CFG_DIE_IDLE", { defaultText = function() return "d100" end, maxLetters = 12,
+            onChanged = X.applyLook })
+        L:Cycle("dieInk", "CFG_DIE_INK", function() return { "SKIN", "WHITE", "DARK", "GOLD", "GREEN", "RED", "BLUE" } end, function(v)
+            return Addon:L("DIEINK_" .. tostring(v))
+        end, { onChanged = X.applyLook })
+        L:Slider("dieScale", "CFG_DIE_SCALE", 80, 130, 5, function(v) return tostring(v) .. "%" end, { onChanged = X.applyLook })
+        L:Input("cardTextPending", "CFG_TEXT_PENDING", { defaultText = function() return Addon:L("ROLL_PENDING") end,
+            onChanged = applyTexts })
+        L:Input("cardTextWon", "CFG_TEXT_WON", { defaultText = function() return Addon:L("ROLL_WON_BY", "%s", "%s") end,
+            onChanged = applyTexts })
+        L:Input("cardTextAllPassed", "CFG_TEXT_ALLPASSED", { defaultText = function() return Addon:L("ROLL_ALL_PASSED") end,
+            onChanged = applyTexts })
+        L:Input("cardTextTimer", "CFG_TEXT_TIMER", { defaultText = function() return Addon:L("ROLL_SECONDS_LEFT", 12) end,
+            maxLetters = 16, onChanged = applyTexts })
         L:Check("reducedMotion", "CFG_REDUCED_MOTION", { onChanged = function()
             if Addon.RollStageUI then Addon.RollStageUI:ApplyMotionSetting() end
         end })

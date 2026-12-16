@@ -13,7 +13,9 @@ const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat 
   // package 7 (second audit): new options of the window
   .concat(["streamerMode", "speakWins", "cardTexture"]) // package 8: cardTexture
   .concat(["splitStage", "queueStyle"]) // the split stage: action field and results list
-  .concat(["rollCallouts"]); // the pop-up words on the cards
+  .concat(["rollCallouts"]) // the pop-up words on the cards
+  // package 9: the player's own texts and die (M9)
+  .concat(["dieIdleText", "dieInk", "dieScale", "cardTextPending", "cardTextWon", "cardTextAllPassed", "cardTextTimer"]);
 
 // DEFAULT_CONFIG fields that are deliberately NOT an option of the window
 //   schemaVersion, contextMigrated, groupModeFilter   internal data/migration state

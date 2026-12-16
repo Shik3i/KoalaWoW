@@ -265,6 +265,7 @@ function DiceWidget:Create(parent, size)
             if body.SetDesaturated then body:SetDesaturated(false) end
             ring:SetBlendMode("BLEND")
             numText:SetTextColor(1, 1, 1, 1)
+            if self.ApplyInk then self:ApplyInk() end
             return
         end
         local m, sb, sr = skin.mix, skin.body, skin.ring
@@ -281,11 +282,33 @@ function DiceWidget:Create(parent, size)
         else
             numText:SetTextColor(INK_DARK[1], INK_DARK[2], INK_DARK[3], 1)
         end
+        if self.ApplyInk then self:ApplyInk() end
     end
 
     -- the skin was changed: the die shows its last colours again, in the new skin
     function box:ReapplySkin()
         if self.tintC then self:Tint(self.tintC, self.tintRing, self.tintRA, self.tintGlow) end
+        local cfg = Addon.GetConfig and Addon:GetConfig() or nil
+        if cfg and tonumber(cfg.dieScale) then
+            box:SetScale((tonumber(cfg.dieScale) or 100) / 100)
+        end
+        box:ApplyInk()
+    end
+
+    -- M9: the colour of the text on the die. An unknown or empty choice keeps what the skin picked (white or dark).
+    local INKS = {
+        WHITE = { 1.00, 1.00, 1.00 },
+        DARK = INK_DARK,
+        GOLD = { 1.00, 0.82, 0.25 },
+        GREEN = { 0.24, 0.86, 0.48 },
+        RED = { 1.00, 0.45, 0.45 },
+        BLUE = { 0.55, 0.80, 1.00 },
+    }
+    function box:ApplyInk()
+        local cfg = Addon.GetConfig and Addon:GetConfig() or nil
+        local c = cfg and INKS[tostring(cfg.dieInk or "")] or nil
+        self.ink = c -- nil: the skin's own choice stands
+        if c then numText:SetTextColor(c[1], c[2], c[3], 1) end
     end
 
     local function SetNumberDisplay(textStr)
@@ -301,6 +324,9 @@ function DiceWidget:Create(parent, size)
         numText:SetText(str)
     end
     box.SetNumberDisplay = SetNumberDisplay
+    -- what the die currently shows and which ink the player chose (nil = the skin's own choice)
+    function box:GetNumber() return numText:GetText() end
+    function box:GetInk() return self.ink end
 
     local function ApplyStatic(self, valueText, colorTbl, glowAlpha)
         local c = colorTbl or { 0.28, 0.42, 0.62, 1.0 }

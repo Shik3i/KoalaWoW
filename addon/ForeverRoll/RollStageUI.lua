@@ -1065,7 +1065,7 @@ local function CardTimerOnUpdate(self, elapsed)
     local sec = floor(left + 0.5)
     if self.lastShownSec ~= sec then
         self.lastShownSec = sec
-        local text = "|cffcbd5e1" .. Addon:L("ROLL_SECONDS_LEFT", sec) .. "|r"
+        local text = "|cffcbd5e1" .. (Addon:CardText("cardTextTimer", "ROLL_SECONDS_LEFT", sec) or "") .. "|r"
         self.subText:SetText(InkIf(self, text))
     end
 end
@@ -1192,17 +1192,17 @@ function RollStageUI:BuildCardModel(session)
     if m.settled then
         if session.outcome == "ALL_PASSED" then
             local guess = session.inferred and (" (" .. Addon:L("HIST_INFERRED") .. ")") or ""
-            m.sub = "|cff94a3b8" .. Addon:L("ROLL_ALL_PASSED") .. guess .. "|r"
+            m.sub = "|cff94a3b8" .. (Addon:CardText("cardTextAllPassed", "ROLL_ALL_PASSED") or "") .. guess .. "|r"
         elseif session.winner then
             local wName = Addon:FormatPlayerName(session.winner, session.winnerClass)
             local reason = GetRollLabel(session.winType)
             local prefixColor = m.isMyWin and "|cff34d399" or "|cffcbd5e1"
             local guess = session.inferred and (" |cff94a3b8(" .. Addon:L("HIST_INFERRED") .. ")|r") or ""
-            m.sub = prefixColor .. Addon:L("ROLL_WON_BY", wName, reason) .. "|r" .. guess
+            m.sub = prefixColor .. (Addon:CardText("cardTextWon", "ROLL_WON_BY", wName, reason) or "") .. "|r" .. guess
         end
         m.win = session.outcome == "WON" and m.isMyWin
     else
-        m.sub = "|cffcbd5e1" .. Addon:L("ROLL_PENDING") .. "|r"
+        m.sub = "|cffcbd5e1" .. (Addon:CardText("cardTextPending", "ROLL_PENDING") or "") .. "|r"
     end
 
     -- C13: the vendor price and the auction value next to the status line (BoP items have no auction value)
@@ -1236,7 +1236,7 @@ function RollStageUI:BuildCardModel(session)
     elseif m.myRoll then
         m.dice = { m.myRoll, Addon.ROLL_COLORS[m.myRollType] or Addon.ROLL_COLORS.NEED, 0.20 }
     else
-        m.dice = { "d100", Addon.ROLL_COLORS.NEED, 0.12 }
+        m.dice = { Addon:DieIdleText(), Addon.ROLL_COLORS.NEED, 0.12 }
     end
 
     -- the line under the buttons: wish list (C14), pass suggestion (F3), upgrade (C15), what this item has been so far (C2;
@@ -2553,6 +2553,18 @@ function RollStageUI:RefreshCards()
             if s.kind == "ITEM" and not s.settled and not s.noCard and not self:FindActiveCard(s.id) then
                 self:ShowCard(s)
             end
+        end
+    end
+    self:ReflowCards()
+end
+
+-- M9: the card texts and the die face are read when a card is filled: a change shows on the cards that are already on
+-- screen (nothing is re-rolled, no roll state is touched).
+function RollStageUI:RefreshTexts()
+    if not self.anchor then return end
+    for _, card in ipairs(self.activeCards) do
+        if card.session then
+            self:PopulateCard(card, card.session, nil)
         end
     end
     self:ReflowCards()
