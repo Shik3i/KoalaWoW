@@ -161,11 +161,30 @@ function Retail.Selected()
     return nil
 end
 
--- open a recipe in the window (for a click in the best list)
-function Retail.Select(id)
+-- open a recipe in the window (for a click in the best list). Returns true only when the window really shows it: the
+-- client's own call is tried first, then a click on the recipe's button in the list — that is what a player does, and it
+-- also works when the open call does nothing because the window is on another page.
+function Retail.Select(id, name)
     local T = _G.C_TradeSkillUI
-    if type(T) == "table" and type(T.OpenRecipe) == "function" then return pcall(T.OpenRecipe, id) end
-    return false
+    if type(id) ~= "number" then return false end
+    if type(T) == "table" and type(T.OpenRecipe) == "function" then
+        pcall(T.OpenRecipe, id)
+        if Retail.Selected() == id then return true end
+    end
+    local pf = _G.ProfessionsFrame
+    local page = type(pf) == "table" and pf.CraftingPage
+    local list = type(page) == "table" and page.RecipeList
+    if type(list) == "table" then
+        -- the buttons carry the recipe they stand for; the client pools them and rebinds them on every scroll
+        for _, b in pairs(type(list.buttons) == "table" and list.buttons or {}) do
+            local rid = type(b) == "table" and (tonumber(b.recipeID) or (type(b.GetRecipeID) == "function" and tonumber(b:GetRecipeID())))
+            if rid == id and type(b.Click) == "function" then
+                pcall(b.Click, b)
+                if Retail.Selected() == id then return true end
+            end
+        end
+    end
+    return Retail.Selected() == id
 end
 
 local Classic = {}
@@ -213,7 +232,7 @@ function Classic.Select(i, name)
     if name and type(_G.GetTradeSkillInfo) == "function" then
         local ok, current = pcall(_G.GetTradeSkillInfo, i)
         if ok and type(current) == "string" and current ~= name then
-            local n = Num(_G.GetTradeSkillNumRecipes and _G.GetTradeSkillNumRecipes()) or 0
+            local n = Num(_G.GetNumTradeSkills and _G.GetNumTradeSkills()) or 0
             for idx = 1, n do
                 local ok2, other = pcall(_G.GetTradeSkillInfo, idx)
                 if ok2 and other == name then
@@ -223,7 +242,28 @@ function Classic.Select(i, name)
             end
         end
     end
-    return pcall(_G.SelectTradeSkill, i)
+    local ok = pcall(_G.SelectTradeSkill, i)
+    -- a recipe further down the list only gets selected once the list is scrolled to it: the window draws one page and
+    -- ignores a selection it cannot show
+    if ok and type(_G.GetTradeSkillSelectionIndex) == "function" then
+        local selected = Num(_G.GetTradeSkillSelectionIndex())
+        if selected ~= i then
+            local scroll = _G.TradeSkillListScrollFrame
+            if type(scroll) == "table" and type(_G.FauxScrollFrame_SetOffset) == "function" then
+                local perPage = Num(_G.TRADE_SKILLS_DISPLAYED) or 8
+                local offset = floor((i - 1) / perPage) * perPage
+                pcall(_G.FauxScrollFrame_SetOffset, scroll, offset)
+                scroll.offset = offset
+                if type(_G.TradeSkillList_Update) == "function" then
+                    pcall(_G.TradeSkillList_Update)
+                end
+                pcall(_G.SelectTradeSkill, i)
+                selected = Num(_G.GetTradeSkillSelectionIndex())
+            end
+        end
+        return selected == i
+    end
+    return ok
 end
 
 function Classic.Selected()
@@ -1196,6 +1236,42 @@ end
 -- a plain search at the auction house for one item, on a click: it asks the house for its offers and says what the
 -- pieces of the chosen amount cost there. It buys nothing, and it writes nothing into Blizzard's window.
 -- ---------------------------------------------------------------------------------------------------------------------
+-- Which tab the auction house is on decides whether a query is *seen*: a search that runs while the Sell tab is up fills
+-- the result list behind a tab nobody is looking at. Both clients have a way to bring the browse tab forward; a failure
+-- only means the player has to click it, nothing else breaks.
+local function OpenHouseBrowse()
+    local modern = _G.AuctionHouseFrame
+    if type(modern) == "table" then
+        local tab = _G.AuctionHouseFrameTab1
+        if type(tab) == "table" and type(tab.Click) == "function" then
+            local ok = pcall(tab.Click, tab)
+            if ok then return true end
+        end
+        if type(modern.SelectTab) == "function" then
+            local ok = pcall(modern.SelectTab, modern, 1)
+            if ok then return true end
+        end
+        return false
+    end
+    -- the classic house numbers its tabs: 0 is browse
+    if type(_G.SetAuctionsTabShowing) == "function" then
+        local ok = pcall(_G.SetAuctionsTabShowing, 0)
+        if ok then return true end
+    end
+    return false
+end
+
+-- The classic house reads its own search box; leaving it alone means the browse list keeps whatever the player typed
+-- last, and the query runs for a filter the results are then shown against.
+local function FillClassicSearch(name)
+    local box = _G.BrowseName
+    if type(box) == "table" and type(box.SetText) == "function" then
+        pcall(box.SetText, box, name)
+        return true
+    end
+    return false
+end
+
 function GC:CraftSearchAH(itemID, qty)
     itemID = tonumber(itemID)
     if not itemID or itemID <= 0 then return false end
@@ -1208,6 +1284,8 @@ function GC:CraftSearchAH(itemID, qty)
         self:Print(self:L("CRAFT_TT_SCAN_NOAH"))
         return false
     end
+    -- the results have to be where the player is looking
+    OpenHouseBrowse()
     local sent, why
     -- the modern house takes a search query for an item key
     if C_AuctionHouse and type(C_AuctionHouse.SendSearchQuery) == "function" and type(C_AuctionHouse.MakeItemKey) == "function" then
@@ -1220,16 +1298,26 @@ function GC:CraftSearchAH(itemID, qty)
             why = key
         end
     end
-    -- the classic house takes the item name; the list is the browse list
+    -- the classic house takes the item name, and its browse box has to carry it
     if not sent and CanSendAuctionQuery and QueryAuctionItems then
         local canQuery = CanSendAuctionQuery()
         if not canQuery then
             self:Print(self:L("CRAFT_AH_BUSY"))
             return false
         end
-        local ok, err = pcall(QueryAuctionItems, name, nil, nil, 0, false, 0, false, false, nil)
-        sent = ok and true or nil
-        why = ok and nil or err
+        FillClassicSearch(name)
+        local done, err
+        -- Blizzard's own search, if this client has it: it sets the box, the page offset and the filters together
+        if type(_G.AuctionFrameBrowse_Update) == "function" then
+            done, err = pcall(_G.AuctionFrameBrowse_Update)
+        elseif type(_G.AuctionFrameBrowse_Search) == "function" then
+            done, err = pcall(_G.AuctionFrameBrowse_Search)
+        end
+        if not done then
+            done, err = pcall(QueryAuctionItems, name, nil, nil, 0, false, 0, false, false, nil)
+        end
+        sent = done and true or nil
+        why = done and nil or err
     end
     if not sent then
         self:Print(self:L("CRAFT_SCAN_FAIL", tostring(why or "no auction house API")))
@@ -1880,6 +1968,10 @@ function Panel:OpenRecipe(id, name)
     if not id or not api or not api.Select then return false end
     local ok = api.Select(id, name)
     self.dirty = true
+    -- a click that cannot open the recipe says why instead of doing nothing at all
+    if not ok then
+        GC:Print(GC:L("CRAFT_SEL_FAIL", tostring(name or id)))
+    end
     return ok and true or false
 end
 

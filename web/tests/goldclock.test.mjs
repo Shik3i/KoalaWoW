@@ -2172,3 +2172,79 @@ gmatrix("GoldClock/41 (craft): the recipe tooltip shows the profit per price sou
   `);
   noFails(env);
 });
+
+// The AH button and the recipe rows did nothing on the Forever client: the house opens on whatever tab the player left it
+// on (a query runs behind a tab nobody looks at), and C_TradeSkillUI.OpenRecipe alone does not select a recipe.
+gmatrix("GoldClock/43: the AH button really searches, a click really opens the recipe", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P, f = GC.CraftPanel, GC.CraftPanel.frame
+    -- 1) the modern house: the browse tab first, then the query for the item key
+    ORDER = {}
+    local tab = CreateFrame("Button", "AuctionHouseFrameTab1")
+    tab:SetScript("OnClick", function() ORDER[#ORDER + 1] = "tab" end)
+    AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
+    AuctionHouseFrame:Show()
+    AuctionFrame = nil
+    C_AUCTION_HOUSE_KEY = nil
+    C_AuctionHouse = {
+      MakeItemKey = function(id) return { itemID = id } end,
+      SendSearchQuery = function(k) C_AUCTION_HOUSE_KEY = k ORDER[#ORDER + 1] = "query" end,
+    }
+    f.ah._s.OnClick(f.ah)
+    CK("browse tab first", ORDER[1], "tab")
+    CK("then the query", ORDER[2], "query")
+    CK("the key of the product", C_AUCTION_HOUSE_KEY and C_AUCTION_HOUSE_KEY.itemID, 2841)
+
+    -- 2) the classic house: its own tab, its own search box, its own query
+    AuctionHouseFrame = nil
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    AuctionFrame:Show()
+    C_AuctionHouse = nil
+    TABS, AUCTION_QUERIES = {}, {}
+    SetAuctionsTabShowing = function(n) TABS[#TABS + 1] = n end
+    BrowseName = CreateFrame("EditBox", "BrowseName")
+    QueryAuctionItems = function(name) AUCTION_QUERIES[#AUCTION_QUERIES + 1] = name end
+    CanSendAuctionQuery = function() return true end
+    f.ah._s.OnClick(f.ah)
+    CK("the browse tab", TABS[1], 0)
+    CK("the box carries the name", BrowseName:GetText(), "Bronze Bar")
+    CK("the query too", AUCTION_QUERIES[1], "Bronze Bar")
+    -- Blizzard's own search wins when the client has it: it sets box, paging and filters together
+    BROWSE_UPDATES = 0
+    AuctionFrameBrowse_Update = function() BROWSE_UPDATES = BROWSE_UPDATES + 1 end
+    f.ah._s.OnClick(f.ah)
+    CK("the client's own search", BROWSE_UPDATES, 1)
+    CK("and no raw query next to it", #AUCTION_QUERIES, 1)
+    AuctionFrameBrowse_Update = nil
+
+    -- 3) a recipe click: the client's own call, checked
+    SEL, OPENED = nil, {}
+    ProfessionsFrame = { CraftingPage = { SchematicForm = { GetRecipeInfo = function()
+      return SEL and { recipeID = SEL } or nil
+    end } } }
+    C_TradeSkillUI.OpenRecipe = function(id) OPENED[#OPENED + 1] = id SEL = id end
+    CK("the recipe opens", P:OpenRecipe(1001, "Bronze Bar"), true)
+    CK("asked for by id", OPENED[1], 1001)
+
+    -- the call does nothing (the window sits on another page): the recipe's own button in the list is clicked
+    SEL = nil
+    CLICKED = nil
+    C_TradeSkillUI.OpenRecipe = function() end
+    ProfessionsFrame.CraftingPage.RecipeList = { buttons = {
+      { recipeID = 7 }, { recipeID = 1001, Click = function(self) CLICKED = self.recipeID SEL = self.recipeID end },
+    } }
+    CK("the button did it", P:OpenRecipe(1001, "Bronze Bar"), true)
+    CK("the right button", CLICKED, 1001)
+
+    -- nothing works: the click says so instead of staying silent
+    SEL = nil C_TradeSkillUI.OpenRecipe = function() end ProfessionsFrame.CraftingPage.RecipeList = nil
+    PRINTS = {}
+    CK("no selection", P:OpenRecipe(1001, "Bronze Bar"), false)
+    CK("and it says why", Printed("CRAFT_SEL_FAIL", "Bronze Bar"), true)
+  `);
+  noFails(env);
+});
