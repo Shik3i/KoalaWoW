@@ -887,8 +887,12 @@ function GC:CraftEstimate(r, memo, key)
     local cost = 0
     est.unit = {}
     for _, rg in ipairs(r.reagents) do
-        local p = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
-        if not p and buyKey == "AUCTIONATOR" then
+        -- a vendor price is only one of two ways to get a reagent: the auction house may sell it cheaper (and on a
+        -- server that sells herbs at a vendor for 20g while the house has them for 11s it usually is). The cheaper of
+        -- the two is what a crafter pays; the vendor price alone only stands in when there is no auction price.
+        local vendorPrice = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
+        local auctionPrice
+        if buyKey == "AUCTIONATOR" then
             local guard = def and def.guard
             local buy = Memo(memo, guard and "ABUYG" or "ABUY", rg.id, function(_, id)
                 local base = Memo(memo, "AUCTIONATOR", id, SourcePrice)
@@ -897,13 +901,18 @@ function GC:CraftEstimate(r, memo, key)
                 return price and { price, units, lifted } or nil
             end)
             if buy then
-                p = buy[1]
+                auctionPrice = buy[1]
                 if buy[3] then est.guarded = true
                 elseif not buy[2] then est.unchecked = true
                 elseif buy[2] < DEPTH_UNITS then est.thin = true end
             end
-        elseif not p then
-            p = buyKey and Memo(memo, buyKey, rg.id, SourcePrice) or nil
+        elseif buyKey then
+            auctionPrice = Memo(memo, buyKey, rg.id, SourcePrice)
+        end
+        local p = auctionPrice
+        if vendorPrice and (not auctionPrice or vendorPrice < auctionPrice) then
+            p = vendorPrice
+            if auctionPrice then est.vendorBuy = true end -- cheaper at a vendor than at the house
         end
         if not p then
             p = ItemMeta(rg.id)
@@ -1013,8 +1022,14 @@ function GC:CraftBatch(r, memo, key, qty, est)
     local lists, anyLadder = {}, false
     for i, rg in ipairs(r.reagents) do
         local ladder = nil
-        if buyKey == "AUCTIONATOR" and not Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) then
-            ladder = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, math.max(qty, BEST_MAX) * rg.n) end)
+        if buyKey == "AUCTIONATOR" then
+            local vendorPrice = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
+            local base = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
+            -- the ladder is the cheap way only where the house beats the vendor (or there is no vendor price at all);
+            -- the same rule the single craft uses
+            if base and (not vendorPrice or base < vendorPrice) then
+                ladder = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, math.max(qty, BEST_MAX) * rg.n) end)
+            end
         end
         lists[i] = ladder
         if ladder then anyLadder = true end
@@ -1031,7 +1046,12 @@ function GC:CraftBatch(r, memo, key, qty, est)
             end
         else
             cost = cost + (est.unit[rg.id] or 0) * need
-            if buyKey == "AUCTIONATOR" and not Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) then exact = false end
+            -- the house is the cheaper way but no listing was seen: the single price stands in, marked as inexact
+            if buyKey == "AUCTIONATOR" then
+                local vendorPrice = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
+                local base = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
+                if base and (not vendorPrice or base < vendorPrice) then exact = false end
+            end
         end
     end
     est.bCost, est.bProfit, est.bExact, est.bShort = cost, est.value * qty - cost, exact, short
@@ -1670,6 +1690,7 @@ local function SourceNote(est, s)
         if est.thin then bits[#bits + 1] = GC:L("CRAFT_SRC_THIN") end
         out[#out + 1] = GC:L("CRAFT_TT_REAGENTS", GC:Money(est.cost), table.concat(bits, ", "))
     end
+    if est.vendorBuy then out[#out + 1] = GC:L("CRAFT_SRC_VENDORBUY") end
     if est.noAuction then out[#out + 1] = "|cfff87171" .. GC:L("CRAFT_SRC_NOAUCTION") .. "|r" end
     return out
 end

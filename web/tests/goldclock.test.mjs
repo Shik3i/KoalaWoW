@@ -2181,7 +2181,40 @@ gmatrix("GoldClock/41 (craft): the recipe tooltip shows the profit per price sou
   noFails(env);
 });
 
-// MAX is a switch: on, every recipe the player opens gets the amount his gold buys — no clicking MAX on every row.
+// A reagent is bought where it is cheaper: a vendor that sells a herb for 20g must not become the cost while the house
+// has it for 11s — that is what turned a profit of four silver into a loss of thirty-nine gold per craft.
+gmatrix("GoldClock/45: a reagent is priced at the cheaper of vendor and house", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    VENDOR = {}
+    Auctionator.API.v1.GetVendorPriceByItemID = function(_, id) return VENDOR[id] end
+    -- the recipe as the addon reads it from the client
+    local R = { id = 1001, name = "Bronze Bar", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 2840, n = 1 }, { id = 3576, n = 1 } } }
+    local function est() return GC:CraftEstimate(R, {}, "AUCTIONATOR") end
+    -- the house sells Copper Bar for 100 and Tin Bar for 200 (the fixture's AH table)
+    VENDOR[2840] = 2000000 VENDOR[3576] = 2000000 -- 20 g each at a vendor
+    local e = est()
+    CK("the house wins when it is cheaper", e.cost, 300)
+    CK("and the vendor is not mentioned", e.vendorBuy, nil)
+
+    -- a cheaper vendor is used instead
+    Advance(31) -- the vendor price is cached for half a minute
+    VENDOR[2840] = 50 VENDOR[3576] = 60
+    e = est()
+    CK("the vendor wins when it is cheaper", e.cost, 110)
+    CK("and it is marked in the tooltip", e.vendorBuy, true)
+
+    -- both: one reagent at the vendor, one at the house
+    Advance(31)
+    VENDOR[2840] = 50 VENDOR[3576] = 2000000
+    e = est()
+    CK("mixed", e.cost, 250)
+  `);
+  noFails(env);
+});
+
 gmatrix("GoldClock/44: MAX is a switch, every recipe that becomes selected gets its own amount", (env) => {
   env.run(CRAFT_PRE);
   env.run(`
