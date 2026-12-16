@@ -362,7 +362,10 @@ local TSM_PRICES = { "DBMarket", "DBRegionSaleAvg" } -- today's market value of 
 local TSM_AVERAGE = { "DBRegionSaleAvg", "DBHistorical" } -- what it sold for on average, else the realm's long-run value
 
 local function TsmValue(source, id)
-    local ok, p = pcall(_G.TSM_API.GetCustomPriceValue, source, "i:" .. id)
+    local api = _G.TSM_API
+    -- indexing a missing TSM_API throws before pcall could catch it: ask only when it is there
+    if type(api) ~= "table" or type(api.GetCustomPriceValue) ~= "function" then return nil end
+    local ok, p = pcall(api.GetCustomPriceValue, source, "i:" .. id)
     return ok and Num(p) or nil
 end
 
@@ -607,20 +610,28 @@ local function AgeText(days)
     return color .. text .. "|r"
 end
 
--- copper per piece at an auction price source; nil when it has none
+-- copper per piece at an auction price source; nil when it has none. A price of zero is NO price: TSM answers 0 for an
+-- item it has never seen, and a zero taken as a real price turns a reagent into "free" and a product into "worthless
+-- except for its vendor price" — which is exactly how a loss of 71,000 gold per hour appears out of nothing.
+local function Positive(p)
+    p = tonumber(p)
+    if p and p > 0 then return floor(p + 0.5) end
+    return nil
+end
+
 local function SourcePrice(key, id)
     if key == "TSM" or key == "TSMAVG" then
         for _, source in ipairs(key == "TSM" and TSM_PRICES or TSM_AVERAGE) do
-            local p = TsmValue(source, id)
-            if p then return floor(p + 0.5) end
+            local p = Positive(TsmValue(source, id))
+            if p then return p end
         end
     elseif key == "AUCTIONATOR" then
-        return (AuctionatorPrice(id))
+        return Positive(AuctionatorPrice(id))
     elseif key == "AUCTIONEER" then
         local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
         local okI, _, link = pcall(get, id)
         local ok, p = pcall(_G.AucAdvanced.API.GetMarketValue, okI and link or ("item:" .. id))
-        return ok and Num(p) and floor(Num(p) + 0.5) or nil
+        return ok and Positive(p) or nil
     end
     return nil
 end
@@ -1411,9 +1422,16 @@ local function Button(parent, label, width, onClick, tooltip)
         end
     end)
     b:SetScript("OnLeave", function(self)
-        self.bg:SetColorTexture(1, 1, 1, 0.07)
+        if self.on then self.bg:SetColorTexture(1, 0.82, 0.30, 0.28) -- a switch that is on stays lit
+        else self.bg:SetColorTexture(1, 1, 1, 0.07) end
         if GameTooltip then GameTooltip:Hide() end
     end)
+    -- a switch: "on" keeps its light after the mouse leaves (MAX, the wish-list filter)
+    function b:SetOn(v)
+        self.on = v and true or false
+        if self.on then self.bg:SetColorTexture(1, 0.82, 0.30, 0.28)
+        else self.bg:SetColorTexture(1, 1, 1, 0.07) end
+    end
     return b
 end
 
@@ -1461,9 +1479,24 @@ function Panel:Build(parent)
         GC:CraftQtyNext()
         Panel:Render()
     end, function() return GC:L("CRAFT_QTY_TITLE"), GC:L("CRAFT_QTY_TT") end)
-    -- what the gold in the bags buys, and a plain search at the house for the product of the selected recipe
-    f.max = Button(f, GC:L("CRAFT_BTN_MAX"), 38, function() Panel:ApplyMax() end, function()
-        return GC:L("CRAFT_BTN_MAX"), GC:L("CRAFT_TT_MAX")
+    -- what the gold in the bags buys, and a plain search at the house for the product of the selected recipe.
+    -- MAX is a mode: switched on, every recipe the player opens gets the amount his gold buys (and a click on it
+    -- switches it off again).
+    f.max = Button(f, GC:L("CRAFT_BTN_MAX"), 38, function()
+        local on = not GC:CraftMaxMode()
+        GC:CraftMaxModeSet(on)
+        if on then
+            Panel.maxFor = nil -- the selected recipe gets its amount right now
+            Panel:ApplyMax()
+            GC:Print(GC:L("CRAFT_MAXMODE_ON"))
+        else
+            GC:Print(GC:L("CRAFT_MAXMODE_OFF"))
+        end
+        Panel.dirty = true
+        Panel:Render()
+    end, function()
+        local state = GC:CraftMaxMode() and GC:L("CRAFT_MAXMODE_STATE_ON") or GC:L("CRAFT_MAXMODE_STATE_OFF")
+        return GC:L("CRAFT_BTN_MAX"), GC:L("CRAFT_TT_MAX"), state
     end)
     f.ah = Button(f, GC:L("CRAFT_BTN_AH"), 30, function() Panel:SearchAH() end, function()
         return GC:L("CRAFT_BTN_AH"), GC:L("CRAFT_TT_AH")
@@ -1496,6 +1529,10 @@ function Panel:Build(parent)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(self.title or "", 1, 0.82, 0.30)
             GameTooltip:AddLine(GC:L(self.tip or "CRAFT_PICK"), 0.9, 0.9, 0.9, true)
+            -- what the numbers of this column are made of
+            for _, line in ipairs(self.detail or {}) do
+                GameTooltip:AddLine(line, 0.7, 0.75, 0.8, true)
+            end
             GameTooltip:Show()
         end)
         hit:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -1616,9 +1653,41 @@ local function CellText(est, row, qty)
     return (est.noAuction and ORANGE .. "~" or "") .. GC:Money(est.value)
 end
 
+-- Where the figures of one column come from: the heading's tooltip lists them, so "where do these numbers come from"
+-- can be answered inside the addon instead of by guessing.
+local function SourceNote(est, s)
+    local out = {}
+    if not est or not s then return out end
+    local label = Label(s)
+    if est.value then
+        local src = est.source == "VENDOR" and GC:L("CRAFT_SRC_VENDOR") or label
+        out[#out + 1] = GC:L("CRAFT_TT_NUMBERS", GC:Money(est.value), src)
+    end
+    if est.cost then
+        local bits = { label }
+        if est.approxCost then bits[#bits + 1] = GC:L("CRAFT_SRC_APPROX") end
+        if est.guarded then bits[#bits + 1] = GC:L("CRAFT_SRC_LIFTED") end
+        if est.thin then bits[#bits + 1] = GC:L("CRAFT_SRC_THIN") end
+        out[#out + 1] = GC:L("CRAFT_TT_REAGENTS", GC:Money(est.cost), table.concat(bits, ", "))
+    end
+    if est.noAuction then out[#out + 1] = "|cfff87171" .. GC:L("CRAFT_SRC_NOAUCTION") .. "|r" end
+    return out
+end
+
 function Panel:Render()
     local api, f = API(), self.frame
     if not api or not f then return end
+    -- M10: with MAX switched on, the recipe that is selected now gets the amount the gold buys — silently, once per
+    -- selection, so the number is right when the player clicks a recipe instead of after clicking MAX on its row
+    local chosen = api.Selected()
+    if GC:CraftMaxMode() then
+        if chosen and chosen ~= self.maxFor then
+            self.maxFor = chosen
+            self:ApplyMax(nil, nil, chosen, true)
+        end
+    else
+        self.maxFor = nil
+    end
     local now = Now()
     local sources = GC:CraftSources()
     local n = #sources
@@ -1690,14 +1759,15 @@ function Panel:Render()
     f.fav.text:SetText(haveFav and (favOn and "|cffffd24d★|r" or "☆") or "")
     f.fav:SetAlpha(favOn and 1 or 0.55)
     if r and haveFav then f.fav:Show() else f.fav:Hide() end
+    -- MAX is a switch, so it is reachable with and without a selection; the qty and AH buttons belong to a recipe
+    f.max:SetOn(GC:CraftMaxMode())
+    f.max:Show()
     if r then
         f.qty:Show()
         f.ah:Show()
-        f.max:Show()
     else
         f.qty:Hide()
         f.ah:Hide()
-        f.max:Hide()
     end
     local canScan = GC:CanScan()
     f.scan:SetAlpha(canScan and 1 or 0.4)
@@ -1752,6 +1822,7 @@ function Panel:Render()
             local hit = f.hit[c]
             hit.tip = "CRAFT_TT_" .. s.key
             hit.title = Label(s)
+            hit.detail = SourceNote(ests[c], s)
             hit:ClearAllPoints()
             hit:SetPoint("TOPLEFT", f, "TOPLEFT", colX(c), -y)
             hit:SetSize(colW - 6, ROW)
@@ -2053,7 +2124,20 @@ end
 
 -- sets the amount to what the gold buys and says what it costs; nothing is bought. preset = the crafts of a "my gold"
 -- row, key = the source to price at, id = the recipe of the clicked row (else the selected one)
-function Panel:ApplyMax(preset, key, id)
+-- M10: MAX as a mode. Switched on, every recipe that becomes the selected one gets the amount the gold buys — the player
+-- clicks a recipe and the number is right, instead of clicking MAX on every row.
+function GC:CraftMaxMode()
+    return (self.db and self.db.craftMaxMode) and true or false
+end
+
+function GC:CraftMaxModeSet(on)
+    if not self.db then return false end
+    self.db.craftMaxMode = on and true or false
+    Panel.dirty = true
+    return self.db.craftMaxMode
+end
+
+function Panel:ApplyMax(preset, key, id, silent)
     local api = API()
     if not api then return nil end
     if preset and preset >= 1 then
@@ -2069,7 +2153,7 @@ function Panel:ApplyMax(preset, key, id)
         r = sel and api.Recipe(sel) or nil
     end
     if not r then
-        GC:Print(GC:L("CRAFT_PICK"))
+        if not silent then GC:Print(GC:L("CRAFT_PICK")) end
         return nil
     end
     if not key then
@@ -2079,14 +2163,16 @@ function Panel:ApplyMax(preset, key, id)
     end
     local n, cost = self:MaxQty(r, key)
     if not n or n <= 0 then
-        GC:Print(GC:L("CRAFT_MAX_NONE"))
+        if not silent then GC:Print(GC:L("CRAFT_MAX_NONE")) end
         return nil
     end
     GC:CraftQtySet(n)
     local left = GC:CraftBudget() - (cost or 0)
-    GC:Print(GC:L("CRAFT_MAX_SET", n, GC:Money(cost or 0), GC:Money(left > 0 and left or 0)))
+    if not silent then
+        GC:Print(GC:L("CRAFT_MAX_SET", n, GC:Money(cost or 0), GC:Money(left > 0 and left or 0)))
+    end
     self.dirty = true
-    self:Render()
+    if not silent then self:Render() end
     return n
 end
 
@@ -2188,6 +2274,30 @@ function Panel:Open(tries)
     self:Render()
 end
 
+-- M10: "/koalagold craft prices" — every price that goes into the open recipe, per source, so the figures on the panel
+-- can be checked instead of guessed. Read only, nothing is bought.
+function GC:CraftPriceDump()
+    local api = API()
+    if not api then self:Print(self:L("CRAFT_PRICES_NONE")) return end
+    local sel = api.Selected()
+    local r = sel and api.Recipe(sel) or nil
+    if not r then self:Print(self:L("CRAFT_PICK")) return end
+    self:Print(self:L("CRAFT_PRICES_HEAD"))
+    local function line(id)
+        if not id then return end
+        local name = ItemName(id) or self:L("CRAFT_PRICES_NONE")
+        local function money(v) return v and self:Money(v) or "-" end
+        self:Print(self:L("CRAFT_PRICES_ITEM", name, id,
+            money(Positive(TsmValue("DBMarket", id))),
+            money(Positive(TsmValue("DBRegionSaleAvg", id))),
+            money(Positive(AuctionatorPrice(id))),
+            money(Positive(VendorBuy(id)))))
+    end
+    line(r.outId)
+    for _, rg in ipairs(r.reagents or {}) do line(rg.id) end
+    self:Print(self:L("CRAFT_PRICES_NOTE"))
+end
+
 -- /goldclock craft [on | off | cut 5 | rate 0.25 | scan]: what the panel does and why it may be silent
 function GC:CraftCommand(arg)
     local low = string.lower(tostring(arg or ""))
@@ -2215,6 +2325,21 @@ function GC:CraftCommand(arg)
     if low == "fav" or low == "favorites" or low == "favourites" then
         self:CraftFavToggle()
         Panel.dirty = true
+        return
+    end
+    -- M10: MAX as a mode (on/off/toggle)
+    if low == "max" or low == "max on" or low == "max off" then
+        local want = low == "max" and not self:CraftMaxMode() or (low == "max on")
+        self:CraftMaxModeSet(want)
+        Panel.maxFor = nil
+        Panel.dirty = true
+        self:Print(self:L(want and "CRAFT_MAXMODE_ON" or "CRAFT_MAXMODE_OFF"))
+        if want then Panel:ApplyMax() end
+        return
+    end
+    -- where the numbers come from: every source asked for every item of the open recipe
+    if low == "prices" or low == "preise" or low == "why" then
+        self:CraftPriceDump()
         return
     end
     if low == "scan" then

@@ -136,6 +136,15 @@ commands still work.
 - **Only favourites** (★, only where the client knows recipe stars): the list shows just the recipes you starred
   in the client's own profession window — in both modes — and the setting is remembered
   (`/goldclock craft fav`). The classic client has no stars, so the button is not there and the filter stays off.
+- **MAX** is a switch: switched on, every recipe you open is set to the amount your gold buys at the current
+  prices (less the buffer), so you click the recipe and the number is right — instead of clicking MAX on
+  every row. Click it again to stop; the row buttons still set one recipe. `/koalagold craft max on|off`
+  does the same. `AH` next to it searches the house for the product and shows what the amount costs there.
+- **Where the numbers come from:** hover a price column's heading and the tooltip names the figures behind
+  it (sale value and reagents with the source that answered, marked when a price is only the vendor's or
+  when it is approximate). `/koalagold craft prices` prints the same for every item of the open recipe:
+  TSM market, TSM region, Auctionator and vendor price per piece — a dash means that source has no price.
+  A price of zero from a price addon counts as no price, so an unknown item can never look free.
 - **At a merchant** (tooltip on anything the merchant sells): what it costs here per piece, what the sale at the
   auction house leaves after the cut (5 %, `/goldclock craft cut 15` for another rate) and the margin in copper and
   in percent — green for a profit, red for a loss. The sale price is TSM's average sale price first, then its market

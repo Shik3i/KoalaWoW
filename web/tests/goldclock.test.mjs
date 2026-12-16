@@ -2181,8 +2181,74 @@ gmatrix("GoldClock/41 (craft): the recipe tooltip shows the profit per price sou
   noFails(env);
 });
 
-// The AH button and the recipe rows did nothing on the Forever client: the house opens on whatever tab the player left it
-// on (a query runs behind a tab nobody looks at), and C_TradeSkillUI.OpenRecipe alone does not select a recipe.
+// MAX is a switch: on, every recipe the player opens gets the amount his gold buys — no clicking MAX on every row.
+gmatrix("GoldClock/44: MAX is a switch, every recipe that becomes selected gets its own amount", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    MONEY = 100000
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P, f = GC.CraftPanel, GC.CraftPanel.frame
+    CK("off to begin with", GC:CraftMaxMode(), false)
+    CK("gold to plan with", GC:CraftBudget(), 90000)
+
+    -- off: a new selection leaves the amount alone
+    SEL = 1003 GC:CraftQtySet(7) P.dirty = true P:Render()
+    CK("off: the amount stays", GC:CraftQty(), 7)
+
+    -- on: switching it on applies the amount for the recipe that is open right now
+    f.max._s.OnClick(f.max)
+    CK("on", GC:CraftMaxMode(), true)
+    CK("the switch is lit", f.max.on, true)
+    SEL = 1001 P.dirty = true P:Render()
+    local a = GC:CraftQty()
+    CK("the open recipe got an amount", a > 1, true)
+
+    -- the next recipe gets its own amount, not the one of the recipe before
+    SEL = 1003 P.dirty = true P:Render()
+    local b = GC:CraftQty()
+    CK("the next recipe its own amount", b > 1 and b ~= a, true)
+
+    -- a number the player sets by hand stays while the recipe stays
+    GC:CraftQtySet(5) P.dirty = true P:Render()
+    CK("same recipe: the manual number stays", GC:CraftQty(), 5)
+
+    -- off again: nothing is recalculated any more
+    f.max._s.OnClick(f.max)
+    CK("off", GC:CraftMaxMode(), false)
+    CK("the light is out", f.max.on, false)
+    SEL = 1006 P.dirty = true P:Render()
+    CK("off: nothing is set for the new recipe", GC:CraftQty(), 5)
+
+    -- the slash command does the same
+    SlashCmdList.GOLDCLOCK("craft max")
+    CK("slash: on", GC:CraftMaxMode(), true)
+    SlashCmdList.GOLDCLOCK("craft max")
+    CK("slash: off", GC:CraftMaxMode(), false)
+    SlashCmdList.GOLDCLOCK("craft max on")
+    CK("slash on", GC:CraftMaxMode(), true)
+    SlashCmdList.GOLDCLOCK("craft max off")
+    CK("slash off", GC:CraftMaxMode(), false)
+
+    -- every price that goes into the recipe can be printed, per source
+    SEL = 1001
+    PRINTS = {}
+    SlashCmdList.GOLDCLOCK("craft prices")
+    local function anyLine(needle)
+      for _, line in ipairs(PRINTS) do if tostring(line):find(needle, 1, true) then return true end end
+      return false
+    end
+    CK("the dump heads", Printed("CRAFT_PRICES_HEAD"), true)
+    CK("the product is in it", anyLine("Bronze Bar") and anyLine("2841"), true)
+    CK("and its reagents", anyLine("Copper Bar") and anyLine("Tin Bar"), true)
+    CK("with the note", Printed("CRAFT_PRICES_NOTE"), true)
+  `);
+  noFails(env);
+});
+
+// The AH button and the recipe rows did nothing on the Forever client: the house opens on whatever tab the player left
+// it on (a query runs behind a tab nobody looks at), and C_TradeSkillUI.OpenRecipe alone does not select a recipe.
 gmatrix("GoldClock/43: the AH button really searches, a click really opens the recipe", (env) => {
   env.run(CRAFT_PRE);
   env.run(`
