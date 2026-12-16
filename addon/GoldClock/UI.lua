@@ -983,6 +983,14 @@ local function Slash(msg)
     elseif cmd == "unlock" then
         GC.db.locked = false
         GC:Print(GC:L("UNLOCKED"))
+    elseif cmd == "merchant" or cmd == "haendler" then
+        local low = string.lower(arg or "")
+        local on
+        if low == "on" or low == "an" then on = true
+        elseif low == "off" or low == "aus" then on = false
+        else on = GC.db.merchantProfit == false end -- no argument: switch it
+        GC.db.merchantProfit = on
+        GC:Print(GC:L(on and "MERCHANT_ON" or "MERCHANT_OFF"))
     elseif cmd == "craft" then
         GC:CraftCommand(arg)
     elseif cmd == "report" then
@@ -992,6 +1000,102 @@ local function Slash(msg)
     else
         GC:Print(GC:L("SLASH_HELP"))
     end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- at a merchant: what an item it sells brings when bought here at its price and sold at the auction house, after the
+-- house's cut. Read only: no price is changed, nothing is bought.
+-- ---------------------------------------------------------------------------------------------------------------------
+local MERCHANT_TTL = 20 -- seconds a looked-up margin stays valid (the tooltip runs on every hover)
+local MERCHANT_SOURCE = { TSM = "TSM", TSMAVG = "TSM", AUCTIONATOR = "Auctionator", AUCTIONEER = "Auctioneer" }
+local MERCHANT_ACCENT, MERCHANT_GREEN, MERCHANT_RED = "|cffffd24d", "|cff4ade80", "|cfff87171"
+
+-- the price of the merchant slot that holds this item, per piece: the modern client answers through C_MerchantFrame, the
+-- classic one through GetMerchantItemInfo, and a slot sells a stack of `quantity` for `price`
+local function MerchantSlotCost(id)
+    local count = GetMerchantNumItems and tonumber(GetMerchantNumItems()) or 0
+    for i = 1, count or 0 do
+        local link = GetMerchantItemLink and GetMerchantItemLink(i)
+        local slotId = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+        if slotId == id then
+            local price, qty
+            if _G.C_MerchantFrame and type(_G.C_MerchantFrame.GetItemInfo) == "function" then
+                local ok, info = pcall(_G.C_MerchantFrame.GetItemInfo, i)
+                if ok and type(info) == "table" then price, qty = info.price, info.quantity end
+            end
+            if not price and GetMerchantItemInfo then
+                local ok, _, _, p, q = pcall(GetMerchantItemInfo, i)
+                if ok then price, qty = p, q end
+            end
+            price, qty = tonumber(price), tonumber(qty) or 1
+            if price and price > 0 then
+                return floor(price / (qty > 0 and qty or 1))
+            end
+            return nil
+        end
+    end
+    return nil
+end
+
+local merchantCache = {}
+
+-- buy price here, sale price at the house less the cut, profit and the margin in percent; nil when the hovered item is
+-- not something this merchant sells
+function GC:MerchantProfit(id)
+    id = tonumber(id)
+    if not id or id <= 0 then return nil end
+    if not (self.db and self.db.merchantProfit ~= false) then return nil end
+    if not (_G.MerchantFrame and type(_G.MerchantFrame.IsShown) == "function" and _G.MerchantFrame:IsShown()) then
+        return nil
+    end
+    local now = GetTime and GetTime() or 0
+    local hit = merchantCache[id]
+    if hit and now - hit.at < MERCHANT_TTL then return hit.value end
+    local cost = MerchantSlotCost(id)
+    local value
+    if cost then
+        local auction, key = self:MarketValue(id)
+        if auction then
+            local cut = self:CraftCut()
+            local net = auction - floor(auction * cut / 100)
+            local profit = net - cost
+            value = { cost = cost, auction = auction, net = net, cut = cut, profit = profit,
+                pct = floor(profit / cost * 100 + 0.5), key = key }
+        else
+            value = { cost = cost }
+        end
+    end
+    merchantCache[id] = { at = now, value = value }
+    return value
+end
+
+-- the three lines on the tooltip: what it costs, what the sale leaves after the cut, and the margin
+function GC:MerchantTooltip(tip)
+    if not tip or type(tip.GetItem) ~= "function" or type(tip.AddLine) ~= "function" then return false end
+    local ok, _, link = pcall(tip.GetItem, tip)
+    local id = ok and type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+    if not id then return false end
+    local r = self:MerchantProfit(id)
+    if not r then return false end
+    tip:AddLine(" ")
+    tip:AddLine(MERCHANT_ACCENT .. self:L("MERCHANT_TITLE") .. "|r", 1, 1, 1, false)
+    tip:AddLine(GREY .. self:L("MERCHANT_BUY", self:Money(r.cost)) .. "|r", 1, 1, 1, false)
+    if not r.net then
+        tip:AddLine(GREY .. self:L("MERCHANT_NOPRICE") .. "|r", 1, 1, 1, true)
+        return true
+    end
+    local src = MERCHANT_SOURCE[r.key] or r.key or "?"
+    tip:AddLine(self:L("MERCHANT_NET", r.cut, self:Money(r.net), src), 1, 1, 1, true)
+    if r.profit >= 0 then
+        tip:AddLine(MERCHANT_GREEN .. self:L("MERCHANT_PROFIT", self:Money(r.profit), r.pct) .. "|r", 1, 1, 1, false)
+    else
+        tip:AddLine(MERCHANT_RED .. self:L("MERCHANT_LOSS", self:Money(-r.profit), -r.pct) .. "|r", 1, 1, 1, false)
+    end
+    return true
+end
+
+if GameTooltip and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnTooltipSetItem", function(tip) GC:MerchantTooltip(tip) end)
 end
 
 SLASH_GOLDCLOCK1 = "/goldclock"

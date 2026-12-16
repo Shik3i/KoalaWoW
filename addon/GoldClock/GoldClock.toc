@@ -4,7 +4,7 @@
 ## Notes: Counts the money and items you pick up, per session and with a stopwatch, and shows gold per hour with a breakdown. Item value: vendor price or auction price (Auctionator, TSM, Auctioneer), whichever is higher. At a profession window: profit per hour of the selected recipe and the best recipes.
 ## Notes-deDE: Zählt aufgehobenes Geld und Items, je Sitzung und mit Stoppuhr, und zeigt Gold pro Stunde mit Aufschlüsselung. Item-Wert: Händler- oder Auktionspreis (Auctionator, TSM, Auctioneer), je nachdem was höher ist. Am Berufsfenster: Gewinn pro Stunde des gewählten Rezepts und die besten Rezepte.
 ## Author: KoalaWoW (Shik3i)
-## Version: 1.1.0
+## Version: 1.2.0
 ## Category: Professions
 ## IconTexture: Interface\Icons\inv_misc_coin_01
 ## OptionalDeps: Auctionator, TradeSkillMaster, Auc-Advanced

@@ -119,6 +119,11 @@ Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
 - **Only favourites** (★, only where the client knows recipe stars): the list shows just the recipes you starred
   in the client's own profession window — in both modes — and the setting is remembered
   (`/goldclock craft fav`). The classic client has no stars, so the button is not there and the filter stays off.
+- **At a merchant** (tooltip on anything the merchant sells): what it costs here per piece, what the sale at the
+  auction house leaves after the cut (5 %, `/goldclock craft cut 15` for another rate) and the margin in copper and
+  in percent — green for a profit, red for a loss. The sale price is TSM's average sale price first, then its market
+  value, then Auctionator, then Auctioneer; the line says whose number it is. A merchant slot that sells a stack is
+  priced per piece. Nothing is bought. `/goldclock merchant off` switches it off.
 - **List mode** "my gold": instead of the best recipes per hour, the best use of the gold you carry (less a
   10% buffer, `/goldclock craft buffer N`): how many crafts it buys through the offers seen, cost, profit and time.
 - **Price book**: prices seen at Auctionator are kept for good (per realm and faction) with the time they

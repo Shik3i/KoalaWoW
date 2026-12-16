@@ -1982,3 +1982,59 @@ gmatrix("GoldClock/39 (craft): the list can show only the starred recipes, where
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/40 (merchant): hovering what a merchant sells shows the margin after the auction cut", (env, { client }) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    -- a merchant: Bronze Bar for 1s 20c a piece, Linen Cloth 5s for five pieces. The modern client answers through
+    -- C_MerchantFrame, the classic one through GetMerchantItemInfo.
+    MerchantFrame = CreateFrame("Frame", "MerchantFrame")
+    MerchantFrame:Show()
+    GetMerchantNumItems = function() return 2 end
+    GetMerchantItemLink = function(i) return i == 1 and "item:2841" or "item:2589" end
+    ${client === "forever"
+      ? `C_MerchantFrame = { GetItemInfo = function(i)
+          if i == 1 then return { price = 120, quantity = 1 } end
+          return { price = 500, quantity = 5 }
+        end }`
+      : `GetMerchantItemInfo = function(i)
+          if i == 1 then return "Bronze Bar", nil, 120, 1 end
+          return "Linen Cloth", nil, 500, 5
+        end`}
+    local lines = {}
+    local tip = { GetItem = function() return "Bronze Bar", "item:2841" end,
+      AddLine = function(_, text) lines[#lines + 1] = text end }
+    CK("it writes a line", GC:MerchantTooltip(tip), true)
+    local all = table.concat(lines, "\\n")
+    CK("the title", all:find(GC:L("MERCHANT_TITLE"), 1, true) ~= nil, true)
+    -- Bronze Bar: 1s 20c here, 6s at the house, 5% cut -> 5s 70c net, 4s 50c profit, 375%
+    CK("what it costs here", all:find(GC:Money(120), 1, true) ~= nil, true)
+    CK("the sale after the cut", all:find(GC:Money(570), 1, true) ~= nil, true)
+    CK("the profit", all:find(GC:Money(450), 1, true) ~= nil, true)
+    CK("the margin in percent", all:find("375", 1, true) ~= nil, true)
+    CK("it says whose price that is", all:find("TSM", 1, true) ~= nil or all:find("Auctionator", 1, true) ~= nil, true)
+
+    -- a slot that sells a stack: 5s for five pieces is 1s a piece, and 1s 5c-1s is a loss of 5c
+    lines = {}
+    tip.GetItem = function() return "Linen Cloth", "item:2589" end
+    CK("a stack is priced per piece", GC:MerchantTooltip(tip), true)
+    all = table.concat(lines, "\\n")
+    CK("the per-piece price", all:find(GC:Money(100), 1, true) ~= nil, true)
+    CK("a loss is said as one", all:find(GC:L("MERCHANT_LOSS", GC:Money(5), 5), 1, true) ~= nil, true)
+
+    -- the switch, and an item the merchant does not sell
+    GC.db.merchantProfit = false
+    CK("switched off: nothing", GC:MerchantTooltip(tip), false)
+    GC.db.merchantProfit = true
+    tip.GetItem = function() return "Etwas", "item:5555" end
+    CK("not sold here: nothing", GC:MerchantTooltip(tip), false)
+
+    -- outside the merchant window nothing is shown at all, however the tooltip is opened
+    MerchantFrame:Hide()
+    tip.GetItem = function() return "Bronze Bar", "item:2841" end
+    CK("no merchant open: nothing", GC:MerchantTooltip(tip), false)
+    CK("and the profit is nil there", GC:MerchantProfit(2841), nil)
+  `);
+  noFails(env);
+});

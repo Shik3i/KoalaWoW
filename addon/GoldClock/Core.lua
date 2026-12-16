@@ -90,7 +90,7 @@ end
 -- saved data
 -- ---------------------------------------------------------------------------------------------------------------------
 local DEFAULTS = { shown = true, locked = false, expanded = false, view = "SESSION", idlePause = false, coins = "COLOR",
-    showSilver = true, showCopper = true }
+    showSilver = true, showCopper = true, merchantProfit = true }
 
 function GC:CharKey()
     local name, realm = UnitName and UnitName("player")

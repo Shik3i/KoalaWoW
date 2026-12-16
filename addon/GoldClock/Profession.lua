@@ -586,6 +586,30 @@ end
 
 -- what a vendor sells it for (Auctionator remembers the vendors you visited): a reagent from a vendor costs that
 local vendorCache, vendorCacheAt = {}, nil
+-- the price of one item from one source, for the parts of the addon outside this file (the merchant tooltip)
+function GC:MarketPrice(key, id)
+    return SourcePrice(key, id)
+end
+
+-- the best sale price of an item: TSM's average sale price first (that is what it really sells for), then its market
+-- value, then Auctionator, then Auctioneer. The key comes back so the caller can say whose number it is. Only a price
+-- addon that is actually loaded is asked: TsmValue and the Auctioneer call index their own globals.
+function GC:MarketValue(id)
+    if Present("TSM") then
+        local p = SourcePrice("TSMAVG", id) or SourcePrice("TSM", id)
+        if p and p > 0 then return p, "TSM" end
+    end
+    if Present("AUCTIONATOR") then
+        local p = SourcePrice("AUCTIONATOR", id)
+        if p and p > 0 then return p, "AUCTIONATOR" end
+    end
+    if Present("AUCTIONEER") then
+        local p = SourcePrice("AUCTIONEER", id)
+        if p and p > 0 then return p, "AUCTIONEER" end
+    end
+    return nil
+end
+
 local function VendorBuy(id)
     -- asked twice per reagent per render (age line and stale line): one answer per half minute is enough
     local now = Now()
