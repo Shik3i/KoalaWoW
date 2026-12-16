@@ -107,6 +107,15 @@ Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
 - **Amount of crafts** (`x5`, `x20`, ... button): total profit, time and reagent cost for that many crafts (bought through the offers seen in the last listing you opened, cheapest first, not price x amount; a last row says how many crafts pay off before the dearer offers eat the profit), and a
   "Search reagents" button that searches them with Auctionator in the amounts needed. The update button turns
   amber when the prices of the selected recipe are 3+ days old; a click on a recipe of the best list opens it.
+- **MAX** next to the amount: sets it to what your gold buys at the current prices (less the buffer) and says
+  what the reagents cost and what is left. It plans; it buys nothing. `/goldclock craft qty 250` sets any number.
+- **AH** next to the amount (and on every row of the best list): a plain search at the auction house for what
+  the recipe makes, and the chat line says what the last pieces seen cost for the amount set — so "x100" tells
+  you what 100 pieces cost before you buy anything. Needs the auction house open; nothing is bought or posted.
+- **Sorting by column**: a click on a heading of the best list sorts by that column (name, or any price
+  source), a second click turns the direction around; the active heading carries an arrow and the choice
+  survives a reload. In "my gold" mode one heading walks through its numbers (profit → crafts → return → time
+  → cost), shift-click turns the direction.
 - **List mode** "my gold": instead of the best recipes per hour, the best use of the gold you carry (less a
   10% buffer, `/goldclock craft buffer N`): how many crafts it buys through the offers seen, cost, profit and time.
 - **Price book**: prices seen at Auctionator are kept for good (per realm and faction) with the time they

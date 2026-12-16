@@ -1816,3 +1816,116 @@ gmatrix("GoldClock/37: price cache key, goal without valuation, damaged run, emp
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/38 (craft): a click on a heading sorts the list, MAX sets what the gold buys, the AH button searches", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    MONEY = 1000000 -- 100 g: 3000 crafts of Bronze Bar at 300 copper each, buffer 10%
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 0 end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(3)
+    local P = GC.CraftPanel
+    local f = P.frame
+    CK("rows rated", #P.model.view >= 2, true)
+    CK("headings are there", f.sortHdr[1]:IsShown(), true)
+    CK("name heading says so", f.sortHdr[1].text:GetText():find(GC:L("CRAFT_SORT_NAME"), 1, true) ~= nil, true)
+
+    -- a click on the name heading sorts by name, a second one turns it around
+    f.sortHdr[1]._s.OnClick(f.sortHdr[1])
+    CK("sorted by name", GC:CraftSortKey(), "name")
+    CK("upwards", GC:CraftSortDir(), 1)
+    CK("kept for the next login", GC.db.craftSortKey, "name")
+    CK("ascending", P.model.view[1].name <= P.model.view[2].name, true)
+    CK("arrow up", f.sortHdr[1].text:GetText():find("▲", 1, true) ~= nil, true)
+    f.sortHdr[1]._s.OnClick(f.sortHdr[1])
+    CK("downwards", GC:CraftSortDir(), -1)
+    CK("descending", P.model.view[1].name >= P.model.view[2].name, true)
+    CK("arrow down", f.sortHdr[1].text:GetText():find("▼", 1, true) ~= nil, true)
+
+    -- a click on a price column sorts by that column, the biggest number first
+    f.sortHdr[2]._s.OnClick(f.sortHdr[2])
+    local key = P.model.sources[1].key
+    CK("sorted by the first source", GC:CraftSortKey(), key)
+    CK("numbers down", GC:CraftSortDir(), -1)
+    CK("biggest first", (P.model.view[1].rates[key] or -1) >= (P.model.view[2].rates[key] or -1), true)
+
+    -- MAX: the amount becomes what the gold buys, and one craft more does not fit
+    GC:CraftQtySet(1)
+    local api = GC:CraftAPI()
+    local r = api.Recipe(1001)
+    P:ApplyMax(nil, "AUCTIONATOR", 1001)
+    local q = GC:CraftQty()
+    CK("more than the biggest preset", q > 100, true)
+    CK("the amount button follows", f.qty.text:GetText(), "x" .. q)
+    local memo = P:Memo()
+    local base = GC:CraftEstimate(r, memo, "AUCTIONATOR")
+    local function costOf(n)
+      local est = {}
+      for k, v in pairs(base) do est[k] = v end
+      if n > 1 then GC:CraftBatch(r, memo, "AUCTIONATOR", n, est) end
+      return est.bCost or base.cost * n
+    end
+    CK("it fits the gold", costOf(q) <= GC:CraftBudget(), true)
+    CK("one more does not", costOf(q + 1) > GC:CraftBudget(), true)
+    CK("told what it costs", Printed("CRAFT_MAX_SET", q, GC:Money(costOf(q)), GC:Money(GC:CraftBudget() - costOf(q))), true)
+
+    -- the AH button: a closed house says so and sends nothing
+    C_AuctionHouse = nil
+    AUCTION_QUERIES = {}
+    QueryAuctionItems = function(name) AUCTION_QUERIES[#AUCTION_QUERIES + 1] = name end
+    CanSendAuctionQuery = function() return true end
+    AuctionFrame = nil
+    f.ah._s.OnClick(f.ah)
+    CK("closed house: no query", #AUCTION_QUERIES, 0)
+    CK("closed house: told", Printed("CRAFT_TT_SCAN_NOAH"), true)
+    -- an open classic house: one query for the product, and what the amount costs
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    f.ah._s.OnClick(f.ah)
+    CK("one query", #AUCTION_QUERIES, 1)
+    CK("searched the product", AUCTION_QUERIES[1], "Bronze Bar")
+    CK("said what was sent", Printed("CRAFT_AH_SENT", "Bronze Bar", q), true)
+    CK("said what it costs", Printed("CRAFT_AH_QTY_NONE", q), true)
+    -- the modern house wants an item key
+    C_AUCTION_HOUSE_KEY = nil
+    C_AuctionHouse = {
+      MakeItemKey = function(id) return { itemID = id } end,
+      SendSearchQuery = function(k) C_AUCTION_HOUSE_KEY = k end,
+    }
+    f.ah._s.OnClick(f.ah)
+    CK("modern: the key of the product", C_AUCTION_HOUSE_KEY and C_AUCTION_HOUSE_KEY.itemID, 2841)
+
+    -- every row carries its own two buttons; take the row of Bronze Bar, whose product has a name in this fixture
+    local row
+    for _, r in ipairs(f.best) do
+      if r.max.recipe == 1001 then row = r end
+    end
+    CK("a row shows an AH button", row and row.ah:IsShown(), true)
+    CK("a row shows a MAX button", row and row.max:IsShown(), true)
+    CK("the AH button knows the product, not the recipe", row and row.ah.product, 2841)
+    C_AUCTION_HOUSE_KEY = nil
+    row.ah._s.OnClick(row.ah)
+    CK("row AH searched its own product", C_AUCTION_HOUSE_KEY and C_AUCTION_HOUSE_KEY.itemID, 2841)
+    GC:CraftQtySet(1)
+    row.max._s.OnClick(row.max)
+    CK("row MAX set an amount", GC:CraftQty() > 1, true)
+
+    -- "my gold" mode: a row's MAX takes the number that row already worked out, and the heading walks through its
+    -- numbers instead of showing five columns
+    GC.db.craftMode = "BUDGET"
+    P.topAt, P.dirty = nil, true
+    Pass(3)
+    CK("the gold list has rows", #P.model.budget >= 1, true)
+    CK("the mode's own order while the last key was a price column", P.model.sortKey, "default")
+    local n = P.model.budget[1].n
+    GC:CraftQtySet(1)
+    f.best[1].max._s.OnClick(f.best[1].max)
+    CK("the row's own number", GC:CraftQty(), n)
+    f.sortHdr[2]._s.OnClick(f.sortHdr[2])
+    CK("the heading walks on", GC:CraftSortKey(), "profit")
+    CK("and its label says so", f.sortHdr[2].text:GetText():find(GC:L("CRAFT_SORT_PROFIT"), 1, true) ~= nil, true)
+  `);
+  noFails(env);
+});

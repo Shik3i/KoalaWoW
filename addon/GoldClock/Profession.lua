@@ -21,6 +21,7 @@ local SCAN_WINDOW = 600       -- seconds after a search in which the best list r
 local PRICE_SECONDS = 30      -- how long prices asked of the price addons are kept
 local BOOK_DELAYS = { 4, 12, 30, 90 } -- seconds after a search at which the book reads Auctionator again
 local QTYS = { 1, 5, 10, 20, 50, 100 } -- the amounts the button cycles through
+local CRAFT_MAX_QTY = 9999   -- the most crafts MAX sets: the panel plans, it does not order
 local STALE_DAYS = 3        -- prices older than this make the update button amber and the auction house tell
 local LADDER_UNITS = 600     -- how many pieces of a listing are kept as the ladder of offers (cheapest first)
 local LADDER_ROWS = 120      -- and how many rows of it are read
@@ -626,21 +627,114 @@ function GC:CraftMinRate()
     return v
 end
 
--- how many crafts the panel multiplies by (the button cycles through QTYS)
+-- how many crafts the panel multiplies by: the button cycles through QTYS, MAX and /goldclock craft qty set any number
 function GC:CraftQty()
     local q = self.db and tonumber(self.db.craftQty)
-    for _, v in ipairs(QTYS) do if v == q then return q end end
+    if q and q >= 1 then
+        q = floor(q)
+        if q > CRAFT_MAX_QTY then return CRAFT_MAX_QTY end
+        return q
+    end
     return 1
+end
+
+-- sets the amount (MAX, /goldclock craft qty N); the list's budget plan is rebuilt at the next render
+function GC:CraftQtySet(n)
+    n = floor(tonumber(n) or 0)
+    if n < 1 then n = 1 end
+    if n > CRAFT_MAX_QTY then n = CRAFT_MAX_QTY end
+    if self.db then self.db.craftQty = n end
+    local P = self.CraftPanel
+    if P then P.topAt, P.topBudget, P.dirty = nil, nil, true end
+    return n
 end
 
 function GC:CraftQtyNext()
     local q = self:CraftQty()
+    -- the next rung above the current amount: a number MAX set (173) goes to the next preset (50 is below it)
     local nxt = QTYS[1]
-    for i, v in ipairs(QTYS) do if v == q then nxt = QTYS[i + 1] or QTYS[1] end end
+    for _, v in ipairs(QTYS) do
+        if v > q then nxt = v break end
+    end
     self.db.craftQty = nxt
     local P = self.CraftPanel
     if P then P.dirty = true end
     return nxt
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- sorting the best list by a click on a column heading
+-- ---------------------------------------------------------------------------------------------------------------------
+local SORT_NAME = "name"
+local BUDGET_KEYS = { "profit", "n", "roi", "sec", "cost" }
+
+function GC:CraftSortKey()
+    local k = self.db and self.db.craftSortKey
+    if type(k) ~= "string" or k == "" then return "default" end
+    return k
+end
+
+function GC:CraftSortDir()
+    local d = tonumber(self.db and self.db.craftSortDir)
+    return d == 1 and 1 or -1
+end
+
+-- clicking the heading of the active column flips the direction, a new column starts in its natural one (names up,
+-- numbers down: the biggest number first is what a "best" list is for)
+function GC:CraftSortSet(key)
+    if type(key) ~= "string" or key == "" then key = "default" end
+    local same = self:CraftSortKey() == key
+    local dir = same and -self:CraftSortDir() or (key == SORT_NAME and 1 or -1)
+    self.db.craftSortKey, self.db.craftSortDir = key, dir
+    local P = self.CraftPanel
+    if P then P.dirty = true end
+    return key, dir
+end
+
+-- the label of a sort key, for the chat line and the tooltip
+function GC:CraftSortLabel(key)
+    if key == SORT_NAME then return self:L("CRAFT_SORT_NAME") end
+    if key == "n" then return self:L("CRAFT_SORT_N") end
+    if key == "profit" then return self:L("CRAFT_SORT_PROFIT") end
+    if key == "roi" then return self:L("CRAFT_SORT_ROI") end
+    if key == "sec" then return self:L("CRAFT_SORT_SEC") end
+    if key == "cost" then return self:L("CRAFT_SORT_COST") end
+    local def = BY_KEY[key]
+    if def then return Label(def) end
+    return self:L("CRAFT_SORT_DEFAULT")
+end
+
+-- a sorted COPY of the list: the job's own tables are re-used from render to render
+local function SortView(list, key, dir, budget)
+    local view = {}
+    for i = 1, #list do view[i] = list[i] end
+    if key == "default" or not key then return view end
+    local value
+    if key == SORT_NAME then
+        value = function(e) return e.name end
+    elseif budget then
+        value = function(e) return e[key] end
+    else
+        value = function(e) return e.rates and e.rates[key] end
+    end
+    tsort(view, function(a, b)
+        local na, nb = a.name or "", b.name or ""
+        if key == SORT_NAME then
+            if na == nb then return false end
+            if dir == 1 then return na < nb end
+            return na > nb
+        end
+        local av, bv = tonumber(value(a)), tonumber(value(b))
+        if not av and not bv then return na < nb end
+        if not av then return false end
+        if not bv then return true end
+        if av == bv then return na < nb end
+        -- "dir == 1 and av < bv or av > bv" is true for every unequal pair: an inconsistent comparator leaves the
+        -- list in whatever order it came in
+        if dir == 1 then return av < bv end
+        return av > bv
+    end)
+    return view
 end
 
 -- a price asked once per pass: the list of the best recipes meets the same items again and again, and the price
@@ -861,7 +955,7 @@ function GC:CraftBestJob(api, sources, memo, budget)
             j.rated = j.rated + 1
             local r = api.Recipe(id)
             if r and r.learned then
-                local entry, sum, n = { id = r.id, name = r.name, rates = {}, approx = {} }, 0, 0
+                local entry, sum, n = { id = r.id, name = r.name, outId = r.outId, rates = {}, approx = {} }, 0, 0
                 for _, s in ipairs(sources) do
                     local est = GC:CraftEstimate(r, j.memo, s.key)
                     -- a rate that rests on the vendor price alone is no rate: it does not enter the list
@@ -1035,6 +1129,66 @@ function GC:CraftScan(selectedOnly, tries, qty)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
+-- a plain search at the auction house for one item, on a click: it asks the house for its offers and says what the
+-- pieces of the chosen amount cost there. It buys nothing, and it writes nothing into Blizzard's window.
+-- ---------------------------------------------------------------------------------------------------------------------
+function GC:CraftSearchAH(itemID, qty)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return false end
+    local name = ItemName(itemID)
+    if not name then
+        self:Print(self:L("CRAFT_AH_UNKNOWN"))
+        return false
+    end
+    if not AuctionHouseOpen() then
+        self:Print(self:L("CRAFT_TT_SCAN_NOAH"))
+        return false
+    end
+    local sent, why
+    -- the modern house takes a search query for an item key
+    if C_AuctionHouse and type(C_AuctionHouse.SendSearchQuery) == "function" and type(C_AuctionHouse.MakeItemKey) == "function" then
+        local okKey, key = pcall(C_AuctionHouse.MakeItemKey, itemID)
+        if okKey and key then
+            local ok, err = pcall(C_AuctionHouse.SendSearchQuery, key, {}, false)
+            sent = ok and true or nil
+            why = ok and nil or err
+        else
+            why = key
+        end
+    end
+    -- the classic house takes the item name; the list is the browse list
+    if not sent and CanSendAuctionQuery and QueryAuctionItems then
+        local canQuery = CanSendAuctionQuery()
+        if not canQuery then
+            self:Print(self:L("CRAFT_AH_BUSY"))
+            return false
+        end
+        local ok, err = pcall(QueryAuctionItems, name, nil, nil, 0, false, 0, false, false, nil)
+        sent = ok and true or nil
+        why = ok and nil or err
+    end
+    if not sent then
+        self:Print(self:L("CRAFT_SCAN_FAIL", tostring(why or "no auction house API")))
+        return false
+    end
+    local n = floor(tonumber(qty) or 1)
+    if n < 1 then n = 1 end
+    self:Print(self:L("CRAFT_AH_SENT", name, n))
+    -- what that amount costs, from the offers GoldClock saw the last time the listing was opened (the ladder is the
+    -- cheapest pieces, one entry per piece)
+    local ladder = Ladder(itemID, n)
+    if ladder and #ladder > 0 then
+        local sum = 0
+        for i = 1, #ladder do sum = sum + ladder[i] end
+        local avg = floor(sum / #ladder + 0.5)
+        self:Print(self:L("CRAFT_AH_QTY", #ladder, self:Money(avg), self:Money(sum)))
+    else
+        self:Print(self:L("CRAFT_AH_QTY_NONE", n))
+    end
+    return true
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
 -- the panel: a flat card under the profession window. The selected recipe in a table with one column per price source,
 -- below it the best recipes, each rate with a bar to see how far apart they are.
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -1155,6 +1309,13 @@ function Panel:Build(parent)
         GC:CraftQtyNext()
         Panel:Render()
     end, function() return GC:L("CRAFT_QTY_TITLE"), GC:L("CRAFT_QTY_TT") end)
+    -- what the gold in the bags buys, and a plain search at the house for the product of the selected recipe
+    f.max = Button(f, GC:L("CRAFT_BTN_MAX"), 38, function() Panel:ApplyMax() end, function()
+        return GC:L("CRAFT_BTN_MAX"), GC:L("CRAFT_TT_MAX")
+    end)
+    f.ah = Button(f, GC:L("CRAFT_BTN_AH"), 30, function() Panel:SearchAH() end, function()
+        return GC:L("CRAFT_BTN_AH"), GC:L("CRAFT_TT_AH")
+    end)
     f.buy = Button(f, GC:L("CRAFT_BTN_BUY"), LABEL_W - 6, function()
         GC:CraftScan(true, 0, GC:CraftQty())
     end, function()
@@ -1217,12 +1378,29 @@ function Panel:Build(parent)
             self.bg:SetColorTexture(1, 0.82, 0.30, 0)
             if GameTooltip then GameTooltip:Hide() end
         end)
+        -- two buttons at the right of the row: a plain search at the house for what this recipe makes, and "what my
+        -- gold buys" for this recipe
+        row.ah = Button(f, GC:L("CRAFT_BTN_AH"), 26, function(self)
+            Panel:SearchAH(self.product)
+        end, function() return GC:L("CRAFT_BTN_AH"), GC:L("CRAFT_TT_AH") end)
+        row.max = Button(f, GC:L("CRAFT_BTN_MAX"), 34, function(self)
+            Panel:ApplyMax(self.preset, self.key, self.recipe)
+        end, function() return GC:L("CRAFT_BTN_MAX"), GC:L("CRAFT_TT_MAX") end)
         for c = 1, MAX_COLS do
             row.cells[c] = Cell(f, "GameFontHighlightSmall")
             row.bars[c] = Solid(f, "OVERLAY", 1, 1, 1, 0.55)
             row.bars[c]:SetHeight(2)
         end
         f.best[i] = row
+    end
+    -- the headings of the best list: a click sorts the list by that column, the heading of the active one carries an arrow
+    f.sortHdr = {}
+    for c = 1, MAX_COLS do
+        local b = Button(f, "", COL_W - 6, function(self) Panel:SortClick(self) end, function(self)
+            return self.title or "", GC:L("CRAFT_SORT_TT")
+        end)
+        b.text:SetJustifyH("LEFT")
+        f.sortHdr[c] = b
     end
     -- the updates run on a frame of the window, not on the panel: a hidden frame gets no OnUpdate, and the panel must be
     -- able to come back (a price addon loaded late, the switch turned on, a linked window closed)
@@ -1336,7 +1514,23 @@ function Panel:Render()
     f.qty:ClearAllPoints()
     f.qty:SetPoint("RIGHT", f.scan, "LEFT", -4, 0)
     f.qty.text:SetText("x" .. qty)
-    if r then f.qty:Show() else f.qty:Hide() end
+    -- to the left of the amount: "what my gold buys", and a plain search at the house for what this recipe makes
+    f.ah:ClearAllPoints()
+    f.ah:SetPoint("RIGHT", f.qty, "LEFT", -4, 0)
+    f.max:ClearAllPoints()
+    f.max:SetPoint("RIGHT", f.ah, "LEFT", -4, 0)
+    local ahOpen = AuctionHouseOpen()
+    f.ah:SetAlpha(ahOpen and 1 or 0.4)
+    f.max:SetAlpha((GC:CraftBudget() > 0) and 1 or 0.4)
+    if r then
+        f.qty:Show()
+        f.ah:Show()
+        f.max:Show()
+    else
+        f.qty:Hide()
+        f.ah:Hide()
+        f.max:Hide()
+    end
     local canScan = GC:CanScan()
     f.scan:SetAlpha(canScan and 1 or 0.4)
     -- amber when the prices of this recipe are old (or there are none)
@@ -1439,12 +1633,35 @@ function Panel:Render()
     local budgetMode = GC:CraftMode() == "BUDGET"
     local list = budgetMode and (self.topBudget or {}) or top
     model.budget = budgetMode and list or nil
+    -- the player's own order: SortView works on a copy, the job's tables stay as they are
+    local sortKey, sortDir = GC:CraftSortKey(), GC:CraftSortDir()
+    -- a key that belongs to the other mode says nothing here: a price column is no number in the "my gold" list and a
+    -- "crafts" column is no price source. Such a key falls back to the list's own order instead of sorting everything
+    -- to nothing.
+    local known = sortKey == "default" or sortKey == SORT_NAME
+    if not known and budgetMode then
+        for _, k in ipairs(BUDGET_KEYS) do if k == sortKey then known = true end end
+    elseif not known then
+        for _, s in ipairs(sources) do if s.key == sortKey then known = true end end
+    end
+    if not known then sortKey = "default" end
+    local view = SortView(list, sortKey, sortDir, budgetMode)
+    model.view, model.sortKey, model.sortDir = view, sortKey, sortDir
     f.sep:Hide() f.bestTitle:Hide() f.mode:Hide()
     for _, row in ipairs(f.best) do
         row.hit:Hide()
         row.name:Hide()
+        row.ah:Hide()
+        row.max:Hide()
         for c = 1, MAX_COLS do row.cells[c]:Hide() row.bars[c]:Hide() end
     end
+    for c = 1, MAX_COLS do f.sortHdr[c]:Hide() end
+    -- the two row buttons hold their width out of the columns, so the numbers keep their room
+    local actW = 64
+    local listW = math.max(LABEL_W + 60, width - 2 * PAD - actW)
+    local lcolW = math.max(60, floor((listW - LABEL_W) / n))
+    local lcolX = function(c) return PAD + LABEL_W + (c - 1) * lcolW end
+    model.listW, model.lcolW = listW, lcolW
     -- the list head and its mode button stay even when the list is empty: otherwise the mode could not be switched
     -- from the panel at all when nothing is rated
     if not fold then
@@ -1468,7 +1685,34 @@ function Panel:Render()
         f.mode:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(y - 3))
         f.mode:Show()
         y = y + ROW + 4
-        if #list == 0 and not self.job then
+        -- the sortable headings, on the columns of the rows below; the "my gold" list has one that walks through its
+        -- numbers instead of five columns, because its rows are a single line
+        local active = sortKey
+        if budgetMode and active == "default" then active = "profit" end
+        local caret = sortDir == 1 and " ▲" or " ▼"
+        local function sortHead(idx, text, key, cycle, x, w, justify)
+            local b = f.sortHdr[idx]
+            b.key, b.cycle, b.title = key, cycle, text
+            local on = (key and sortKey == key) or (cycle and sortKey ~= SORT_NAME)
+            if cycle then b.key = active end
+            b.text:SetText((on and ORANGE or GREY) .. text .. (on and caret or "") .. "|r")
+            b.text:SetJustifyH(justify)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", f, "TOPLEFT", x, -y)
+            b:SetSize(w, ROW + 2)
+            b:Show()
+        end
+        sortHead(1, GC:L("CRAFT_SORT_NAME"), SORT_NAME, nil, PAD, LABEL_W - 6, "LEFT")
+        if budgetMode then
+            sortHead(2, GC:L("CRAFT_SORT_HEAD") .. " " .. GC:CraftSortLabel(active), active, true,
+                PAD + LABEL_W, math.max(80, listW - LABEL_W), "LEFT")
+        else
+            for c, s in ipairs(sources) do
+                sortHead(c + 1, Label(s), s.key, nil, lcolX(c), lcolW - 6, "RIGHT")
+            end
+        end
+        y = y + ROW + 3
+        if #view == 0 and not self.job then
             local key = budgetMode and "CRAFT_BUDGET_NONE" or "CRAFT_BEST_NONE"
             f.status:SetText(GREY .. GC:L(key) .. "|r")
             Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
@@ -1477,33 +1721,53 @@ function Panel:Render()
         end
         local best = {}
         if not budgetMode then
-            for _, e in ipairs(list) do
+            for _, e in ipairs(view) do
                 for key, v in pairs(e.rates) do if v > (best[key] or 0) then best[key] = v end end
             end
         end
-        for i, e in ipairs(list) do
+        for i, e in ipairs(view) do
             local row = f.best[i]
             row.hit.recipe = e.id
             row.hit.recipeName = e.name
             row.hit:ClearAllPoints()
             row.hit:SetPoint("TOPLEFT", f, "TOPLEFT", PAD - 4, -(y - 1))
-            row.hit:SetSize(width - 2 * PAD + 8, ROW + 3)
+            row.hit:SetSize(listW + 8, ROW + 3)
             if e.id ~= nil and api.Select ~= nil then row.hit:Show() else row.hit:Hide() end
             row.name:SetText(format("%d. %s", i, e.name or "?"))
             Place(row.name, f, PAD, y, LABEL_W - 6, "LEFT")
             row.name:Show()
+            -- this row's product at the house, and what the gold buys for this row
+            local bx = PAD + listW + 2
+            local prodId = e.outId
+            if not prodId and api.Recipe then
+                local rr = api.Recipe(e.id)
+                prodId = rr and rr.outId
+            end
+            row.ah.product = prodId
+            row.ah:ClearAllPoints()
+            row.ah:SetPoint("TOPLEFT", f, "TOPLEFT", bx, -(y - 1))
+            row.ah:SetSize(26, ROW + 1)
+            row.ah:SetAlpha(ahOpen and 1 or 0.4)
+            if e.id then row.ah:Show() else row.ah:Hide() end
+            row.max.recipe = e.id
+            row.max.preset = budgetMode and e.n or nil
+            row.max.key = budgetMode and self.budgetKey or nil
+            row.max:ClearAllPoints()
+            row.max:SetPoint("TOPLEFT", f, "TOPLEFT", bx + 28, -(y - 1))
+            row.max:SetSize(34, ROW + 1)
+            if e.id then row.max:Show() else row.max:Hide() end
             if budgetMode then
                 local why = e.why and GREY .. " " .. GC:L("CRAFT_WHY_" .. string.upper(e.why)) .. "|r" or ""
                 row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, GC:Money(e.cost), Signed(e.profit), e.roi, Duration(e.sec)) .. why)
-                Place(row.cells[1], f, PAD + LABEL_W, y, math.max(60, width - 2 * PAD - LABEL_W), "LEFT")
+                Place(row.cells[1], f, PAD + LABEL_W, y, math.max(60, listW - LABEL_W), "LEFT")
                 row.cells[1]:Show()
             else
                 for c, s in ipairs(sources) do
                     local v = e.rates[s.key]
                     row.cells[c]:SetText(v and ((e.approx[s.key] and "~" or "") .. Rate(v)) or (GREY .. "-|r"))
-                    Place(row.cells[c], f, colX(c), y, colW - 6, "RIGHT")
+                    Place(row.cells[c], f, lcolX(c), y, lcolW - 6, "RIGHT")
                     row.cells[c]:Show()
-                    if v then PlaceBar(row.bars[c], f, colX(c) + 6, y + ROW, colW - 12, v / (best[s.key] or v), s) end
+                    if v then PlaceBar(row.bars[c], f, lcolX(c) + 6, y + ROW, lcolW - 12, v / (best[s.key] or v), s) end
                 end
             end
             y = y + ROW + 4
@@ -1535,6 +1799,117 @@ function Panel:OpenRecipe(id, name)
     local ok = api.Select(id, name)
     self.dirty = true
     return ok and true or false
+end
+
+-- a click on a column heading: the same column flips the direction, a new one starts in its natural direction. The
+-- "my gold" list has one heading that walks through its numbers (crafts, cost, profit, return, time) instead of five
+-- columns, because its rows are one line
+function Panel:SortClick(b)
+    local key = b.key
+    if b.cycle then
+        local shift = IsShiftKeyDown and IsShiftKeyDown()
+        if shift then
+            GC:CraftSortSet(key)
+        else
+            local cur, nextKey = GC:CraftSortKey(), nil
+            local at = 0
+            for i, k in ipairs(BUDGET_KEYS) do
+                if k == cur then at = i end
+            end
+            nextKey = BUDGET_KEYS[(at % #BUDGET_KEYS) + 1]
+            GC.db.craftSortKey, GC.db.craftSortDir = nextKey, (nextKey == SORT_NAME) and 1 or -1
+        end
+    elseif key then
+        GC:CraftSortSet(key)
+    else
+        return false
+    end
+    self.dirty = true
+    self:Render()
+    return true
+end
+
+-- a plain search at the house for one item (the selected recipe's product, or the product of a list row) and what the
+-- current amount costs there; the amount is a plan, not an order
+function Panel:SearchAH(itemID, qty)
+    local api = API()
+    if not api then return false end
+    if not itemID then
+        local sel = api.Selected()
+        local r = sel and api.Recipe(sel) or nil
+        itemID = r and r.outId or nil
+    end
+    if not itemID then
+        GC:Print(GC:L("CRAFT_NO_ITEM"))
+        return false
+    end
+    return GC:CraftSearchAH(itemID, qty or GC:CraftQty())
+end
+
+-- the largest number of crafts the gold in the bags buys at one source, found by the same batch cost the table shows:
+-- a binary search over the offers, so the number it sets is the number the table would price
+function Panel:MaxQty(r, key)
+    local budget = GC:CraftBudget()
+    if not r or not key or not budget or budget <= 0 then return nil end
+    local memo = self:Memo()
+    local base = GC:CraftEstimate(r, memo, key)
+    if not base or base.noOutput or base.missing or not base.cost or base.cost <= 0 then return nil end
+    local function costAt(n)
+        if n <= 1 then return base.cost end
+        local est = {}
+        for k, v in pairs(base) do est[k] = v end
+        GC:CraftBatch(r, memo, key, n, est)
+        return est.bCost or base.cost * n
+    end
+    local one = costAt(1)
+    if not one then return nil end
+    if one > budget then return 0, one end
+    local lo, hi = 1, CRAFT_MAX_QTY
+    while lo < hi do
+        local mid = floor((lo + hi + 1) / 2)
+        local c = costAt(mid)
+        if c and c <= budget then lo = mid else hi = mid - 1 end
+    end
+    return lo, costAt(lo)
+end
+
+-- sets the amount to what the gold buys and says what it costs; nothing is bought. preset = the crafts of a "my gold"
+-- row, key = the source to price at, id = the recipe of the clicked row (else the selected one)
+function Panel:ApplyMax(preset, key, id)
+    local api = API()
+    if not api then return nil end
+    if preset and preset >= 1 then
+        local n = GC:CraftQtySet(preset)
+        GC:Print(GC:L("CRAFT_MAX_SET_N", n, GC:Money(GC:CraftBudget())))
+        self.dirty = true
+        self:Render()
+        return n
+    end
+    local r = id and api.Recipe(id) or nil
+    if not r then
+        local sel = api.Selected()
+        r = sel and api.Recipe(sel) or nil
+    end
+    if not r then
+        GC:Print(GC:L("CRAFT_PICK"))
+        return nil
+    end
+    if not key then
+        local sources = GC:CraftSources()
+        key = sources[1] and sources[1].key
+        for _, s in ipairs(sources) do if s.key == "SAFE" then key = "SAFE" end end
+    end
+    local n, cost = self:MaxQty(r, key)
+    if not n or n <= 0 then
+        GC:Print(GC:L("CRAFT_MAX_NONE"))
+        return nil
+    end
+    GC:CraftQtySet(n)
+    local left = GC:CraftBudget() - (cost or 0)
+    GC:Print(GC:L("CRAFT_MAX_SET", n, GC:Money(cost or 0), GC:Money(left > 0 and left or 0)))
+    self.dirty = true
+    self:Render()
+    return n
 end
 
 -- while a search of the auction house is running the best recipes follow the new prices faster
@@ -1652,6 +2027,13 @@ function GC:CraftCommand(arg)
         self:Print(self:L("CRAFT_RATE_SET", self:CraftMinRate()))
         return
     end
+    local qty = low:match("^qty%s+(%d+)")
+    if qty then
+        local n = self:CraftQtySet(tonumber(qty))
+        Panel.dirty = true
+        self:Print(self:L("CRAFT_QTY_SET", n))
+        return
+    end
     if low == "scan" then
         self:CraftScan(false)
         return
@@ -1697,7 +2079,7 @@ function GC:CraftCommand(arg)
     local parent = ParentFrame()
     self:Print(self:L("CRAFT_STATUS", self:L(self.db.craft == false and "SET_OFF" or "SET_ON"), self:CraftCut(),
         self:HasAuctionSource() or self:L("STATUS_NONE"), api == Retail and "Retail" or api == Classic and "Classic" or self:L("STATUS_NONE"),
-        parent and parent:GetName() or self:L("STATUS_NONE"), self:CraftMinRate()))
+        parent and parent:GetName() or self:L("STATUS_NONE"), self:CraftMinRate(), self:CraftQty(), self:CraftSortLabel(self:CraftSortKey())))
     -- does TSM have a sale rate for what is selected? (without data nothing is hidden by the limit)
     if Present("TSM") and api then
         local sel = api.Selected()
