@@ -98,6 +98,36 @@ for (const client of CLIENTS) {
           cfg.dieIdleText = "Wuerfelbecher"
           ADDON.RollStageUI:RefreshTexts()
           CK("long die text is set", (Card().dice:GetNumber() or "") ~= "", true)
+
+          -- M9: the die takes a texture of its own (LibSharedMedia); without the library the shipped one stays
+          local before = Card().dice.body._tex
+          ADDON.ResolveDieTexture = function() return "Interface\\\\AddOns\\\\SomeMedia\\\\face" end
+          Card().dice:ApplyFace()
+          CK("the own texture is on the die", (Card().dice.body._tex or ""):find("SomeMedia", 1, true) ~= nil, true)
+          ADDON.ResolveDieTexture = function() return nil end
+          Card().dice:ApplyFace()
+          CK("without it the shipped one", Card().dice.body._tex, before)
+
+          -- M9: the pop-up words are the player's own as well
+          PLAYED = {}
+          cfg.calloutHundred = "PERFEKT"
+          cfg.calloutOuch = "AUTSCHEN"
+          local r6 = StartRoll("Hundert", { id = 9001, q = 2 })
+          Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_NEED, FOREVER and LOOTHISTORY_ID or r6, 100, ItemLink(r6), PNAME))
+          Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_YOU_WON, FOREVER and LOOTHISTORY_ID or r6, ItemLink(r6)))
+          Pass(3)
+          local said = CardOf(r6).callout and CardOf(r6).callout.text:GetText() or ""
+          CK("the own 100 word", said:find("PERFEKT", 1, true) ~= nil, true)
+          cfg.calloutHundred = ""
+          cfg.calloutOuch = ""
+          -- an empty field keeps the shipped word
+          PLAYED = {}
+          local r7 = StartRoll("Hundert2", { id = 9002, q = 2 })
+          Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_NEED, FOREVER and LOOTHISTORY_ID or r7, 100, ItemLink(r7), PNAME))
+          Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_YOU_WON, FOREVER and LOOTHISTORY_ID or r7, ItemLink(r7)))
+          Pass(3)
+          local shipped = CardOf(r7).callout and CardOf(r7).callout.text:GetText() or ""
+          CK("the shipped 100 word", shipped:find(ADDON:L("CALLOUT_100"), 1, true) ~= nil, true)
         `);
         noFails(env);
       });
@@ -108,20 +138,38 @@ for (const client of CLIENTS) {
         env.login();
         env.run(`
           ADDON.ConfigUI:Toggle()
-          local keys = {}
+          local keys, kinds = {}, {}
           for _, c in ipairs(ADDON.ConfigUI.controls) do
             if c.kind == "INPUT" then keys[c.key] = true end
+            if c.key then kinds[c.key] = c.kind end
           end
           CK("die face", keys.dieIdleText, true)
           CK("running roll", keys.cardTextPending, true)
           CK("winner", keys.cardTextWon, true)
           CK("all passed", keys.cardTextAllPassed, true)
           CK("countdown", keys.cardTextTimer, true)
+          for _, k in ipairs({ "calloutRare", "calloutEpic", "calloutLegendary", "calloutHundred", "calloutClose",
+              "calloutTie", "calloutOuch", "calloutBoom", "calloutWish" }) do
+            CK("word " .. k, keys[k], true)
+          end
+          CK("the die texture is a choice", kinds.dieTexture, "CYCLE")
           -- every label exists in this language, none falls back to its key
-          for _, k in ipairs({ "SEC_CARD_TEXT", "CFG_DIE_IDLE", "CFG_DIE_INK", "CFG_DIE_SCALE", "CFG_TEXT_PENDING",
-              "CFG_TEXT_WON", "CFG_TEXT_ALLPASSED", "CFG_TEXT_TIMER", "DIEINK_SKIN", "DIEINK_WHITE", "DIEINK_DARK",
-              "DIEINK_GOLD", "DIEINK_GREEN", "DIEINK_RED", "DIEINK_BLUE" }) do
+          for _, k in ipairs({ "CAT_CUSTOM", "SEC_DIE", "SEC_STATUS", "SEC_CALLOUTS", "CFG_NOTE_OWN_TEXTS",
+              "CFG_NOTE_CALLOUTS", "CFG_DIE_IDLE", "CFG_DIE_INK", "CFG_DIE_SCALE", "CFG_DIE_TEXTURE",
+              "CFG_DIE_TEXTURE_DEFAULT", "CFG_TEXT_PENDING", "CFG_TEXT_WON", "CFG_TEXT_ALLPASSED", "CFG_TEXT_TIMER",
+              "CFG_CALLOUT_RARE", "CFG_CALLOUT_EPIC", "CFG_CALLOUT_LEGENDARY", "CFG_CALLOUT_HUNDRED", "CFG_CALLOUT_CLOSE",
+              "CFG_CALLOUT_TIE", "CFG_CALLOUT_OUCH", "CFG_CALLOUT_BOOM", "CFG_CALLOUT_WISH", "CALLOUT_100", "CALLOUT_BOOM",
+              "DIEINK_SKIN", "DIEINK_WHITE", "DIEINK_DARK", "DIEINK_GOLD", "DIEINK_GREEN", "DIEINK_RED", "DIEINK_BLUE" }) do
             CK("text for " .. k, ADDON:L(k) ~= k, true)
+          end
+          -- the own texts live on their own page, so "Appearance" does not grow into a column
+          local page = 0
+          for i, c in ipairs(ADDON.ConfigUI.cats) do if c.id == "custom" then page = i end end
+          CK("the page exists", page > 0, true)
+          for _, c in ipairs(ADDON.ConfigUI.controls) do
+            if c.key == "cardTextWon" or c.key == "dieIdleText" or c.key == "calloutTie" then
+              CK("own text " .. c.key .. " on that page", c.cat, page)
+            end
           end
           -- typing into the field writes the setting
           for _, c in ipairs(ADDON.ConfigUI.controls) do

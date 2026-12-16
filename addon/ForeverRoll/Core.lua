@@ -8,7 +8,7 @@ local time = time
 local date = date
 
 Addon.name = addonName
-Addon.version = "1.3.0"
+Addon.version = "1.4.0"
 
 Addon.THEMES = {
     MIDNIGHT = {
@@ -180,6 +180,17 @@ local DEFAULT_CONFIG = {
     cardTextWon = "",      -- %s = winner, %s = what they chose
     cardTextAllPassed = "", -- everybody passed
     cardTextTimer = "",    -- %d = seconds left in an open roll
+    dieTexture = "DEFAULT", -- DEFAULT (the shipped die) or a LibSharedMedia background/statusbar texture as its face
+    -- the pop-up words, each shown when its moment comes (switched on with "Pop-up words")
+    calloutRare = "",      -- a rare item is new
+    calloutEpic = "",
+    calloutLegendary = "",
+    calloutClose = "",     -- one point decided it
+    calloutTie = "",
+    calloutOuch = "",      -- the own 1
+    calloutBoom = "",      -- a 1 against a high roll
+    calloutHundred = "",   -- the own 100
+    calloutWish = "",      -- an item of the wish list drops
 
     -- Position & Minimap
     stageLocked = false,
@@ -524,6 +535,12 @@ end
 
 function Addon:ResolveCardTexture()
     local name = self:GetConfig().cardTexture
+    return self:ResolveMedia("background", name) or self:ResolveMedia("statusbar", name)
+end
+
+-- M9: the face of the die from LibSharedMedia, nil for the shipped one
+function Addon:ResolveDieTexture()
+    local name = self:GetConfig().dieTexture
     return self:ResolveMedia("background", name) or self:ResolveMedia("statusbar", name)
 end
 

@@ -2238,7 +2238,7 @@ end
 
 -- The words on a card. Returns the key of the moment (said once per roll), the word and its colour.
 local CLOSE_COLOR = { 1.00, 0.55, 0.15 }
-local QUALITY_CALLOUT = { [3] = "CALLOUT_RARE", [4] = "CALLOUT_EPIC", [5] = "CALLOUT_LEGENDARY" }
+local QUALITY_CALLOUT = { [3] = "RARE", [4] = "EPIC", [5] = "LEGENDARY" }
 local TIE_COLOR = { 0.75, 0.55, 1.00 }
 local QUALITY_WINDOW = 3 -- an item is new for this long: no "EPIC!" after a fight or a /reload
 local RESULT_WINDOW = 6 -- a result is news for this long (the die and the lines take their time): none after a fight
@@ -2257,14 +2257,30 @@ local function WonByOne(rolls, winValue, counts)
 end
 
 -- returns the key of the moment, the word, its colour and whether it is a big one (larger, with a light behind it)
+-- M9: every word is the player's own; empty keeps the shipped one
+local WORDS = {
+    RARE = { "calloutRare", "CALLOUT_RARE" },
+    EPIC = { "calloutEpic", "CALLOUT_EPIC" },
+    LEGENDARY = { "calloutLegendary", "CALLOUT_LEGENDARY" },
+    CLOSE = { "calloutClose", "CALLOUT_CLOSE" },
+    TIE = { "calloutTie", "CALLOUT_TIE" },
+    OUCH = { "calloutOuch", "CALLOUT_OUCH" },
+    BOOM = { "calloutBoom", "CALLOUT_BOOM" },
+    HUNDRED = { "calloutHundred", "CALLOUT_100" },
+    WISH = { "calloutWish", "CALLOUT_WISH" },
+}
+local function Word(name)
+    local w = WORDS[name]
+    return (w and Addon:CardText(w[1], w[2])) or ""
+end
 local function ResultCallout(s)
     local k = s.kind
     if k == "ITEM" then
         if not s.settled or not s.winner or s.inferred or s.outcome ~= "WON" then return nil end
-        if s.winRoll == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100, true end
+        if s.winRoll == 100 then return "result", Word("HUNDRED"), Addon.ROLL_COLORS.CRIT100, true end
         for _, p in ipairs(s.participants) do
             if p.rollValue == 1 and Addon:IsLocalPlayer(p.name) then
-                return "result", Addon:L("CALLOUT_OUCH"), Addon.ROLL_COLORS.FAIL1
+                return "result", Word("OUCH"), Addon.ROLL_COLORS.FAIL1
             end
         end
         if WonByOne(s.participants, s.winRoll, function(p)
@@ -2280,15 +2296,15 @@ local function ResultCallout(s)
             local ownClose = not mine
                 or (Tier(mine.rollType) == Tier(s.winType) and (s.winRoll - (mine.rollValue or 0)) == 1)
             if ownClose then
-                return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+                return "result", Word("CLOSE"), CLOSE_COLOR
             end
         end
     elseif k == "RAID" then
         if s.phase == "TIEBREAK" and s.tie then
-            return "tie" .. (s.tie.round or 1), Addon:L("CALLOUT_TIE"), TIE_COLOR, true
+            return "tie" .. (s.tie.round or 1), Word("TIE"), TIE_COLOR, true
         end
         if not s.finished or not s.winnerKey then return nil end
-        if s.winValue == 100 then return "result", "100!", Addon.ROLL_COLORS.CRIT100, true end
+        if s.winValue == 100 then return "result", Word("HUNDRED"), Addon.ROLL_COLORS.CRIT100, true end
         if WonByOne(s.rolls, s.winValue, function(r)
             return r.spec == s.winSpec and r.key ~= s.winnerKey and not r.ignored and r.value or nil
         end) then
@@ -2300,30 +2316,30 @@ local function ResultCallout(s)
             local ownClose = not mine
                 or (mine.spec == s.winSpec and (s.winValue - (mine.value or 0)) == 1)
             if ownClose then
-                return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+                return "result", Word("CLOSE"), CLOSE_COLOR
             end
         end
     elseif k == "DEATHROLL" then
         local last = s.rolls and s.rolls[#s.rolls]
         if not last or s.aborted then return nil end
         if s.finished then
-            if last.value == 1 then return "result", Addon:L("ROLL_BOOM") .. "!", Addon.ROLL_COLORS.FAIL1, true end
+            if last.value == 1 then return "result", Word("BOOM"), Addon.ROLL_COLORS.FAIL1, true end
         elseif last.value == 2 then
-            return "roll" .. #s.rolls, Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+            return "roll" .. #s.rolls, Word("CLOSE"), CLOSE_COLOR
         end
     elseif k == "CUSTOM" then
         -- an open round has no end: the word is about the roll that has just come in
         local rolls = s.rolls or {}
         local last = rolls[#rolls]
         if s.tie and not s.winner then
-            return "tie" .. (s.tie.round or 1), Addon:L("CALLOUT_TIE"), TIE_COLOR, true
+            return "tie" .. (s.tie.round or 1), Word("TIE"), TIE_COLOR, true
         end
         if not last or last.ignored or last.tie then return nil end
         if last.value == last.maxVal and last.maxVal >= 100 then
             return "roll" .. #rolls, last.value .. "!", Addon.ROLL_COLORS.CRIT100, true
         end
         if last.value == 1 and last.maxVal >= 100 and Addon:IsLocalPlayer(last.player) then
-            return "roll" .. #rolls, Addon:L("CALLOUT_OUCH"), Addon.ROLL_COLORS.FAIL1
+            return "roll" .. #rolls, Word("OUCH"), Addon.ROLL_COLORS.FAIL1
         end
         local best
         for i = 1, #rolls - 1 do
@@ -2335,7 +2351,7 @@ local function ResultCallout(s)
         -- has to be nearly the whole range for the word to be true.
         local topBar = best and last.maxVal and last.maxVal >= 2 and best >= math.floor(last.maxVal * 0.9)
         if topBar and (best - last.value == 1 or last.value - best == 1) then
-            return "roll" .. #rolls, Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+            return "roll" .. #rolls, Word("CLOSE"), CLOSE_COLOR
         end
     end
     return nil
@@ -2370,9 +2386,9 @@ function RollStageUI:TryCallout(card)
         if s.expiresAt and s.rollTime and GetTime() - (s.expiresAt - s.rollTime) > QUALITY_WINDOW then return end
         local q = min(s.quality or 0, 5)
         if s.wish then
-            Say(card, "quality", Addon:L("CALLOUT_WISH"), WISH_BORDER, true)
+            Say(card, "quality", Word("WISH"), WISH_BORDER, true)
         elseif QUALITY_CALLOUT[q] then
-            Say(card, "quality", Addon:L(QUALITY_CALLOUT[q]), { Addon:GetQualityColor(q) }, q >= 4)
+            Say(card, "quality", Word(QUALITY_CALLOUT[q]), { Addon:GetQualityColor(q) }, q >= 4)
         end
         return
     end

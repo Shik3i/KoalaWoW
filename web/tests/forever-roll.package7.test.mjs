@@ -316,7 +316,7 @@ matrix("Q8: settings as text and back: checked first, applied on the second clic
     -- the button on the page "History & data", the command
     ADDON.ConfigUI:Open()
     local b = Btn("BTN_SHARE")
-    CK("button on page 8", b.cat, 8)
+    CK("button on page 9", b.cat, 9)
     S.frame:Hide()
     Slash("share")
     CK("command opens it", S.frame:IsShown(), true)
@@ -352,7 +352,7 @@ matrix("Q9: own wins are read out only when switched on, at most once every 2 se
     Advance(3)
     Won(StartRoll("Schild", { id = 7206 }), PNAME)
     CK("no TTS API: no error", #SPOKEN, 2)
-    CK("option on the sound page", OpenOption("speakWins").cat, 7)
+    CK("option on the sound page", OpenOption("speakWins").cat, 8)
   `);
   noFails(env);
 });

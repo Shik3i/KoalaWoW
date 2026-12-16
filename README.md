@@ -74,11 +74,13 @@ update them individually.
   sounds, position), solo test simulators.
 - `/fr trace` prints the last roll events with the reason behind them (which place, which mode, card
   shown or not) plus the switches that decided it — for the case where a card does not appear.
-- Own words and own die (`Look` → *Own texts & the die's face*): the text on the die before you roll
-  (`d100` by default), its colour and size, and the card's status lines — while the roll runs, for a
-  winner (with `%s` for the name and the choice), when everybody passed and instead of the countdown
-  (`%d` seconds). An empty field keeps the shipped text; a text without placeholders is shown
-  exactly as typed and a placeholder that does not fit never breaks the card.
+- Own words and own die (`Texts & die` page): the text on the die before you roll (`d100` by default),
+  its colour, its size and its face (a texture from LibSharedMedia), the card's status lines — while
+  the roll runs, for a winner (with `%s` for the name and the choice), when everybody passed and
+  instead of the countdown (`%d` seconds) — and all nine pop-up words (rare/epic/legendary new, your
+  100, one point decided it, a tie, your 1, a 1 against a high roll, an item of the wish list). Empty
+  keeps the shipped text; a text without placeholders is shown exactly as typed and a placeholder that
+  does not fit never breaks the card.
 - Lines that announce a loot roll name the item, not the roll. On Forever the loot id is the
   encounter id, so when two rolls for the same item are open a line that says *you* chose or
   rolled is ignored rather than applied to the wrong roll — that one would take the choice off a

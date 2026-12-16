@@ -15,7 +15,9 @@ const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat 
   .concat(["splitStage", "queueStyle"]) // the split stage: action field and results list
   .concat(["rollCallouts"]) // the pop-up words on the cards
   // package 9: the player's own texts and die (M9)
-  .concat(["dieIdleText", "dieInk", "dieScale", "cardTextPending", "cardTextWon", "cardTextAllPassed", "cardTextTimer"]);
+  .concat(["dieIdleText", "dieInk", "dieScale", "cardTextPending", "cardTextWon", "cardTextAllPassed", "cardTextTimer"])
+  .concat(["dieTexture", "calloutRare", "calloutEpic", "calloutLegendary", "calloutHundred", "calloutClose",
+    "calloutTie", "calloutOuch", "calloutBoom", "calloutWish"]);
 
 // DEFAULT_CONFIG fields that are deliberately NOT an option of the window
 //   schemaVersion, contextMigrated, groupModeFilter   internal data/migration state
@@ -29,7 +31,7 @@ const OLD_KEYS = `enabled replaceBlizzardRollFrames autoConfirmBoP hideInCombat 
 const NOT_IN_WINDOW = ["schemaVersion", "contextMigrated", "groupModeFilter", "flareUIAsked", "stagePoint", "feedPoint", "actionPoint", "ownBalancePoint", "tournamentPoint", "minimapAngle", "tournamentLimit", "tournamentPairing", "customAccent", "contextModes", "soundChoices", "tourDone"];
 
 const lua = (arr) => `{ ${arr.map((s) => JSON.stringify(s)).join(", ")} }`;
-const CATS = ["general", "cards", "look", "position", "group", "raid", "sounds", "history", "advanced"];
+const CATS = ["general", "cards", "look", "custom", "position", "group", "raid", "sounds", "history", "advanced"];
 
 matrix("6c/1: every option of the old window is in the new one exactly once; every default is either there or on the list", (env) => {
   env.login();
@@ -55,7 +57,7 @@ matrix("6c/1: every option of the old window is in the new one exactly once; eve
     CK("one profile control", (function() local n = 0 for _, c in ipairs(C.controls) do if c.kind == "PROFILE" then n = n + 1 end end return n end)(), 1)
     -- nothing lives on two pages: every control belongs to one category
     for _, c in ipairs(C.controls) do CK("has a category", type(c.cat), "number") end
-    CK("nine categories", #C.cats, 9)
+    CK("ten categories", #C.cats, 10)
     for i, id in ipairs(${lua(CATS)}) do CK("category " .. i, C.cats[i].id, id) end
   `);
   noFails(env);
@@ -430,7 +432,7 @@ matrix("6c/8: the page reset resets only the fields of its page, after two click
     cfg.soundEnabled = false cfg.soundOnWin = false cfg.soundChannel = "Master" cfg.soundChoices.WIN = "COIN" cfg.flashTaskbar = false
     cfg.theme = "ARCANE" cfg.scale = 1.3 cfg.customAccent = { 0.1, 0.2, 0.3 } cfg.diceSkin = "FIRE"
     cfg.stagePoint = { "TOPLEFT", "UIParent", "TOPLEFT", 10, -10 } cfg.contextModes.RAID = "OFF" cfg.locale = "enUS"
-    C:SelectCategory(7) -- sounds
+    C:SelectCategory(8) -- sounds
     local rb = C.catResetBtn
     CK("reset button shown", rb:IsShown(), true)
     CK("tooltip announces it", (function() TIP_LINES = {} rb._s.OnEnter(rb) return TIP_LINES[1] end)() ~= nil, true)
@@ -438,7 +440,7 @@ matrix("6c/8: the page reset resets only the fields of its page, after two click
     CK("first click only arms", cfg.soundEnabled, false)
     CK("the button says it cannot be undone", rb:GetText():find(ADDON:L("BTN_CAT_RESET_CONFIRM"), 1, true) ~= nil, true)
     -- another page disarms
-    C:SelectCategory(3) C:SelectCategory(7)
+    C:SelectCategory(3) C:SelectCategory(8)
     CK("page change disarms", rb:GetText(), ADDON:L("BTN_CAT_RESET"))
     Click(rb) Pass(6)
     CK("falls back after a few seconds", rb:GetText(), ADDON:L("BTN_CAT_RESET"))
@@ -449,7 +451,7 @@ matrix("6c/8: the page reset resets only the fields of its page, after two click
     CK("theme untouched", cfg.theme, "ARCANE") CK("scale untouched", cfg.scale, 1.3) CK("dice skin untouched", cfg.diceSkin, "FIRE")
     CK("accent untouched", cfg.customAccent[1], 0.1) CK("stage position untouched", cfg.stagePoint ~= nil, true)
     CK("context untouched", cfg.contextModes.RAID, "OFF") CK("other sub field of the same table untouched", cfg.contextModes.WORLD, "FULL")
-    CK("chat says which page", Printed(C:CategoryName(7)), true)
+    CK("chat says which page", Printed(C:CategoryName(8)), true)
     CK("the window shows it", Ctl("soundOnWin").widget:GetChecked(), true)
     -- the look page includes the accent colour; the position stays
     C:SelectCategory(3) Click(rb) Click(rb)
@@ -513,8 +515,9 @@ matrix("6c/10: /fr config <page> opens a page; aliases, both languages, unknown 
     CK("/fr config closes again", C.frame:IsShown(), false)
     local want = {
       general = 1, allgemein = 1, cards = 2, karten = 2, ["würfe & karten"] = 2, ["Wuerfe"] = 2, ["rolls & cards"] = 2, look = 3, Aussehen = 3, appearance = 3,
-      position = 4, group = 5, GRUPPE = 5, raid = 6, deathroll = 6, ["deathroll & raid"] = 6, sounds = 7, ["töne"] = 7, toene = 7, history = 8, ["historie & daten"] = 8, daten = 8,
-      advanced = 9, erweitert = 9,
+      custom = 4, texte = 4, texts = 4, wuerfel = 4, einblendungen = 4,
+      position = 5, group = 6, GRUPPE = 6, raid = 7, deathroll = 7, ["deathroll & raid"] = 7, sounds = 8, ["töne"] = 8, toene = 8, history = 9, ["historie & daten"] = 9, daten = 9,
+      advanced = 10, erweitert = 10,
     }
     for name, idx in pairs(want) do
       C.frame:Hide()
@@ -524,8 +527,8 @@ matrix("6c/10: /fr config <page> opens a page; aliases, both languages, unknown 
       CK("only its page: " .. name, C.panels[idx]:IsShown(), true)
     end
     -- the other spellings of the command
-    C.frame:Hide() Slash("options sounds") CK("options <page>", C.activeCat, 7) CK("shown", C.frame:IsShown(), true)
-    C.frame:Hide() Slash("settings group") CK("settings <page>", C.activeCat, 5)
+    C.frame:Hide() Slash("options sounds") CK("options <page>", C.activeCat, 8) CK("shown", C.frame:IsShown(), true)
+    C.frame:Hide() Slash("settings group") CK("settings <page>", C.activeCat, 6)
     -- a second call with a page does not close the window
     Slash("config look") CK("stays open", C.frame:IsShown(), true) CK("moves on", C.activeCat, 3)
     -- unknown
@@ -535,7 +538,7 @@ matrix("6c/10: /fr config <page> opens a page; aliases, both languages, unknown 
     PRINTS = {} Slash("help")
     CK("help line", Printed("/fr config [") , true)
     CK("help line names a page", Printed("history"), true)
-    CK("ids", C:CategoryIds(), "general, cards, look, position, group, raid, sounds, history, advanced")
+    CK("ids", C:CategoryIds(), "general, cards, look, custom, position, group, raid, sounds, history, advanced")
   `);
   noFails(env);
 });
@@ -646,7 +649,7 @@ matrix("6c/15: old SavedVariables: the window shows them and changes nothing it 
     CK("nothing written by looking", ForeverRollDB.configWindow, nil)
     CK("history kept", #ForeverRollDB.runs, runs0)
     -- a page reset only touches its own page, also with an old table
-    C:SelectCategory(8) Click(C.catResetBtn) Click(C.catResetBtn)
+    C:SelectCategory(9) Click(C.catResetBtn) Click(C.catResetBtn)
     CK("unknown field still kept", ForeverRollDB.config.futureThing, 5)
     CK("other page kept", ForeverRollDB.config.theme, "ARCANE")
     CK("history kept after the reset", #ForeverRollDB.runs, runs0)
@@ -659,7 +662,7 @@ matrix("6c/16: the language can change while the window is open (page, search, t
   env.run(OPTIONS_LUA + GEOMETRY);
   env.run(`
     local C = ADDON.ConfigUI C:Toggle()
-    C:SelectCategory(7)
+    C:SelectCategory(8)
     local cfg = Cfg()
     -- through the window's own language button
     cfg.locale = "enUS"
@@ -701,7 +704,7 @@ matrix("6c/17: in combat the window opens, searches, resets and keeps working", 
     COMBAT = true
     local C = ADDON.ConfigUI
     Slash("config sounds")
-    CK("open in combat", C.frame:IsShown(), true) CK("page", C.activeCat, 7)
+    CK("open in combat", C.frame:IsShown(), true) CK("page", C.activeCat, 8)
     C:Search("sound") C:Search("")
     Flip("soundEnabled", false) CK("option works", Cfg().soundEnabled, false)
     Click(C.catResetBtn) Click(C.catResetBtn) CK("reset works", Cfg().soundEnabled, true)
@@ -737,7 +740,7 @@ matrix("6c/18: opening again builds nothing new; the frames are reused", (env) =
     end
     CK("no new frame or region", CREATED.n, n2)
     CK("same controls", #C.controls + #C.actionButtons, widgets)
-    CK("same pages", #C.panels, 9)
+    CK("same pages", #C.panels, 10)
   `);
   noFails(env);
 });

@@ -430,17 +430,23 @@ function Layout:Input(configKey, labelKey, o)
     tinsert(ConfigUI.controls, ctrl)
     ctrl.item = self:Add({
         kind = "INPUT", ctrl = ctrl,
+        -- o.half: two fields per row (the pop-up words): the label sits above its own field, nothing overlaps
         measure = function(m, half, W)
             PaintLabel()
+            if o.half and half >= 140 then
+                box:SetHeight(18)
+                return "half", m.line + 2 + 18 + 6
+            end
+            box:SetHeight(20)
             return "full", m.line + 4 + 20 + 4
         end,
-        place = function(m, x, y, w)
+        place = function(m, x, y, w, h)
             title:ClearAllPoints()
             title:SetPoint("TOPLEFT", page, "TOPLEFT", x, -y)
             title:SetWidth(w)
             if title.SetWordWrap then title:SetWordWrap(false) end
             box:ClearAllPoints()
-            box:SetPoint("TOPLEFT", page, "TOPLEFT", x, -(y + m.line + 4))
+            box:SetPoint("TOPLEFT", page, "TOPLEFT", x, -(y + m.line + 2))
             box:SetWidth(w)
         end,
     })
@@ -1161,6 +1167,7 @@ local CATEGORY_DEFS = {
     { id = "general", nameKey = "CAT_GENERAL", aliases = { "allgemein", "start" } },
     { id = "cards", nameKey = "CAT_CARDS", aliases = { "karten", "wuerfe", "rolls", "wurfe" } },
     { id = "look", nameKey = "CAT_LOOK", aliases = { "aussehen", "appearance", "theme" } },
+    { id = "custom", nameKey = "CAT_CUSTOM", aliases = { "texte", "texts", "wuerfel", "die", "einblendungen", "callouts" } },
     { id = "position", nameKey = "CAT_POSITION", aliases = { "pos", "stage", "buehne" } },
     { id = "group", nameKey = "CAT_GROUP", aliases = { "gruppe", "party" } },
     { id = "raid", nameKey = "CAT_RAID", aliases = { "deathroll", "raids", "tournament", "turnier" } },
@@ -1294,25 +1301,6 @@ local function BuildPages(X)
         L:Check("rollCallouts", "CFG_CALLOUTS", { dep = "!reducedMotion" })
         L:Slider("animDuration", "CFG_ANIM_DUR", 0.20, 2.50, 0.05, function(v) return format("%.2fs", v) end, { dep = "!reducedMotion" })
 
-        -- M9: the player's own texts and die. Nothing here changes what a roll does, only what it looks like.
-        local function applyTexts()
-            if Addon.RollStageUI and Addon.RollStageUI.RefreshTexts then Addon.RollStageUI:RefreshTexts() end
-        end
-        L:Header("SEC_CARD_TEXT")
-        L:Input("dieIdleText", "CFG_DIE_IDLE", { defaultText = function() return "d100" end, maxLetters = 12,
-            onChanged = X.applyLook })
-        L:Cycle("dieInk", "CFG_DIE_INK", function() return { "SKIN", "WHITE", "DARK", "GOLD", "GREEN", "RED", "BLUE" } end, function(v)
-            return Addon:L("DIEINK_" .. tostring(v))
-        end, { onChanged = X.applyLook })
-        L:Slider("dieScale", "CFG_DIE_SCALE", 80, 130, 5, function(v) return tostring(v) .. "%" end, { onChanged = X.applyLook })
-        L:Input("cardTextPending", "CFG_TEXT_PENDING", { defaultText = function() return Addon:L("ROLL_PENDING") end,
-            onChanged = applyTexts })
-        L:Input("cardTextWon", "CFG_TEXT_WON", { defaultText = function() return Addon:L("ROLL_WON_BY", "%s", "%s") end,
-            onChanged = applyTexts })
-        L:Input("cardTextAllPassed", "CFG_TEXT_ALLPASSED", { defaultText = function() return Addon:L("ROLL_ALL_PASSED") end,
-            onChanged = applyTexts })
-        L:Input("cardTextTimer", "CFG_TEXT_TIMER", { defaultText = function() return Addon:L("ROLL_SECONDS_LEFT", 12) end,
-            maxLetters = 16, onChanged = applyTexts })
         L:Check("reducedMotion", "CFG_REDUCED_MOTION", { onChanged = function()
             if Addon.RollStageUI then Addon.RollStageUI:ApplyMotionSetting() end
         end })
@@ -1345,6 +1333,52 @@ local function BuildPages(X)
                 if Addon.RollStageUI then Addon.RollStageUI:ShowLookPreview() end
             end },
         })
+    end
+
+    -- M9: everything the player types or picks for the card and the die, on its own page so "Look" stays short
+    P.custom = function(L)
+        local function applyTexts()
+            if Addon.RollStageUI and Addon.RollStageUI.RefreshTexts then Addon.RollStageUI:RefreshTexts() end
+        end
+        L:Note("CFG_NOTE_OWN_TEXTS")
+
+        L:Header("SEC_DIE")
+        L:Input("dieIdleText", "CFG_DIE_IDLE", { defaultText = function() return "d100" end, maxLetters = 12,
+            onChanged = X.applyLook })
+        L:Cycle("dieTexture", "CFG_DIE_TEXTURE", function() return Addon:ListCardTextures() end, function(v)
+            return v == "DEFAULT" and Addon:L("CFG_DIE_TEXTURE_DEFAULT") or tostring(v)
+        end, { onChanged = X.applyLook })
+        L:Cycle("dieInk", "CFG_DIE_INK", function() return { "SKIN", "WHITE", "DARK", "GOLD", "GREEN", "RED", "BLUE" } end, function(v)
+            return Addon:L("DIEINK_" .. tostring(v))
+        end, { onChanged = X.applyLook })
+        L:Slider("dieScale", "CFG_DIE_SCALE", 80, 130, 5, function(v) return tostring(v) .. "%" end, { onChanged = X.applyLook })
+
+        L:Header("SEC_STATUS")
+        L:Input("cardTextPending", "CFG_TEXT_PENDING", { defaultText = function() return Addon:L("ROLL_PENDING") end,
+            onChanged = applyTexts })
+        L:Input("cardTextWon", "CFG_TEXT_WON", { defaultText = function() return Addon:L("ROLL_WON_BY", "%s", "%s") end,
+            onChanged = applyTexts })
+        L:Input("cardTextAllPassed", "CFG_TEXT_ALLPASSED", { defaultText = function() return Addon:L("ROLL_ALL_PASSED") end,
+            onChanged = applyTexts })
+        L:Input("cardTextTimer", "CFG_TEXT_TIMER", { defaultText = function() return Addon:L("ROLL_SECONDS_LEFT", 12) end,
+            maxLetters = 16, onChanged = applyTexts })
+
+        -- the pop-up words: two per row, so nine fields do not make a column as long as the page
+        L:Header("SEC_CALLOUTS")
+        L:Note("CFG_NOTE_CALLOUTS")
+        local function Callout(key, labelKey, defaultLocKey)
+            L:Input(key, labelKey, { half = true, maxLetters = 14, defaultText = function() return Addon:L(defaultLocKey) end,
+                onChanged = applyTexts })
+        end
+        Callout("calloutRare", "CFG_CALLOUT_RARE", "CALLOUT_RARE")
+        Callout("calloutEpic", "CFG_CALLOUT_EPIC", "CALLOUT_EPIC")
+        Callout("calloutLegendary", "CFG_CALLOUT_LEGENDARY", "CALLOUT_LEGENDARY")
+        Callout("calloutHundred", "CFG_CALLOUT_HUNDRED", "CALLOUT_100")
+        Callout("calloutClose", "CFG_CALLOUT_CLOSE", "CALLOUT_CLOSE")
+        Callout("calloutTie", "CFG_CALLOUT_TIE", "CALLOUT_TIE")
+        Callout("calloutOuch", "CFG_CALLOUT_OUCH", "CALLOUT_OUCH")
+        Callout("calloutBoom", "CFG_CALLOUT_BOOM", "CALLOUT_BOOM")
+        Callout("calloutWish", "CFG_CALLOUT_WISH", "CALLOUT_WISH")
     end
 
     P.position = function(L)

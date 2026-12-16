@@ -95,11 +95,11 @@ function DiceWidget:Create(parent, size)
     ring:SetVertexColor(0.22, 0.74, 0.97, 0.85)
     box.ring = ring
 
-    -- Faceted d100 body
+    -- Faceted d100 body (or the player's own texture from LibSharedMedia)
     local body = box:CreateTexture(nil, "ARTWORK")
     body:SetPoint("CENTER", box, "CENTER", 0, 0)
     body:SetSize(size or 56, size or 56)
-    body:SetTexture(TEX_PATH .. "d100_body.tga")
+    body:SetTexture((Addon.ResolveDieTexture and Addon:ResolveDieTexture()) or (TEX_PATH .. "d100_body.tga"))
     body:SetVertexColor(0.28, 0.42, 0.62, 1.0)
     box.body = body
 
@@ -287,6 +287,7 @@ function DiceWidget:Create(parent, size)
 
     -- the skin was changed: the die shows its last colours again, in the new skin
     function box:ReapplySkin()
+        if box.ApplyFace then box:ApplyFace() end
         if self.tintC then self:Tint(self.tintC, self.tintRing, self.tintRA, self.tintGlow) end
         local cfg = Addon.GetConfig and Addon:GetConfig() or nil
         if cfg and tonumber(cfg.dieScale) then
@@ -309,6 +310,13 @@ function DiceWidget:Create(parent, size)
         local c = cfg and INKS[tostring(cfg.dieInk or "")] or nil
         self.ink = c -- nil: the skin's own choice stands
         if c then numText:SetTextColor(c[1], c[2], c[3], 1) end
+    end
+
+    -- M9: the face of the die: the player's LibSharedMedia texture, else the shipped one
+    function box:ApplyFace()
+        local path = Addon.ResolveDieTexture and Addon:ResolveDieTexture() or nil
+        self.customFace = path or nil
+        if body.SetTexture then body:SetTexture(path or (TEX_PATH .. "d100_body.tga")) end
     end
 
     local function SetNumberDisplay(textStr)
