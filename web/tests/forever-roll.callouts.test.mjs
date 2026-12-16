@@ -105,7 +105,22 @@ matrix("callouts: open rounds, deathroll, and the switches", (env) => {
     Roll("Mira Wald", 40, 100) Advance(2)
     CK("first roll: nothing", Callout(Custom()), nil)
     Roll("Torben Stein", 39, 100) Advance(2)
-    CK("one short", Said(Custom()), W("CLOSE"))
+    -- two low rolls are not a round decided by one point. Reported from the client: the word was on the card next to a
+    -- 69, because a 9 after an 8 said "close" at the bottom of a /roll 100.
+    CK("39 after 40 is not close", Times(Custom()), 0)
+    -- a fresh round (Mira already rolled, so her next roll opens one): 98 against nobody says nothing, 99 one above
+    -- the 98 is a round decided at the top
+    local function Newest()
+      local pick
+      for _, c in ipairs(ADDON.RollStageUI.activeCards) do
+        if c.session and c.session.kind == "CUSTOM" then pick = c end
+      end
+      return pick
+    end
+    Roll("Mira Wald", 98, 100) Advance(2)
+    CK("98 without a competitor: nothing", Times(Newest()), 0)
+    Roll("Torben Stein", 99, 100) Advance(2)
+    CK("99 after 98 at the top is close", Said(Newest()), W("CLOSE"))
 
     ADDON.RollEngine:SimulateDeathroll() Pass(3)
     local boom

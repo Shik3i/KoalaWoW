@@ -2330,7 +2330,11 @@ local function ResultCallout(s)
             local r = rolls[i]
             if not r.ignored and not r.tie and (not best or r.value > best) then best = r.value end
         end
-        if best and math.abs(last.value - best) == 1 then
+        -- "close" only means something at the top of the range. A 9 after an 8 in a /roll 100 is two low rolls, not a
+        -- round decided by one point — that word was reported sitting next to a 69 that came in afterwards. The bar
+        -- has to be nearly the whole range for the word to be true.
+        local topBar = best and last.maxVal and last.maxVal >= 2 and best >= math.floor(last.maxVal * 0.9)
+        if topBar and (best - last.value == 1 or last.value - best == 1) then
             return "roll" .. #rolls, Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
         end
     end
