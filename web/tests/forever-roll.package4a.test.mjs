@@ -371,7 +371,7 @@ matrix("Options: the new tabs and controls fit the panels and the profile switch
   env.login();
   env.run(`
     ADDON.ConfigUI:Toggle()
-    CK("nine pages", #ADDON.ConfigUI.panels, 9)
+    CK("ten pages", #ADDON.ConfigUI.panels, 10)
     for i, p in ipairs(ADDON.ConfigUI.panels) do
       local pl, pb, pw, ph = ScreenRect(p)
       CK("panel " .. i .. " has controls", #(p._children or {}) > 3, true)
