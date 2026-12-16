@@ -1272,7 +1272,8 @@ end
 -- only means the player has to click it, nothing else breaks.
 local function OpenHouseBrowse()
     local modern = _G.AuctionHouseFrame
-    if type(modern) == "table" then
+    -- a client can carry both houses; the one on screen is the one that matters
+    if type(modern) == "table" and (not modern.IsShown or modern:IsShown()) then
         local tab = _G.AuctionHouseFrameTab1
         if type(tab) == "table" and type(tab.Click) == "function" then
             local ok = pcall(tab.Click, tab)
@@ -1318,8 +1319,12 @@ function GC:CraftSearchAH(itemID, qty)
     -- the results have to be where the player is looking
     OpenHouseBrowse()
     local sent, why
+    -- which house is open decides which search to send: a client can carry both APIs, and a query sent to the one whose
+    -- frame is not open goes nowhere — that is precisely the "it only writes to chat" symptom
+    local classicHouse = type(_G.AuctionFrameBrowse_Update) == "function" or type(_G.AuctionFrameBrowse_Search) == "function"
     -- the modern house takes a search query for an item key
-    if C_AuctionHouse and type(C_AuctionHouse.SendSearchQuery) == "function" and type(C_AuctionHouse.MakeItemKey) == "function" then
+    if not classicHouse and C_AuctionHouse and type(C_AuctionHouse.SendSearchQuery) == "function"
+        and type(C_AuctionHouse.MakeItemKey) == "function" then
         local okKey, key = pcall(C_AuctionHouse.MakeItemKey, itemID)
         if okKey and key then
             local ok, err = pcall(C_AuctionHouse.SendSearchQuery, key, {}, false)

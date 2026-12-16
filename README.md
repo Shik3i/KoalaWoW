@@ -124,8 +124,11 @@ commands still work.
 - **Amount of crafts** (`x5`, `x20`, ... button): total profit, time and reagent cost for that many crafts (bought through the offers seen in the last listing you opened, cheapest first, not price x amount; a last row says how many crafts pay off before the dearer offers eat the profit), and a
   "Search reagents" button that searches them with Auctionator in the amounts needed. The update button turns
   amber when the prices of the selected recipe are 3+ days old; a click on a recipe of the best list opens it.
-- **MAX** next to the amount: sets it to what your gold buys at the current prices (less the buffer) and says
-  what the reagents cost and what is left. It plans; it buys nothing. `/goldclock craft qty 250` sets any number.
+- **MAX** is a switch, not a one-shot: switched on, every recipe you open is set to what your gold buys at the
+  current prices (less the buffer), so you click the recipe and the amount is right — no clicking MAX on
+  every row. Click it again to stop; the MAX button on a row still sets that one recipe, and `/koalagold
+  craft max on|off` does the same as the switch. A recipe it could not plan (no prices yet, no gold) is
+  retried later instead of being skipped. It plans; it buys nothing. `/goldclock craft qty 250` sets any number.
 - **AH** next to the amount (and on every row of the best list): a plain search at the auction house for what
   the recipe makes, and the chat line says what the last pieces seen cost for the amount set — so "x100" tells
   you what 100 pieces cost before you buy anything. Needs the auction house open; nothing is bought or posted.
@@ -136,15 +139,13 @@ commands still work.
 - **Only favourites** (★, only where the client knows recipe stars): the list shows just the recipes you starred
   in the client's own profession window — in both modes — and the setting is remembered
   (`/goldclock craft fav`). The classic client has no stars, so the button is not there and the filter stays off.
-- **MAX** is a switch: switched on, every recipe you open is set to the amount your gold buys at the current
-  prices (less the buffer), so you click the recipe and the number is right — instead of clicking MAX on
-  every row. Click it again to stop; the row buttons still set one recipe. `/koalagold craft max on|off`
-  does the same. `AH` next to it searches the house for the product and shows what the amount costs there.
 - **Where the numbers come from:** hover a price column's heading and the tooltip names the figures behind
   it (sale value and reagents with the source that answered, marked when a price is only the vendor's or
   when it is approximate). `/koalagold craft prices` prints the same for every item of the open recipe:
   TSM market, TSM region, Auctionator and vendor price per piece — a dash means that source has no price.
-  A price of zero from a price addon counts as no price, so an unknown item can never look free.
+  A price of zero from a price addon counts as no price, so an unknown item can never look free. A reagent
+  costs the cheaper of vendor and auction house — a vendor that asks 20 g for a herb the house sells at 11 s
+  is not the price you pay.
 - **At a merchant** (tooltip on anything the merchant sells): what it costs here per piece, what the sale at the
   auction house leaves after the cut (5 %, `/goldclock craft cut 15` for another rate) and the margin in copper and
   in percent — green for a profit, red for a loss. The sale price is TSM's average sale price first, then its market
