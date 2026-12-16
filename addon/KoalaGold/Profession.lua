@@ -1703,11 +1703,20 @@ function Panel:Render()
     local chosen = api.Selected()
     if GC:CraftMaxMode() then
         if chosen and chosen ~= self.maxFor then
-            self.maxFor = chosen
-            self:ApplyMax(nil, nil, chosen, true)
+            -- only a recipe that really got a number counts as done: a recipe whose price is still missing must be retried
+            -- once the scan has filled the price book. Only the *failures* are throttled (per recipe), so clicking through
+            -- recipes stays instant while an unpriced recipe cannot cost an estimate on every redraw.
+            local failed = self.maxFailed == chosen and (Now() - (self.maxFailedAt or 0) < 3)
+            if not failed then
+                if self:ApplyMax(nil, nil, chosen, true) then
+                    self.maxFor, self.maxFailed = chosen, nil
+                else
+                    self.maxFailed, self.maxFailedAt = chosen, Now()
+                end
+            end
         end
     else
-        self.maxFor = nil
+        self.maxFor, self.maxFailed = nil, nil
     end
     local now = Now()
     local sources = GC:CraftSources()

@@ -2247,12 +2247,23 @@ gmatrix("GoldClock/44: MAX is a switch, every recipe that becomes selected gets 
     GC:CraftQtySet(5) P.dirty = true P:Render()
     CK("same recipe: the manual number stays", GC:CraftQty(), 5)
 
+    -- a recipe the switch cannot plan (no gold in the bag) is not marked as done, and the switch keeps working after it
+    MONEY = 0
+    SEL = 1006 P.dirty = true P:Render()
+    CK("no gold: nothing is set", GC:CraftQty(), 5)
+    CK("and that recipe is not marked as done", P.maxFor ~= 1006, true)
+    MONEY = 100000
+    Advance(4)
+    SEL = 1001 P.dirty = true P:Render()
+    CK("afterwards another recipe still gets its amount", GC:CraftQty() > 1, true)
+
     -- off again: nothing is recalculated any more
+    local kept = GC:CraftQty()
     f.max._s.OnClick(f.max)
     CK("off", GC:CraftMaxMode(), false)
     CK("the light is out", f.max.on, false)
     SEL = 1006 P.dirty = true P:Render()
-    CK("off: nothing is set for the new recipe", GC:CraftQty(), 5)
+    CK("off: nothing is set for the new recipe", GC:CraftQty(), kept)
 
     -- the slash command does the same
     SlashCmdList.GOLDCLOCK("craft max")
