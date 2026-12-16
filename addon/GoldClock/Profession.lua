@@ -134,6 +134,12 @@ function Retail.Recipe(id)
     local spell = Num(info.spellID) or Num(sch.spellID)
     r.castSec = CastSeconds(id) or (spell and spell ~= id and CastSeconds(spell)) or nil
     r.cooldown = HasCooldown(id) or (spell and spell ~= id and HasCooldown(spell)) or false
+    -- the client can star a recipe in its own window; only the modern one knows that, and nil means "this client
+    -- cannot tell" so the filter stays off instead of hiding everything
+    if type(T.IsRecipeFavorite) == "function" then
+        local okFav, val = pcall(T.IsRecipeFavorite, id)
+        r.fav = okFav and val and true or false
+    end
     return r
 end
 
@@ -668,6 +674,34 @@ end
 local SORT_NAME = "name"
 local BUDGET_KEYS = { "profit", "n", "roi", "sec", "cost" }
 
+-- ---------------------------------------------------------------------------------------------------------------------
+-- only the recipes the player starred in the client's own window
+-- ---------------------------------------------------------------------------------------------------------------------
+-- can this client tell at all? (the modern one can, the classic one has no stars)
+function GC:CraftFavs()
+    local T = _G.C_TradeSkillUI
+    return type(T) == "table" and type(T.IsRecipeFavorite) == "function"
+end
+
+function GC:CraftFavOnly()
+    return (self.db and self.db.craftFavOnly == true and self:CraftFavs()) and true or false
+end
+
+-- the filter is a wish, not a rule: without a client that knows stars it stays off, and the list then shows what it
+-- always showed instead of nothing
+function GC:CraftFavToggle()
+    if not self:CraftFavs() then
+        self:Print(self:L("CRAFT_FAV_NOCLIENT"))
+        return false
+    end
+    local on = not self:CraftFavOnly()
+    self.db.craftFavOnly = on
+    local P = self.CraftPanel
+    if P then P.topAt, P.topBudget, P.memo, P.dirty = nil, nil, nil, true end
+    self:Print(self:L(on and "CRAFT_FAV_ON" or "CRAFT_FAV_OFF"))
+    return on
+end
+
 function GC:CraftSortKey()
     local k = self.db and self.db.craftSortKey
     if type(k) ~= "string" or k == "" then return "default" end
@@ -938,7 +972,8 @@ end
 -- once (some hundred recipes, each with its prices) would stall the frame.
 function GC:CraftBestJob(api, sources, memo, budget)
     sources = sources or self:CraftSources()
-    local job = { ids = api.All(), i = 0, rated = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {} }
+    local job = { ids = api.All(), i = 0, rated = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {},
+        favOnly = self:CraftFavOnly() }
     -- the budget plan is made at one source: Safe where it exists, else Auctionator, else the first
     local bkey = sources[1] and sources[1].key
     for _, s in ipairs(sources) do if s.key == "SAFE" then bkey = "SAFE" end end
@@ -954,7 +989,9 @@ function GC:CraftBestJob(api, sources, memo, budget)
             if j.rated >= MAX_RECIPES then j.truncated = true return true end
             j.rated = j.rated + 1
             local r = api.Recipe(id)
-            if r and r.learned then
+            -- "only favourites": a starred recipe only, and a recipe whose star the client cannot tell (nil) is not
+            -- shown while the filter is on
+            if r and r.learned and (not j.favOnly or r.fav) then
                 local entry, sum, n = { id = r.id, name = r.name, outId = r.outId, rates = {}, approx = {} }, 0, 0
                 for _, s in ipairs(sources) do
                     local est = GC:CraftEstimate(r, j.memo, s.key)
@@ -1316,6 +1353,14 @@ function Panel:Build(parent)
     f.ah = Button(f, GC:L("CRAFT_BTN_AH"), 30, function() Panel:SearchAH() end, function()
         return GC:L("CRAFT_BTN_AH"), GC:L("CRAFT_TT_AH")
     end)
+    -- only the recipes starred in the client's own window (the classic client has no stars: the button stays hidden)
+    f.fav = Button(f, "", 22, function()
+        GC:CraftFavToggle()
+        Panel.dirty = true
+        Panel:Render()
+    end, function()
+        return GC:L("CRAFT_TT_FAV"), GC:L(GC:CraftFavOnly() and "CRAFT_TT_FAV_ON" or "CRAFT_TT_FAV_OFF")
+    end)
     f.buy = Button(f, GC:L("CRAFT_BTN_BUY"), LABEL_W - 6, function()
         GC:CraftScan(true, 0, GC:CraftQty())
     end, function()
@@ -1522,6 +1567,14 @@ function Panel:Render()
     local ahOpen = AuctionHouseOpen()
     f.ah:SetAlpha(ahOpen and 1 or 0.4)
     f.max:SetAlpha((GC:CraftBudget() > 0) and 1 or 0.4)
+    -- the star: only where the client knows stars, and it shows whether it is on
+    local haveFav = GC:CraftFavs()
+    f.fav:ClearAllPoints()
+    f.fav:SetPoint("RIGHT", f.max, "LEFT", -4, 0)
+    local favOn = GC:CraftFavOnly()
+    f.fav.text:SetText(haveFav and (favOn and "|cffffd24d★|r" or "☆") or "")
+    f.fav:SetAlpha(favOn and 1 or 0.55)
+    if r and haveFav then f.fav:Show() else f.fav:Hide() end
     if r then
         f.qty:Show()
         f.ah:Show()
@@ -1714,6 +1767,7 @@ function Panel:Render()
         y = y + ROW + 3
         if #view == 0 and not self.job then
             local key = budgetMode and "CRAFT_BUDGET_NONE" or "CRAFT_BEST_NONE"
+            if GC:CraftFavOnly() then key = "CRAFT_FAV_NONE" end
             f.status:SetText(GREY .. GC:L(key) .. "|r")
             Place(f.status, f, PAD, y, width - 2 * PAD, "LEFT")
             f.status:Show()
@@ -2032,6 +2086,11 @@ function GC:CraftCommand(arg)
         local n = self:CraftQtySet(tonumber(qty))
         Panel.dirty = true
         self:Print(self:L("CRAFT_QTY_SET", n))
+        return
+    end
+    if low == "fav" or low == "favorites" or low == "favourites" then
+        self:CraftFavToggle()
+        Panel.dirty = true
         return
     end
     if low == "scan" then

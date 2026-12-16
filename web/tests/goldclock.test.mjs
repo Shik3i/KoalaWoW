@@ -1929,3 +1929,56 @@ gmatrix("GoldClock/38 (craft): a click on a heading sorts the list, MAX sets wha
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/39 (craft): the list can show only the starred recipes, where the client knows stars", (env, { client }) => {
+  env.run(CRAFT_PRE);
+  env.run(`STARS = ${client === "forever" ? "true" : "false"}`);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 0 end
+    -- the modern client knows recipe stars, the classic one does not
+    if STARS then C_TradeSkillUI.IsRecipeFavorite = function(id) return id == 1001 end end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(3)
+    local P = GC.CraftPanel
+    local f = P.frame
+    CK("what the client can tell", GC:CraftFavs(), STARS)
+    if STARS then
+      local all = #P.model.view
+      CK("more than the one starred recipe", all > 1, true)
+      CK("the star button is there", f.fav:IsShown(), true)
+      f.fav._s.OnClick(f.fav)
+      CK("the filter is on", GC:CraftFavOnly(), true)
+      CK("and kept", GC.db.craftFavOnly, true)
+      P.topAt, P.dirty = nil, true
+      Pass(3)
+      CK("only the starred recipe is rated", #P.model.view, 1)
+      CK("and it is the starred one", P.model.view[1] and P.model.view[1].id, 1001)
+      CK("told", Printed("CRAFT_FAV_ON"), true)
+      -- unstarred recipes do not sneak back in through the "my gold" list
+      GC.db.craftMode, P.topAt, P.dirty = "BUDGET", nil, true
+      Pass(3)
+      local onlyStarred = true
+      for _, e in ipairs(P.model.budget or {}) do
+        if e.id ~= 1001 then onlyStarred = false end
+      end
+      CK("the gold list follows the filter too", onlyStarred, true)
+      GC.db.craftMode = "RATE"
+      f.fav._s.OnClick(f.fav)
+      CK("the filter is off again", GC:CraftFavOnly(), false)
+      P.topAt, P.dirty = nil, true
+      Pass(3)
+      CK("every recipe is back", #P.model.view, all)
+      CK("the slash command toggles as well", (Slash("craft fav") or true) and GC:CraftFavOnly(), true)
+    else
+      CK("no star button without stars", f.fav:IsShown(), false)
+      Slash("craft fav")
+      CK("the filter stays off", GC:CraftFavOnly(), false)
+      CK("kept off in the saved variables", GC.db.craftFavOnly, nil)
+      CK("said why", Printed("CRAFT_FAV_NOCLIENT"), true)
+    end
+  `);
+  noFails(env);
+});

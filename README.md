@@ -116,6 +116,9 @@ Details: [addon/GoldClock/README.md](addon/GoldClock/README.md).
   source), a second click turns the direction around; the active heading carries an arrow and the choice
   survives a reload. In "my gold" mode one heading walks through its numbers (profit → crafts → return → time
   → cost), shift-click turns the direction.
+- **Only favourites** (★, only where the client knows recipe stars): the list shows just the recipes you starred
+  in the client's own profession window — in both modes — and the setting is remembered
+  (`/goldclock craft fav`). The classic client has no stars, so the button is not there and the filter stays off.
 - **List mode** "my gold": instead of the best recipes per hour, the best use of the gold you carry (less a
   10% buffer, `/goldclock craft buffer N`): how many crafts it buys through the offers seen, cost, profit and time.
 - **Price book**: prices seen at Auctionator are kept for good (per realm and faction) with the time they
