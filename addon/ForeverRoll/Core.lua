@@ -8,7 +8,7 @@ local time = time
 local date = date
 
 Addon.name = addonName
-Addon.version = "1.1.0"
+Addon.version = "1.2.0"
 
 Addon.THEMES = {
     MIDNIGHT = {
@@ -1267,6 +1267,28 @@ local function HandleProfileSlash(arg)
     end
 end
 
+-- /fr trace: the last roll events with the reason behind them, plus the switches that decide whether a card appears.
+-- A card that does not come cannot be explained by guessing; this says what the addon saw and did.
+local function PrintTrace()
+    local cfg = Addon:GetConfig()
+    Addon:Print(Addon:L("TRACE_SWITCHES",
+        cfg.replaceBlizzardRollFrames and Addon:L("STATUS_YES") or Addon:L("STATUS_NO"),
+        cfg.showItemRolls and Addon:L("STATUS_YES") or Addon:L("STATUS_NO"),
+        Addon:GetContext(), Addon:GetContextMode(),
+        cfg.splitStage and Addon:L("STATUS_YES") or Addon:L("STATUS_NO"),
+        cfg.hideInCombat and Addon:L("STATUS_YES") or Addon:L("STATUS_NO"),
+        cfg.maxVisibleCards or 4, Addon:GetRollOwnerName() or "?"))
+    local t = Addon.RollEngine and Addon.RollEngine.trace
+    if not t or #t == 0 then
+        Addon:Print(Addon:L("TRACE_EMPTY"))
+        return
+    end
+    Addon:Print(Addon:L("TRACE_HEADER", #t))
+    for _, line in ipairs(t) do
+        Addon:Print(line)
+    end
+end
+
 local function HandleSlashCommand(rawMsg)
     local msg = strlower(strtrim(rawMsg or ""))
     if msg == "" or msg == "config" or msg == "options" or msg == "settings" then
@@ -1321,6 +1343,8 @@ local function HandleSlashCommand(rawMsg)
         if Addon.PartyTracker then Addon.PartyTracker:ResetSession(true) end
     elseif msg == "status" then
         PrintStatus()
+    elseif msg == "trace" or msg == "rolltrace" then
+        PrintTrace()
     elseif msg == "profile" or msg:sub(1, 8) == "profile " then
         HandleProfileSlash(strtrim(rawMsg or ""):sub(8))
     elseif msg == "export" then

@@ -113,7 +113,9 @@ matrix("B17: the |HlootHistory| id of a chat line picks the right roll on Era", 
     assert.equal(env.eval(`Session(${r2}).winner`), MIRA);
     assert.equal(env.eval(`Session(${r1}).settled`), false);
   } else {
-    // Forever: the number is the encounter id, the chat path keeps its previous behaviour (first open roll of the item)
+    // Forever: the number is the encounter id. A result line still lands on one of the open rolls of that item (the
+    // history keeps its entry, and a settled roll releases its Blizzard frame again); what the addon no longer does is
+    // take the choice away from the wrong roll — a "you chose" line is dropped instead (forever-roll.repeat-item)
     assert.equal(env.eval(`Session(${r1}).winner == ${J(MIRA)} or Session(${r2}).winner == ${J(MIRA)}`), true);
   }
 });

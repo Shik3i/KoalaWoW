@@ -15,6 +15,22 @@ local RollEngine = {
 }
 Addon.RollEngine = RollEngine
 
+-- The last roll events with the reason behind them ("/fr trace"). A card that does not appear cannot be explained by
+-- guessing, and the switches that decide it are read at the moment of the roll.
+RollEngine.trace = {}
+local TRACE_MAX = 60
+function RollEngine:Trace(text)
+    local t = self.trace
+    t[#t + 1] = (GetTime and format("%6.1f  ", GetTime()) or "") .. tostring(text)
+    while #t > TRACE_MAX do
+        tremove(t, 1)
+    end
+end
+
+function RollEngine:ClearTrace()
+    self.trace = {}
+end
+
 -- Convert Blizzard GlobalString (including positional %1$s / %2$d) into a Lua pattern + capture order.
 -- kinds[pos] tells whether argument `pos` is a number ("d") or a string ("s"); idPos is the argument
 -- holding the |HlootHistory:%d| id, which is not a roll value; literal is the fixed text length, used
@@ -308,6 +324,10 @@ function RollEngine:SettleItemSession(session, outcome, winnerName, winType, win
     if not session then
         return
     end
+    if not session.settled then
+        self:Trace(format("settle %s -> %s (%s)", tostring(session.id), tostring(outcome),
+            fromAPI and "loot history" or (inferred and "guess" or "chat line")))
+    end
     if session.settled then
         if session.settledByAPI and not fromAPI then
             self:RefreshSettled(session)
@@ -535,6 +555,12 @@ function RollEngine:OnStartLootRoll(rollID, rollTime, totalTime)
     if Addon.RollStageUI then
         Addon.RollStageUI:ShowCard(session)
     end
+    -- why a card is on screen or not, with the switches read right now
+    self:Trace(format("roll %s item %s \"%s\" ctx=%s mode=%s %s card=%s blizzard=%s", tostring(rollID),
+        tostring(session.itemID), tostring(session.itemName), tostring(Addon:GetContext()), tostring(mode),
+        session.noCard and "noCard" or (session.compactRow and "row" or "full"),
+        (Addon.RollStageUI and Addon.RollStageUI:OffersRollButtons(session.id)) and "yes" or "no",
+        tostring(Addon:ShouldReplaceBlizzardRollFrames())))
     if srInfo then
         Addon.SoftRes:WarnIfOld()
         if srInfo.own and not session.restored and (session.noCard or Addon:ItemCardsSuppressed()) then
@@ -672,9 +698,43 @@ function RollEngine:ApplyRoll(session, player, rollType, value)
     return isNew, isMe, p
 end
 
+-- A chat line names an item, not a roll. On Forever the loot id is the encounter id, so two rolls for the same item in
+-- the same window cannot be told apart by it — and a line that lands on the wrong one either settles it or marks it as
+-- "you already chose", which takes the Need/Greed/Pass buttons off a roll the player could still answer. Such a line is
+-- dropped instead: the loot history API binds each drop to its own session, so nothing is lost by staying quiet here.
+local function AmbiguousLine(itemLink, lootID)
+    if lootID and Addon.LootSource and not Addon.LootSource:IsForever() then
+        return false -- the loot id names the roll exactly
+    end
+    local targetID = Addon:GetItemIDFromLink(itemLink)
+    if not targetID and not itemLink then
+        return false
+    end
+    local n = 0
+    for _, s in pairs(RollEngine.activeItemRolls) do
+        if not s.settled and not s.isSimulated and (s.itemLink == itemLink or (targetID and s.itemID == targetID)) then
+            n = n + 1
+            if n > 1 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function RollEngine:HandleLootLine(entry, cap)
     local isSelf = entry.selfPlayer
     local player = isSelf and Addon:GetPlayerName() or cap.player
+
+    -- Only the lines that would mark *me* as done are dropped: such a line keeps the Blizzard frame muted and takes the
+    -- buttons off the card, so a wrong one locks the player out of a roll they could still answer. A result line that
+    -- lands on the wrong roll only settles it early — that session releases its Blizzard frame again, the player can
+    -- still roll, and the history keeps the entry the drops table needs.
+    if isSelf and (entry.kind == "CHOICE" or entry.kind == "ROLLED") and AmbiguousLine(cap.item, cap.lootID) then
+        self:Trace(format("line dropped (%s): two rolls for the same item are open, cannot tell them apart",
+            tostring(entry.kind)))
+        return
+    end
 
     if entry.kind == "ALL_PASSED" then
         local session = FindSessionByItemLink(cap.item, cap.lootID)

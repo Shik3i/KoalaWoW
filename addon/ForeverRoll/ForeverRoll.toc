@@ -4,7 +4,7 @@
 ## Notes: Animated d100 roll stage, full Blizzard roll-frame replacement, Deathroll tracker, dungeon loot history, and deep customization for WoW: Forever.
 ## Notes-deDE: Animiertes d100-Roll-Overlay, kompletter Ersatz der Blizzard-Rollfenster, Deathroll-Tracker, Dungeon-Loot-Historie und umfangreiche Anpassung für WoW: Forever.
 ## Author: KoalaWoW (Shik3i)
-## Version: 1.1.0
+## Version: 1.2.0
 ## Category: Dungeon & Raid
 ## IconTexture: Interface\AddOns\ForeverRoll\Textures\d100_body
 ## OptionalDeps: Auctionator, TSM

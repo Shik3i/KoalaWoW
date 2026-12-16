@@ -72,6 +72,12 @@ update them individually.
   Auctioneer, otherwise Auctionator); the icon shows the normal item tooltip.
 - History and statistics browser, four-tab options window (themes, scale, alpha, animation speed,
   sounds, position), solo test simulators.
+- `/fr trace` prints the last roll events with the reason behind them (which place, which mode, card
+  shown or not) plus the switches that decided it — for the case where a card does not appear.
+- Lines that announce a loot roll name the item, not the roll. On Forever the loot id is the
+  encounter id, so when two rolls for the same item are open a line that says *you* chose or
+  rolled is ignored rather than applied to the wrong roll — that one would take the choice off a
+  roll you could still answer. Result lines and the loot history API still reach the history.
 - Deliberately no auto-roll and no inspecting other players. Open work is tracked in
   [ROADMAP.md](addon/ForeverRoll/ROADMAP.md).
 
