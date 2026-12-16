@@ -8,7 +8,7 @@ local time = time
 local date = date
 
 Addon.name = addonName
-Addon.version = "1.0.0"
+Addon.version = "1.1.0"
 
 Addon.THEMES = {
     MIDNIGHT = {
