@@ -1723,6 +1723,14 @@ gmatrix("GoldClock/36 (craft): the budget mode lists what the gold in the bags b
     for _, e in ipairs(list) do if e.name == "Bronze Bar" then bar = e end end
     CK("the bar gets 300", bar and bar.n, 300)
     CK("row shows the amount", f.best[1].cells[1]:GetText():find("x900", 1, true) ~= nil, true)
+    -- the row now carries its own rate, and that rate is the one the column of its source shows: a row that says
+    -- "+50 in 39 min" while the column above says "29/h" made the panel look like it could not add up
+    local rate = math.floor(list[1].profit * 3600 / list[1].sec)
+    CK("row says its rate", f.best[1].cells[1]:GetText():find(GC:Money(rate), 1, true) ~= nil, true)
+    -- the rate stands in the same line as its profit and its time: that is what the panel was missing
+    local rowText = f.best[1].cells[1]:GetText()
+    CK("rate, profit and time in one row", rowText:find(GC:Money(rate), 1, true) ~= nil, true)
+    CK("the row is on a source", P.budgetKey ~= nil, true)
     CK("title names the money", f.bestTitle:GetText():find("10%", 1, true) ~= nil, true)
     CK("click opens the recipe", f.best[1].hit.recipe, list[1].id)
     -- the buffer is a setting

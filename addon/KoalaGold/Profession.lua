@@ -1928,7 +1928,11 @@ function Panel:Render()
             if e.id then row.max:Show() else row.max:Hide() end
             if budgetMode then
                 local why = e.why and GREY .. " " .. GC:L("CRAFT_WHY_" .. string.upper(e.why)) .. "|r" or ""
-                row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, GC:Money(e.cost), Signed(e.profit), e.roi, Duration(e.sec)) .. why)
+                -- the row's own rate: the same arithmetic the column above uses (profit per hour of crafting), so a
+                -- row can be compared with the per-hour columns instead of being read as a contradiction
+                local perHour = (e.sec and e.sec > 0) and floor(e.profit * 3600 / e.sec) or 0
+                row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, GC:Money(e.cost), Signed(e.profit), e.roi,
+                    GC:Money(perHour), Duration(e.sec)) .. why)
                 Place(row.cells[1], f, PAD + LABEL_W, y, math.max(60, listW - LABEL_W), "LEFT")
                 row.cells[1]:Show()
             else
