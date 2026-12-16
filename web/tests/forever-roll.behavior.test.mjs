@@ -700,7 +700,7 @@ matrix("B28: history rows grow with long participant lists", (env) => {
   assert.ok(gap >= solo, "rows do not overlap");
 });
 
-matrix("B28: at most five participant lines, sorted, winner first, with a '+N' summary", (env) => {
+matrix("B28: one line per choice — four greed picks are one line, the winner and the player keep theirs", (env, { locale }) => {
   env.login();
   env.run("Party(4) Fire('GROUP_ROSTER_UPDATE')");
   env.run(`
@@ -719,10 +719,42 @@ matrix("B28: at most five participant lines, sorted, winner first, with a '+N' s
   // the own die rolls first, the participant lines turn up when it has settled (D2)
   env.run("Pass(3)");
   const lines = env.run(`local o = {} for _, l in ipairs(CardOf(CR).lines) do if l:IsShown() then o[#o + 1] = l._t end end return o`);
-  assert.equal(lines.length, 5);
-  assert.match(lines[0], /Torben/);
-  assert.ok(lines.some((l) => l.includes("Koala")), "the local player stays visible");
-  assert.match(lines[4], /\+3/, JSON.stringify(lines)); // 7 participants, 4 shown
+  const text = JSON.stringify(lines);
+  assert.match(lines[0], /Torben/, text);
+  // the winner and the player himself keep their own line ...
+  assert.ok(lines.some((l) => l.includes("Koala")), "the local player stays visible: " + text);
+  // ... everybody else is one line per choice, with the count and the names
+  assert.match(text, locale === "deDE" ? /Bedarf ×2/ : /Need ×2/, text);
+  assert.match(text, locale === "deDE" ? /Gier ×2/ : /Greed ×2/, text);
+  // seven participants but far fewer lines: that is the point of folding them
+  assert.ok(lines.length <= 5, "seven picks, at most five lines: " + text);
+});
+
+matrix("B28: four greed picks are one line and the one who never picked is named", (env, { locale }) => {
+  env.login();
+  env.run("Party(4) Fire('GROUP_ROSTER_UPDATE')");
+  env.run(`
+    local r = StartRoll("Dye")
+    local link = ItemLink(r)
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_GREED, LOOTHISTORY_ID, 61, link, "Mira Wald"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_GREED, LOOTHISTORY_ID, 22, link, "Lena Frost"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_GREED, LOOTHISTORY_ID, 14, link, "Joran Eich"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_ROLLED_GREED, LOOTHISTORY_ID, 90, link, "Torben Stein"))
+    Fire("CHAT_MSG_LOOT", Fmt(LOOT_ROLL_WON, LOOTHISTORY_ID, "Torben Stein", link))
+    DR = r
+  `);
+  env.run("Pass(3)");
+  const lines = env.run(`local o = {} for _, l in ipairs(CardOf(DR).lines) do if l:IsShown() then o[#o + 1] = l._t end end return o`);
+  const text = JSON.stringify(lines);
+  // the winner has his own line
+  assert.match(lines[0], /Torben/, text);
+  // three more greed picks are one line with the count and the names, not three lines
+  assert.match(text, locale === "deDE" ? /Gier ×3/ : /Greed ×3/, text);
+  assert.ok(!text.includes('"Mira Wald, 61"'), "no line per pick: " + text);
+  // and the player, who never picked, is named
+  assert.match(text, locale === "deDE" ? /nicht gewürfelt: .*Koala/ : /did not roll: .*Koala/, text);
+  // four picks plus one who did nothing: three lines, not five
+  assert.ok(lines.length <= 3, "compact card: " + text);
 });
 
 matrix("B28: the party counters survive /reload within the same group", (env, { client, locale }) => {

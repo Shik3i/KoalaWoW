@@ -761,42 +761,6 @@ local function CreateCard(parent)
     return card
 end
 
--- Winner first, then Need > Greed > Disenchant > Pass by roll. At most `limit` lines in total: when
--- some are left out the last line is the "+N" summary and the local player always stays visible.
-local CHOICE_RANK = { NEED = 4, GREED = 3, DE = 2, PASS = 1 }
-local function SelectParticipantLines(participants, limit)
-    local sorted = {}
-    for i, p in ipairs(participants) do
-        sorted[i] = p
-    end
-    sort(sorted, function(a, b)
-        if (a.isWinner and 1 or 0) ~= (b.isWinner and 1 or 0) then
-            return a.isWinner and true or false
-        end
-        local ra, rb = CHOICE_RANK[a.rollType] or 0, CHOICE_RANK[b.rollType] or 0
-        if ra ~= rb then return ra > rb end
-        local va, vb = a.rollValue or 0, b.rollValue or 0
-        if va ~= vb then return va > vb end
-        return (a.name or "") < (b.name or "")
-    end)
-    if #sorted <= limit then
-        return sorted, 0
-    end
-    local shown = limit - 1
-    local result = {}
-    for i = 1, shown do
-        result[i] = sorted[i]
-    end
-    local mineIdx
-    for i, p in ipairs(sorted) do
-        if Addon:IsLocalPlayer(p.name) then mineIdx = i break end
-    end
-    if mineIdx and mineIdx > shown then
-        result[shown] = sorted[mineIdx]
-    end
-    return result, #sorted - shown
-end
-
 function RollStageUI:AcquireCard()
     for _, card in ipairs(self.cardPool) do
         if not card.inUse then
@@ -1138,37 +1102,108 @@ end
 
 -- Participant lines for the list: sorted, passes folded into one summary line when there are several,
 -- at most `limit` lines with a "+N more" summary. Returns { {p = participant | text = string} }, hiddenCount.
-local function BuildLines(session, limit)
-    local participants = session.participants or {}
-    local passes, others = {}, {}
-    for _, p in ipairs(participants) do
-        if p.rollType == "PASS" and not p.isWinner and not Addon:IsLocalPlayer(p.name) then
-            passes[#passes + 1] = p
-        else
-            others[#others + 1] = p
+-- The lines of a card: the winner and the player himself keep their own line, everybody else is folded by choice — four
+-- people who all picked greed become one line ("Greed ×4"), plus who never picked at all. With five people and one line
+-- per pick the results pile grew over the screen for a single item; one line per choice keeps it readable.
+local CHOICE_ORDER = { "NEED", "GREED", "DE", "PASS" }
+
+-- group members that have no entry for this roll at all: the roster minus the participants (the player himself is his own
+-- line, so he is not repeated here)
+local function NonRollers(session)
+    local seen = {}
+    for _, p in ipairs(session.participants or {}) do
+        seen[Addon:NormalizePlayerKey(p.name)] = true
+    end
+    local out = {}
+    local function add(unit)
+        if not (UnitExists and UnitExists(unit)) then return end
+        local name = Addon:GetUnitNameSafe(unit)
+        if not name then return end
+        local key = Addon:NormalizePlayerKey(name)
+        if key ~= "" and not seen[key] then
+            out[#out + 1] = Addon:StripRealm(name)
         end
     end
-    local fold = #passes >= 2
-    local source = fold and others or participants
-    local room = fold and (limit - 1) or limit
-    local shown, hidden = SelectParticipantLines(source, room)
-    local lines = {}
+    add("player")
+    for i = 1, 4 do add("party" .. i) end
+    if IsInRaid and IsInRaid() then
+        for i = 1, 40 do add("raid" .. i) end
+    end
+    return out
+end
+
+local function BuildLines(session, limit)
+    local mine = FindMine(session)
+    local lines, groups = {}, {}
     -- C3: only when switched on; a hint for the player, never shown to anybody else
     local classHints = Addon:GetConfig().classHints and Addon.ItemRules
-    for i, p in ipairs(shown) do
-        lines[i] = { p = p }
-        if classHints and p.rollType == "NEED" and session.itemLink then
-            local class = p.classFile or (Addon.History and Addon.History:FindClassInActiveRun(p.name))
-            if classHints:UnusualNeed(class, session.itemLink) then lines[i].unusual = true end
+    local function unusual(p)
+        if not (classHints and p.rollType == "NEED" and session.itemLink) then return nil end
+        local class = p.classFile or (Addon.History and Addon.History:FindClassInActiveRun(p.name))
+        return classHints:UnusualNeed(class, session.itemLink) and true or nil
+    end
+    for _, p in ipairs(session.participants or {}) do
+        local own = p.isWinner or (mine and p == mine) or nil
+        -- a class hint means one name: with hints switched on, Need picks keep their own line so the mark can point at
+        -- the player who wears the wrong thing
+        if not own and classHints and p.rollType == "NEED" then own = true end
+        if own then
+            lines[#lines + 1] = { p = p, unusual = unusual(p) }
+        else
+            local key = p.rollType or "PASS"
+            local g = groups[key]
+            if not g then
+                g = { list = {} }
+                groups[key] = g
+            end
+            g.list[#g.list + 1] = p
+            if unusual(p) then g.unusual = true end
         end
     end
-    if hidden > 0 then
-        lines[#lines + 1] = { text = "|cff94a3b8" .. Addon:L("ROLL_MORE_PARTICIPANTS", hidden) .. "|r" }
+    local list = {}
+    for _, key in ipairs(CHOICE_ORDER) do list[#list + 1] = key end
+    for key in pairs(groups) do
+        local known = false
+        for _, k in ipairs(CHOICE_ORDER) do if k == key then known = true end end
+        if not known then list[#list + 1] = key end
     end
-    if fold then
-        lines[#lines + 1] = { text = "|cff94a3b8" .. Addon:L("ROLL_PASSES_SUMMARY", #passes) .. "|r" }
+    for _, key in ipairs(list) do
+        local g = groups[key]
+        if g and #g.list == 1 then
+            lines[#lines + 1] = { p = g.list[1] }
+        elseif g then
+            local names, extra = {}, 0
+            for i, p in ipairs(g.list) do
+                if i <= 4 then names[#names + 1] = Addon:StripRealm(p.name or "?") else extra = extra + 1 end
+            end
+            local label = Addon:L(CHOICE_LABEL_KEY[key] or "ROLL_PASS")
+            local text = Addon:L("ROLL_CHOICE_COUNT", label, #g.list) .. ": " .. table.concat(names, ", ")
+            if extra > 0 then text = text .. Addon:L("ROLL_MORE_NAMES", extra) end
+            lines[#lines + 1] = { text = "|cff94a3b8" .. text .. "|r", unusual = g.unusual }
+        end
     end
-    return lines, hidden
+    -- who never picked: only once the roll is over, and only when more than one person took part (with a single pick
+    -- "everybody else did nothing" is noise and it would change the card's height under the mouse)
+    if session.settled and #(session.participants or {}) >= 2 then
+        local missing = NonRollers(session)
+        if #missing > 0 then
+            local names, extra = {}, 0
+            for i, name in ipairs(missing) do
+                if i <= 4 then names[#names + 1] = name else extra = extra + 1 end
+            end
+            local text = Addon:L("ROLL_NOT_ROLLED", table.concat(names, ", "))
+            if extra > 0 then text = text .. Addon:L("ROLL_MORE_NAMES", extra) end
+            lines[#lines + 1] = { text = "|cff94a3b8" .. text .. "|r" }
+        end
+    end
+    -- the card can only show so many lines; the last one says how many were left out
+    if limit and limit > 0 and #lines > limit then
+        local shown = {}
+        for i = 1, limit - 1 do shown[i] = lines[i] end
+        shown[limit] = { text = "|cff94a3b8" .. Addon:L("ROLL_MORE_PARTICIPANTS", #lines - (limit - 1)) .. "|r" }
+        return shown, #lines - (limit - 1)
+    end
+    return lines, 0
 end
 
 function RollStageUI:BuildCardModel(session)

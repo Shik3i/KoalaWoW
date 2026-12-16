@@ -85,6 +85,10 @@ update them individually.
   encounter id, so when two rolls for the same item are open a line that says *you* chose or
   rolled is ignored rather than applied to the wrong roll — that one would take the choice off a
   roll you could still answer. Result lines and the loot history API still reach the history.
+- The card folds the picks: the winner and your own roll keep their own line, everybody else is one line per
+  choice with the count and the names ("Greed ×4: Mira, Lena, Joran, Kurt") and, once the roll is over, a
+  grey line names who never picked at all. One item no longer takes five lines, so the results corner
+  stays readable when the group is big or somebody never reacts.
 - Deliberately no auto-roll and no inspecting other players. Open work is tracked in
   [ROADMAP.md](addon/ForeverRoll/ROADMAP.md).
 
