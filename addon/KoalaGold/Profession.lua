@@ -33,7 +33,8 @@ local GUARD_FRACTION = 0.6   -- the safe column: an Auctionator price below this
 local SCAN_WAIT = 0.5         -- seconds between two looks whether the item names have arrived
 local SCAN_WAIT_TRIES = 10    -- and how often it looks
 local COOLDOWN_MS = 30000     -- a recipe with a longer base cooldown (a transmute, Mooncloth) has no hourly rate
-local TOP_N = 5
+local TOP_N = 5              -- rows drawn in the list
+local TOP_KEEP = 200         -- entries the list keeps: sorting by a column has to choose from more than the rows on screen
 local MAX_RECIPES = 1200
 local POLL = 0.5
 local RENDER_SECONDS = 5
@@ -996,7 +997,7 @@ end
 -- once (some hundred recipes, each with its prices) would stall the frame.
 function GC:CraftBestJob(api, sources, memo, budget)
     sources = sources or self:CraftSources()
-    local job = { ids = api.All(), i = 0, rated = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {},
+    local job = { ids = api.All(), i = 0, rated = 0, seen = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {},
         favOnly = self:CraftFavOnly() }
     -- the budget plan is made at one source: Safe where it exists, else Auctionator, else the first
     local bkey = sources[1] and sources[1].key
@@ -1008,14 +1009,16 @@ function GC:CraftBestJob(api, sources, memo, budget)
             j.i = j.i + 1
             local id = j.ids[j.i]
             if not id then return true end
-            -- the limit counts recipes that were looked at, not list entries: the Forever client lists hundreds of
-            -- unlearned recipes too, and those used to eat the whole pass before the learned ones were reached
-            if j.rated >= MAX_RECIPES then j.truncated = true return true end
-            j.rated = j.rated + 1
+            -- the work is bounded per recipe looked at; the rating limit bounds what is *listed*, so the favourite filter
+            -- cannot use up the whole budget on recipes it hides
+            if j.seen >= MAX_RECIPES * 4 then j.truncated = true return true end
+            j.seen = j.seen + 1
             local r = api.Recipe(id)
             -- "only favourites": a starred recipe only, and a recipe whose star the client cannot tell (nil) is not
             -- shown while the filter is on
             if r and r.learned and (not j.favOnly or r.fav) then
+                if j.rated >= MAX_RECIPES then j.truncated = true return true end
+                j.rated = j.rated + 1
                 local entry, sum, n = { id = r.id, name = r.name, outId = r.outId, rates = {}, approx = {} }, 0, 0
                 for _, s in ipairs(sources) do
                     local est = GC:CraftEstimate(r, j.memo, s.key)
@@ -1043,12 +1046,12 @@ function GC:CraftBestJob(api, sources, memo, budget)
             if a.score ~= b.score then return a.score > b.score end
             return (a.name or "") < (b.name or "")
         end)
-        while #j.list > TOP_N do j.list[#j.list] = nil end
+        while #j.list > TOP_KEEP do j.list[#j.list] = nil end
         tsort(j.budgetList, function(a, b)
             if a.profit ~= b.profit then return a.profit > b.profit end
             return (a.name or "") < (b.name or "")
         end)
-        while #j.budgetList > TOP_N do j.budgetList[#j.budgetList] = nil end
+        while #j.budgetList > TOP_KEEP do j.budgetList[#j.budgetList] = nil end
         return j.list
     end
     return job
@@ -1805,6 +1808,7 @@ function Panel:Render()
         end
         for i, e in ipairs(view) do
             local row = f.best[i]
+            if not row then break end -- the list keeps more than it draws: the rows are the screen
             row.hit.recipe = e.id
             row.hit.recipeName = e.name
             row.hit:ClearAllPoints()
@@ -2200,83 +2204,96 @@ end)
 -- house's cut. It also works for a recipe that is not learned yet — the reagent list is in the tooltip anyway, and a
 -- price addon says nothing of its own there.
 -- ---------------------------------------------------------------------------------------------------------------------
--- which recipe is under the mouse: the modern list button carries the recipe id, the classic row is numbered
-local function HoveredRecipe(tip)
+-- which recipe is under the mouse. Two sources, no guessing from a frame id:
+--   * the classic house builds the tooltip through GameTooltip:SetTradeSkillItem(index); the hook passes that index in
+--   * the modern list button carries the recipe id itself (recipeID / recipeInfo.recipeID / recipeSchematic.recipeID)
+-- A frame's GetID() is deliberately NOT used: MerchantItem1 has one too, and hovering a merchant item would then be
+-- rated as if it were a recipe.
+local function HoveredRecipe(tip, index)
     local api = API()
-    if not api or not tip then return nil end
-    local owner = tip.GetOwner and tip.GetOwner(tip)
+    if not api then return nil end
+    if index and index > 0 then
+        local r = api.Recipe(index)
+        if r then return r end
+    end
+    local owner = tip and tip.GetOwner and tip.GetOwner(tip)
     if type(owner) ~= "table" then return nil end
     local id = tonumber(owner.recipeID)
     if not id and type(owner.recipeInfo) == "table" then id = tonumber(owner.recipeInfo.recipeID) end
     if not id and type(owner.recipeSchematic) == "table" then id = tonumber(owner.recipeSchematic.recipeID) end
-    if id then
-        local r = api.Recipe(id)
-        if r then return r end
-    end
-    local index = owner.GetID and tonumber(owner:GetID())
-    if index and index > 0 and api == Classic then
-        local r = api.Recipe(index)
-        if r then return r end
-    end
-    return nil
+    if not id then return nil end
+    return api.Recipe(id)
 end
 
--- the lines for one recipe; returns how many were written (0 = nothing to say)
-function GC:RecipeTooltip(tip)
-    if not tip or type(tip.AddLine) ~= "function" or tip.koalaGoldRecipe then return false end
-    local r = HoveredRecipe(tip)
-    if not r or r.noOutput then return false end
-    local memo = {}
-    local rows, written = {}, 0
-    for _, s in ipairs(self:CraftSources()) do
+local RECIPE_TTL = 20 -- seconds a rated recipe stays rated: hovering down the list must not ask the addons per row
+local recipeCache, recipeCacheCount = {}, 0
+local RECIPE_CACHE_MAX = 400
+
+-- one row per price source for a recipe: { key, label, hex, est }. A recipe that makes no item has nothing to sell
+-- and gets no rows at all.
+function GC:RecipeProfit(r)
+    if not r or r.noOutput or not r.outId then return {} end
+    local id = tonumber(r.id)
+    local sources = self:CraftSources()
+    local now = Now()
+    -- the rate of the cut and the set of price addons belong to the answer: a new cut or a newly loaded addon must not
+    -- be served from the old cache
+    local key = id and (id .. "|" .. self:CraftCut() .. "|" .. #sources)
+    local hit = key and recipeCache[key]
+    if hit and now - hit.at < RECIPE_TTL then return hit.rows end
+    local memo, out = {}, {}
+    for _, s in ipairs(sources) do
         local est = self:CraftEstimate(r, memo, s.key)
-        if est and not est.noOutput then
-            local colour, text
-            if est.missing then
-                colour, text = GREY, self:L("RECIPE_NO_COST")
-            elseif est.noValue then
-                colour, text = GREY, self:L("RECIPE_NO_PRICE")
-            else
-                local pct = (est.cost and est.cost > 0 and est.profit) and floor(est.profit / est.cost * 100 + 0.5) or nil
-                local marks = (est.thin and RED .. "!" or "") .. (est.approxCost and ORANGE .. "~" or "")
-                colour = (est.profit or 0) >= 0 and GREEN or RED
-                text = Signed(est.profit or 0) .. (pct and format("  (%+d %%)", pct) or "") .. (marks ~= "" and marks or "")
-            end
-            rows[#rows + 1] = { hex = Hex(s), label = Label(s), colour = colour, text = text }
-            written = written + 1
-        end
+        if est and not est.noOutput then out[#out + 1] = { key = s.key, label = Label(s), hex = Hex(s), est = est } end
     end
-    if written == 0 then return false end
+    if key then
+        if recipeCacheCount >= RECIPE_CACHE_MAX then
+            recipeCache, recipeCacheCount = {}, 0
+        end
+        recipeCacheCount = recipeCacheCount + 1
+        recipeCache[key] = { at = now, rows = out }
+    end
+    return out
+end
+
+-- the lines for one recipe; returns true when something was written
+function GC:RecipeTooltip(tip, index)
+    if not tip or type(tip.AddLine) ~= "function" or tip.koalaGoldRecipe then return false end
+    local r = HoveredRecipe(tip, index)
+    if not r or r.noOutput then return false end
+    local rows = self:RecipeProfit(r)
+    if #rows == 0 then return false end
     tip:AddLine(" ")
     tip:AddLine(ACCENT .. self:L("RECIPE_TITLE") .. "|r", 1, 1, 1, false)
     for _, row in ipairs(rows) do
-        tip:AddLine(row.hex .. row.label .. "|r  " .. row.colour .. row.text .. "|r", 1, 1, 1, true)
+        local est = row.est
+        local colour, text
+        if est.missing then
+            colour, text = GREY, self:L("RECIPE_NO_COST")
+        elseif est.noValue then
+            colour, text = GREY, self:L("RECIPE_NO_PRICE")
+        elseif not est.profit then
+            -- priced reagents but no margin to compute: say so instead of showing a fake zero
+            colour, text = GREY, "?"
+        else
+            local pct = (est.cost and est.cost > 0) and floor(est.profit / est.cost * 100 + 0.5) or nil
+            local marks = (est.thin and RED .. "!" or "") .. (est.approxCost and ORANGE .. "~" or "")
+            colour = est.profit >= 0 and GREEN or RED
+            text = Signed(est.profit) .. (pct and format("  (%+d %%)", pct) or "") .. marks
+        end
+        tip:AddLine(row.hex .. row.label .. "|r  " .. colour .. text .. "|r", 1, 1, 1, true)
     end
     tip.koalaGoldRecipe = r.id
     return true
 end
 
--- the same numbers without a tooltip, for the tests and for a later /goldclock recipe command
-function GC:RecipeProfit(r)
-    if not r or r.noOutput then return {} end
-    local memo, out = {}, {}
-    for _, s in ipairs(self:CraftSources()) do
-        local est = self:CraftEstimate(r, memo, s.key)
-        if est then
-            out[#out + 1] = { key = s.key, label = Label(s), est = est }
-        end
-    end
-    return out
-end
-
 local recipeHooked = false
 function GC:HookRecipeTooltip()
- 
-   if recipeHooked or type(GameTooltip) ~= "table" then return false end
+    if recipeHooked or type(GameTooltip) ~= "table" then return false end
     recipeHooked = true
     -- the classic house builds its recipe tooltip through this call, which also carries the row index
     if type(GameTooltip.SetTradeSkillItem) == "function" and type(hooksecurefunc) == "function" then
-        hooksecurefunc(GameTooltip, "SetTradeSkillItem", function(self) GC:RecipeTooltip(self) end)
+        hooksecurefunc(GameTooltip, "SetTradeSkillItem", function(self, index) GC:RecipeTooltip(self, index) end)
     end
     -- the modern window builds the lines itself: the owner of the tooltip is the recipe button
     if type(GameTooltip.HookScript) == "function" then

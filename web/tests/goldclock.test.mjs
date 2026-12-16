@@ -1993,13 +1993,14 @@ gmatrix("GoldClock/40 (merchant): hovering what a merchant sells shows the margi
     MerchantFrame:Show()
     GetMerchantNumItems = function() return 2 end
     GetMerchantItemLink = function(i) return i == 1 and "item:2841" or "item:2589" end
+    MERCHANT_PRICE = 120
     ${client === "forever"
       ? `C_MerchantFrame = { GetItemInfo = function(i)
-          if i == 1 then return { price = 120, quantity = 1 } end
+          if i == 1 then return { price = MERCHANT_PRICE, quantity = 1 } end
           return { price = 500, quantity = 5 }
         end }`
       : `GetMerchantItemInfo = function(i)
-          if i == 1 then return "Bronze Bar", nil, 120, 1 end
+          if i == 1 then return "Bronze Bar", nil, MERCHANT_PRICE, 1 end
           return "Linen Cloth", nil, 500, 5
         end`}
     local lines = {}
@@ -2022,6 +2023,17 @@ gmatrix("GoldClock/40 (merchant): hovering what a merchant sells shows the margi
     all = table.concat(lines, "\\n")
     CK("the per-piece price", all:find(GC:Money(100), 1, true) ~= nil, true)
     CK("a loss is said as one", all:find(GC:L("MERCHANT_LOSS", GC:Money(5), 5), 1, true) ~= nil, true)
+
+    -- the same item at another merchant within the cache window: the purchase price is looked up every time, so the
+    -- new price shows at once (only the price addon's answer is cached)
+    MERCHANT_PRICE = 300
+    lines = {}
+    tip.GetItem = function() return "Bronze Bar", "item:2841" end
+    CK("the other merchant is rated", GC:MerchantTooltip(tip), true)
+    all = table.concat(lines, "\\n")
+    CK("with its own price", all:find(GC:Money(300), 1, true) ~= nil, true)
+    CK("and its own margin", all:find(GC:Money(270), 1, true) ~= nil, true)
+    MERCHANT_PRICE = 120
 
     -- the switch, and an item the merchant does not sell
     GC.db.merchantProfit = false
@@ -2085,6 +2097,78 @@ gmatrix("GoldClock/41 (craft): the recipe tooltip shows the profit per price sou
 
     -- an owner that is no recipe row (an item in the bags, a spell) stays untouched
     CK("someone else's tooltip", GC:RecipeTooltip(Tip({})), false)
+
+    -- a frame with a numeric GetID is NOT a recipe: the classic merchant slots have one too, so only the index the
+    -- classic hook passes and an explicit recipeID count
+    CK("a numbered frame is no recipe", GC:RecipeTooltip(Tip({ GetID = function() return 1 end })), false)
+
+    -- the classic hook hands the row index in directly; it wins over the owner
+    lines = {}
+    local byIndex = { AddLine = function(_, text) lines[#lines + 1] = text end,
+      GetOwner = function() return nil end }
+    CK("the index is used", GC:RecipeTooltip(byIndex, 1001), true)
+    CK("and it says the same numbers", table.concat(lines, "\\n"):find(GC:Money(270), 1, true) ~= nil, true)
+
+    -- rating a recipe is cached for a few seconds: hovering down the list must not price every row again
+    CALLS = 0
+    local realEstimate = GC.CraftEstimate
+    GC.CraftEstimate = function(self, rec, memo, key) CALLS = CALLS + 1 return realEstimate(self, rec, memo, key) end
+    Advance(30)
+    GC:RecipeProfit(Bronze(false))
+    local first = CALLS
+    CALLS = 0
+    GC:RecipeProfit(Bronze(false))
+    CK("the first look prices it", first > 0, true)
+    CK("the second look is free", CALLS, 0)
+    Advance(25)
+    CALLS = 0
+    GC:RecipeProfit(Bronze(false))
+    CK("after the window it is priced again", CALLS, first)
+    -- a different cut is a different answer, not a cached one
+    GC.db.craftCut = 15
+    CALLS = 0
+    GC:RecipeProfit(Bronze(false))
+    CK("a new cut re-prices", CALLS, first)
+    GC.db.craftCut = 5
+    GC.CraftEstimate = realEstimate
+
+    -- the favourite filter must not burn the whole rating budget on recipes it hides: the one starred recipe sits at
+    -- the very end of a long list
+    local ids, LAST = {}, 1301
+    for i = 1, LAST do ids[i] = 5000 + i end
+    local fake = {
+      All = function() return ids end,
+      Recipe = function(id)
+        return { id = id, name = "Rezept " .. id, learned = true, fav = id == 5000 + LAST,
+          outId = 2841, outMin = 1, outMax = 1, reagents = { { id = 2840, n = 1 }, { id = 3576, n = 1 } } }
+      end,
+    }
+    GC.db.craftFavOnly = true
+    C_TradeSkillUI.IsRecipeFavorite = function(id) return id == 5000 + LAST end
+    local job = GC:CraftBestJob(fake, GC:CraftSources(), {}, nil)
+    local steps = 0
+    while not job.Step(job, 50) and steps < 200 do steps = steps + 1 end
+    job.Result(job)
+    CK("the one starred recipe is found at the end", #job.list, 1)
+    CK("and it is that one", job.list[1] and job.list[1].id, 5000 + LAST)
+    GC.db.craftFavOnly = nil
+    C_TradeSkillUI.IsRecipeFavorite = nil
+
+    -- the list keeps more than the five rows it draws: sorting by a column has to choose from all rated recipes, not
+    -- only from the rows that happen to be on screen
+    local manyIds = {}
+    for i = 1, 8 do manyIds[i] = 7000 + i end
+    local many = {
+      All = function() return manyIds end,
+      Recipe = function(id)
+        return { id = id, name = string.format("R%02d", id - 7000), learned = true,
+          outId = 2841, outMin = 1, outMax = 1, reagents = { { id = 2840, n = 1 }, { id = 3576, n = 1 } } }
+      end,
+    }
+    local job2 = GC:CraftBestJob(many, GC:CraftSources(), {}, nil)
+    while not job2.Step(job2, 50) do end
+    job2.Result(job2)
+    CK("all eight rated recipes are kept", #job2.list, 8)
   `);
   noFails(env);
 });

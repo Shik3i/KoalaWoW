@@ -1006,10 +1006,9 @@ end
 -- at a merchant: what an item it sells brings when bought here at its price and sold at the auction house, after the
 -- house's cut. Read only: no price is changed, nothing is bought.
 -- ---------------------------------------------------------------------------------------------------------------------
-local MERCHANT_TTL = 20 -- seconds a looked-up margin stays valid (the tooltip runs on every hover)
+local MERCHANT_TTL = 20 -- seconds a looked-up price stays valid (the tooltip runs on every hover)
 local MERCHANT_SOURCE = { TSM = "TSM", TSMAVG = "TSM", AUCTIONATOR = "Auctionator", AUCTIONEER = "Auctioneer" }
 local MERCHANT_ACCENT, MERCHANT_GREEN, MERCHANT_RED = "|cffffd24d", "|cff4ade80", "|cfff87171"
-
 -- the price of the merchant slot that holds this item, per piece: the modern client answers through C_MerchantFrame, the
 -- classic one through GetMerchantItemInfo, and a slot sells a stack of `quantity` for `price`
 local function MerchantSlotCost(id)
@@ -1037,7 +1036,23 @@ local function MerchantSlotCost(id)
     return nil
 end
 
-local merchantCache = {}
+-- the price addon answer is the slow part, so that one is kept for a few seconds. The slot price is looked up every
+-- time: two merchants sell the same item at different prices, and a cached purchase price would show the other
+-- merchant's margin.
+local marketCache, marketCacheCount = {}, 0
+local MARKET_CACHE_MAX = 400
+
+local function MarketValueCached(self, id, now)
+    local hit = marketCache[id]
+    if hit and now - hit.at < MERCHANT_TTL then return hit.price, hit.key end
+    local price, key = self:MarketValue(id)
+    if marketCacheCount >= MARKET_CACHE_MAX then
+        marketCache, marketCacheCount = {}, 0
+    end
+    marketCacheCount = marketCacheCount + 1
+    marketCache[id] = { at = now, price = price, key = key }
+    return price, key
+end
 
 -- buy price here, sale price at the house less the cut, profit and the margin in percent; nil when the hovered item is
 -- not something this merchant sells
@@ -1048,25 +1063,16 @@ function GC:MerchantProfit(id)
     if not (_G.MerchantFrame and type(_G.MerchantFrame.IsShown) == "function" and _G.MerchantFrame:IsShown()) then
         return nil
     end
-    local now = GetTime and GetTime() or 0
-    local hit = merchantCache[id]
-    if hit and now - hit.at < MERCHANT_TTL then return hit.value end
     local cost = MerchantSlotCost(id)
-    local value
-    if cost then
-        local auction, key = self:MarketValue(id)
-        if auction then
-            local cut = self:CraftCut()
-            local net = auction - floor(auction * cut / 100)
-            local profit = net - cost
-            value = { cost = cost, auction = auction, net = net, cut = cut, profit = profit,
-                pct = floor(profit / cost * 100 + 0.5), key = key }
-        else
-            value = { cost = cost }
-        end
-    end
-    merchantCache[id] = { at = now, value = value }
-    return value
+    if not cost then return nil end
+    local now = GetTime and GetTime() or 0
+    local auction, key = MarketValueCached(self, id, now)
+    if not auction then return { cost = cost } end
+    local cut = self:CraftCut()
+    local net = auction - floor(auction * cut / 100)
+    local profit = net - cost
+    return { cost = cost, auction = auction, net = net, cut = cut, profit = profit,
+        pct = floor(profit / cost * 100 + 0.5), key = key }
 end
 
 -- the three lines on the tooltip: what it costs, what the sale leaves after the cut, and the margin
