@@ -1538,6 +1538,11 @@ if eventFrame then
             RollEngine:OnChatMsgSystem(arg1)
         elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
             -- InCombatLockdown() still reports false while PLAYER_REGEN_DISABLED fires: take the state from the event
+            if event == "PLAYER_REGEN_DISABLED" then
+                -- a text field that still holds the keyboard would swallow every key of the fight: abilities, movement,
+                -- everything. Give it back before anything else happens.
+                if Addon.DropFocusAll then Addon:DropFocusAll() end
+            end
             if Addon.History and event == "PLAYER_REGEN_DISABLED" then
                 Addon.History:OnCombatStart()
             end

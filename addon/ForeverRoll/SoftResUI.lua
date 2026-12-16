@@ -298,6 +298,7 @@ end
 -- ---------------------------------------------------------------------------------------------------
 local function MultiLine(scroll, width, readOnly)
     local edit = CreateFrame("EditBox", nil, scroll)
+    Addon:RegisterFocusBox(edit)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     edit:SetFontObject(ChatFontNormal or GameFontHighlightSmall)
@@ -329,6 +330,7 @@ function SoftResUI:Build()
     end
     -- closing it in any way (X, Escape, the button) throws the pasted text away
     f:SetScript("OnHide", function()
+        Addon:DropFocus(f) -- the import box must not keep the keyboard
         SoftResUI:Discard()
         if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
     end)
@@ -413,6 +415,7 @@ function SoftResUI:Build()
     self.searchLbl = lst:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     self.searchLbl:SetPoint("TOPLEFT", 0, -52)
     local search = CreateFrame("EditBox", nil, lst)
+    Addon:RegisterFocusBox(search)
     search:SetSize(240, 20)
     search:SetPoint("TOPLEFT", 90, -48)
     search:SetAutoFocus(false)

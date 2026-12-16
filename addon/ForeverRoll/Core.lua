@@ -441,6 +441,44 @@ function Addon:GetConfig()
     return self.activeCfg
 end
 
+-- A hidden text field can keep keyboard focus, and from then on every key goes into a box nobody sees — in combat that
+-- means no abilities and no movement. Windows with a text field register themselves here; hiding a window and the start
+-- of a fight both hand the keyboard back.
+Addon.focusWindows = Addon.focusWindows or {}
+
+function Addon:DropFocus(frame)
+    if not frame then return end
+    if type(frame.HasFocus) == "function" and type(frame.ClearFocus) == "function" and frame:HasFocus() then
+        frame:ClearFocus()
+    end
+    if type(frame.GetChildren) == "function" then
+        local kids = { frame:GetChildren() }
+        for _, child in ipairs(kids) do self:DropFocus(child) end
+    end
+end
+
+function Addon:DropFocusAll()
+    for _, win in ipairs(self.focusWindows) do pcall(self.DropFocus, self, win) end
+end
+
+function Addon:RegisterFocusWindow(frame)
+    if frame then tinsert(self.focusWindows, frame) end
+    return frame
+end
+
+-- a text field registers the window it lives in: the topmost parent is what hides
+function Addon:RegisterFocusBox(box)
+    if not box then return end
+    local cur = box
+    while type(cur.GetParent) == "function" do
+        local parent = cur:GetParent()
+        if not parent then break end
+        cur = parent
+    end
+    self:RegisterFocusWindow(cur)
+    return box
+end
+
 -- M9: a text the player typed wins over the shipped one; an empty field means the shipped text. A format string that
 -- does not match its arguments is shown as typed instead of throwing away the card (the player may delete a %s).
 function Addon:CardText(configKey, locKey, ...)

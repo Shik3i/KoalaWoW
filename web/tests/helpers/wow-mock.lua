@@ -119,7 +119,21 @@ function M:SetAlpha(a) self._a = a end
 function M:GetAlpha() return self._a or 1 end
 function M:EnableMouse(b) self._m = b end
 function M:IsMouseEnabled() return self._m or false end
-function M:GetChildren() return unpack(self._kids or {}) end
+function M:GetChildren() return unpack(self._children or self._kids or {}) end
+function M:GetParent() return self._parent end
+
+-- Keyboard focus, as the client hands it out: one widget at a time. A hidden text field that still holds it swallows every
+-- key, so the addon has to give it back when its window goes away or a fight starts.
+function M:SetFocus()
+    if _G.__focused and _G.__focused ~= self and _G.__focused.ClearFocus then _G.__focused:ClearFocus() end
+    self._focus = true
+    _G.__focused = self
+end
+function M:HasFocus() return self._focus == true end
+function M:ClearFocus()
+    self._focus = false
+    if _G.__focused == self then _G.__focused = nil end
+end
 
 -- AnimationGroups: only the timing is simulated (a group ends after its longest order, then OnFinished runs).
 -- Nothing is interpolated, so what an animation looks like is not checked here.

@@ -867,6 +867,7 @@ function ConfigUI:SelectCategory(idx)
     self.activeCat = idx
     self.showingResults = false
     self:DisarmAll()
+    Addon:DropFocus(self.frame) -- switching pages hides the old one: its text field must not keep the keyboard
     for i, panel in ipairs(self.panels) do
         if i == idx then panel:Show() else panel:Hide() end
     end
@@ -1572,10 +1573,12 @@ function ConfigUI:Initialize()
         ConfigUI:SavePosition()
     end)
     f:SetScript("OnHide", function()
+        Addon:DropFocus(f) -- a text field that keeps the keyboard would swallow every key after the window is gone
         ConfigUI:DisarmAll()
         if ConfigUI.hl then ConfigUI.hl:Hide() end
         if Addon.ChoiceMenu then Addon.ChoiceMenu.Close() end
     end)
+    Addon:RegisterFocusWindow(f)
     f:Hide()
 
     if f.SetBackdrop then
