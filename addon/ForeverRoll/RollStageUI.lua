@@ -2270,7 +2270,18 @@ local function ResultCallout(s)
         if WonByOne(s.participants, s.winRoll, function(p)
             return not p.isWinner and Tier(p.rollType) == Tier(s.winType) and p.rollValue or nil
         end) then
-            return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+            -- "close" is about the player's own roll. If he rolled and lost by sixty, the drop was decided one point
+            -- apart between two others and calling that close on his card is just wrong. If he did not roll at all,
+            -- the margin is news he has no other way of seeing.
+            local mine
+            for _, p in ipairs(s.participants or {}) do
+                if Addon:IsLocalPlayer(p.name) and not p.isWinner then mine = p break end
+            end
+            local ownClose = not mine
+                or (Tier(mine.rollType) == Tier(s.winType) and (s.winRoll - (mine.rollValue or 0)) == 1)
+            if ownClose then
+                return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+            end
         end
     elseif k == "RAID" then
         if s.phase == "TIEBREAK" and s.tie then
@@ -2281,7 +2292,16 @@ local function ResultCallout(s)
         if WonByOne(s.rolls, s.winValue, function(r)
             return r.spec == s.winSpec and r.key ~= s.winnerKey and not r.ignored and r.value or nil
         end) then
-            return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+            -- same rule as on a loot roll: the word is about the player's own roll when he rolled
+            local mine
+            for _, r in ipairs(s.rolls or {}) do
+                if Addon:IsLocalPlayer(r.player) and not r.ignored and not r.tie then mine = r break end
+            end
+            local ownClose = not mine
+                or (mine.spec == s.winSpec and (s.winValue - (mine.value or 0)) == 1)
+            if ownClose then
+                return "result", Addon:L("CALLOUT_CLOSE"), CLOSE_COLOR
+            end
         end
     elseif k == "DEATHROLL" then
         local last = s.rolls and s.rolls[#s.rolls]

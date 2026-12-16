@@ -80,6 +80,18 @@ matrix("callouts: one point decides - only within the same choice, and 100", (en
     CK("own win: said once", Times(CardOf(own)), 1)
     local hundred = Result(2, { { "Mira Wald", 100 }, { "Torben Stein", 99 } })
     CK("a 100 beats the margin", Said(hundred), "100!")
+
+    -- the reported card: the local player rolled 9 against a 69. Nine against sixty-nine is not close by any
+    -- reading of the two numbers on the card, so nothing may be played for it (Times counts what was played on THAT
+    -- card, so a word left over from an earlier card cannot hide the result).
+    PLAYED = {}
+    local far = Result(2, { { "Mira Wald", 69 }, { PNAME, 9 } })
+    CK("9 against 69 is not close", Times(far), 0)
+    -- a third player: the drop was decided 69 against 68, and the local player's 9 was nowhere near it. Still nothing
+    -- on his card.
+    PLAYED = {}
+    local stranger = Result(2, { { "Mira Wald", 69 }, { "Torben Stein", 68 }, { PNAME, 9 } })
+    CK("a tight margin between two others is not close for me", Times(stranger), 0)
   `);
   assert.deepEqual(env.eval("FAILS"), []);
 });
