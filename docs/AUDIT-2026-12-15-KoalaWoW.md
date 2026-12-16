@@ -33,6 +33,7 @@ mit Tests belegt; am Ende lief die komplette Suite: **2440 Tests, 0 fail** (894 
 | ForeverAHProfit | 2 kritische + 4 hohe + weitere behoben (Scan, Cooldown, Item-Daten, Markt-Trennung) | `2a6bd19` |
 | ForeverRoll | 16 Befunde (Rollen, Historie, Notizen, Panel), 8 neue Regressionstests | `766d154` |
 | Web-Cockpit | Pfad-Containment, CSV-Härtung, 32-MB-Cap, Parser-Formen, a11y/Kontrast | `6d49738` |
+| **Nachmeldung 16.12.** | **Vollscan lief in Endlosschleife** (`REPLICATE_ITEM_LIST_UPDATE` feuert auch bei den eigenen Refreshes des Hauses, der Handler startete darauf einen neuen Scan: 12 s Scan, Meldung, nächster Scan). Jetzt nur auf Anfrage, mit Verfallszeit für unbeantwortete Anfragen; Cooldown erst bei tatsächlich verbuchten Auktionen. Test `web/tests/forever-ah-scan.test.mjs` reproduziert die Schleife am alten Code (`no second scan: got 3, want 1`) | `fix(ForeverAHProfit)` |
 
 **Bewusst offen** (in §3/§5 mit Begründung geführt):
 

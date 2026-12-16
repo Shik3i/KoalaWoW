@@ -78,6 +78,30 @@ function Scanner:MarkScanArrived()
     end
 end
 
+-- A full scan has to be requested. Both update events also fire for the auction house's own refreshes, so "data
+-- arrived" only answers our query when we asked for one a moment ago. Without this gate REPLICATE_ITEM_LIST_UPDATE
+-- started a new full scan right after the previous one finished — a 12 s scan, the next refresh, the next scan,
+-- forever, while the window was open.
+local PENDING_TIMEOUT = 15
+
+function Scanner:BeginPendingRequest()
+    self.pendingFullScan = true
+    self.pendingSince = GetTime()
+end
+
+function Scanner:ConsumePendingRequest()
+    if not self.pendingFullScan then
+        return false
+    end
+    local since = self.pendingSince
+    self.pendingFullScan = false
+    self.pendingSince = nil
+    if since and (GetTime() - since) > PENDING_TIMEOUT then
+        return false -- the answer came long after the question: it belongs to a refresh, not to us
+    end
+    return true
+end
+
 function Scanner:GetFallbackPrice(itemID)
     if TSM_API and TSM_API.GetCustomPriceValue then
         local ok, val = pcall(TSM_API.GetCustomPriceValue, "DBMinBuyout", "i:" .. itemID)
@@ -103,7 +127,7 @@ function Scanner:RequestFullScan()
 
     -- Retail/Modern C_AuctionHouse ReplicateItems path
     if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
-        self.pendingFullScan = true
+        self:BeginPendingRequest()
         C_AuctionHouse.ReplicateItems()
         Addon:Print(Addon:L("SCAN_REPLICATE_STARTED"))
         return true
@@ -121,7 +145,7 @@ function Scanner:RequestFullScan()
             return false
         end
 
-        self.pendingFullScan = true
+        self:BeginPendingRequest()
         QueryAuctionItems("", nil, nil, 0, false, 0, true, false, nil)
         Addon:Print(Addon:L("SCAN_GETALL_STARTED"))
         return true
@@ -140,6 +164,7 @@ function Scanner:OnAuctionHouseClosed()
     if self.isScanning or self.pendingFullScan then
         self.isScanning = false
         self.pendingFullScan = false
+        self.pendingSince = nil
         if self.activeTicker then
             self.activeTicker:Cancel()
             self.activeTicker = nil
@@ -213,6 +238,11 @@ end
 function Scanner:FinishBatchScan(totalProcessed, marketTotal, mode)
     self.isScanning = false
     self.pendingFullScan = false
+    self.pendingSince = nil
+    -- the cooldown is the server's: a scan that committed no auction at all did not use it up
+    if totalProcessed and totalProcessed > 0 then
+        self:MarkScanArrived()
+    end
     if self.activeTicker then
         self.activeTicker:Cancel()
         self.activeTicker = nil
@@ -366,9 +396,7 @@ function Scanner:OnAuctionListUpdate()
         return
     end
 
-    if self.pendingFullScan then
-        -- the data arrived: only now the server's cooldown is used up
-        self:MarkScanArrived()
+    if self:ConsumePendingRequest() then
         self:StartCoroutineScan(numBatch, "classic", totalAuctions)
         return
     end
@@ -429,10 +457,13 @@ function Scanner:OnReplicateListUpdate()
         return
     end
     local count = C_AuctionHouse.GetNumReplicateItems()
-    if count and count > 0 then
-        if self.pendingFullScan then
-            self:MarkScanArrived()
-        end
-        self:StartCoroutineScan(count, "replicate", count)
+    if not count or count <= 0 then
+        return
     end
+    -- only a scan we asked for reads the whole replicate list. This event also fires for the auction house's own
+    -- refresh, and starting a scan on it made the addon read the market again and again, forever.
+    if not self:ConsumePendingRequest() then
+        return
+    end
+    self:StartCoroutineScan(count, "replicate", count)
 end
