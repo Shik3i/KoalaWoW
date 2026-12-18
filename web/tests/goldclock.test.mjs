@@ -1536,6 +1536,61 @@ gmatrix("GoldClock/32 (craft): a buying price counts the cheapest 10 pieces, not
   noFails(env);
 });
 
+gmatrix("GoldClock/46 (craft): a checked listing beats a stale price, and \"Search reagents\" checks the offers", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    Auctionator.API.v1.MultiSearchAdvanced = function() end
+    LIST, QUERIES = {}, {}
+    C_AuctionHouse = {
+      MakeItemKey = function(id) return { itemID = id } end,
+      SendSearchQuery = function(k) QUERIES[#QUERIES + 1] = k.itemID end,
+      GetNumCommoditySearchResults = function(id) return LIST[id] and #LIST[id] or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) local r = LIST[id][i] return { quantity = r[2], unitPrice = r[1] } end,
+    }
+    CanSendAuctionQuery = function() return true end
+    AuctionFrame = CreateFrame("Frame", "AuctionFrame")
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    local recipe = { id = 1, name = "x", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = { { id = 2840, n = 1 } } }
+    -- Auctionator still carries the lowest price of an old scan; the house has 300 pieces at 100
+    AH[2840], AGES[2840] = 400, 1
+    LIST[2840] = { { 100, 300 } }
+    local e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("the stale price is used as long as nothing was checked", e.cost, 400)
+    CK("and says it is unchecked", e.unchecked, true)
+    -- the offer check asks the house itself: one plain search for the item
+    CK("one item queued", GC:CraftDepthCheck({ 2840 }), 1)
+    CK("one query sent", #QUERIES, 1)
+    CK("for the reagent", QUERIES[1], 2840)
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("the checked listing wins over the stale price", e.cost, 100)
+    CK("the mark is gone", e.unchecked, nil)
+    CK("said what it found", Printed("CRAFT_DEPTH_ONE", "Copper Bar", GC:Money(100), "300", 10, GC:Money(100)), true)
+    Advance(2)
+    CK("the check is over", GC:CraftDepthBusy(), false)
+    -- "Search reagents" queues the reagents of the recipe and asks one at a time
+    QUERIES = {}
+    CK("the button queues", GC:CraftScan(true, 0, 5) > 0, true)
+    CK("it says what it checks", Printed("CRAFT_DEPTH_START", 2), true)
+    CK("one query at a time", #QUERIES, 1)
+    CK("the first reagent", QUERIES[1], 2840)
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    Advance(2)
+    CK("the second reagent is next", QUERIES[2], 3576)
+    -- Tin Bar has no offers at all: after the wait it is reported as none and the check ends
+    Advance(6)
+    CK("nothing on offer is said", Printed("CRAFT_DEPTH_NONE", "Tin Bar"), true)
+    CK("the check is done", GC:CraftDepthBusy(), false)
+  `);
+  noFails(env);
+});
+
 gmatrix("GoldClock/33 (craft): after a search the book reads Auctionator as its results come in", (env) => {
   env.run(CRAFT_PRE);
   env.run(`

@@ -455,9 +455,13 @@ end
 -- is used instead.
 local function AuctionBuy(id, guard, p)
     p = p or AuctionatorPrice(id)
-    if not p then return nil end
     local e = Entry(id)
-    if e and e[3] and e[5] and Epoch() - e[5] <= DEPTH_DAYS * 86400 then
+    local fresh = e and e[3] and e[5] and Epoch() - e[5] <= DEPTH_DAYS * 86400
+    -- a listing read after the single price is a look at the real offers: it wins, even when it is cheaper than the
+    -- price Auctionator still carries as its lowest (its database only knows one price per item, from its last scan)
+    if fresh and (not p or not e[2] or e[5] >= e[2]) then return e[3], e[4] or 0, false end
+    if not p then return nil end
+    if fresh then
         return math.max(p, e[3]), e[4] or 0, false
     end
     if guard and _G.TSM_API then
@@ -1256,6 +1260,9 @@ function GC:CraftScan(selectedOnly, tries, qty)
         end
     end
     if qty then
+        -- how deep the cheap offers of the reagents go: Auctionator's search hands over one price per item, the house's
+        -- own rows say how many pieces carry it (that is what the cost of a batch is built on)
+        self:CraftDepthCheck(ids)
         self:Print(self:L("CRAFT_BUY_STARTED", #terms, qty))
     else
         self:Print(self:L("CRAFT_SCAN_STARTED", #terms, products, reagents, #missing))
@@ -1374,6 +1381,128 @@ function GC:CraftSearchAH(itemID, qty)
         self:Print(self:L("CRAFT_AH_QTY_NONE", n))
     end
     return true
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the depth of the offers, asked for at the house itself: one item after the other, on a click. Auctionator's database
+-- holds one price per item and a shopping-list search hands over one price and one total quantity, so how many pieces
+-- the cheap offers of a reagent carry is read from the house's own result rows (that is what the book keeps as the
+-- ladder). Plain searches, one per item, each only when the house says it may be asked again; it buys nothing and
+-- writes nothing into Blizzard's frames.
+-- ---------------------------------------------------------------------------------------------------------------------
+local DEPTH_CHECK_MAX = 8    -- the most items one click asks about
+local DEPTH_CHECK_GAP = 1    -- seconds between two queries
+local DEPTH_CHECK_WAIT = 5   -- seconds to wait for the rows of one item
+local DEPTH_CHECK_BUSY = 12  -- how often a busy house is asked again before the check gives up
+
+local Depth = { queue = nil, waiting = nil, tries = 0 }
+
+local function DepthReadable()
+    local AH = _G.C_AuctionHouse
+    return type(AH) == "table" and type(AH.SendSearchQuery) == "function"
+        and type(AH.MakeItemKey) == "function" and type(AH.GetNumCommoditySearchResults) == "function"
+end
+
+local function DepthCanAsk()
+    if type(_G.CanSendAuctionQuery) ~= "function" then return true end
+    local ok, v = pcall(_G.CanSendAuctionQuery)
+    return ok and v and true or false
+end
+
+-- what the book holds for one item now: the cheapest piece, the pieces at that price, the average of the ten cheapest
+function GC:CraftDepthReport(itemID)
+    local name = ItemName(itemID) or tostring(itemID)
+    local e = Entry(itemID)
+    if e and e[3] and e[5] and Epoch() - e[5] <= DEPTH_DAYS * 86400 then
+        local pieces = type(e[6]) == "table" and tonumber(e[6][2]) or 0
+        local text = pieces >= LADDER_UNITS and (pieces .. "+") or tostring(pieces)
+        self:Print(self:L("CRAFT_DEPTH_ONE", name, self:Money(e[1]), text, e[4] or 0, self:Money(e[3])))
+    else
+        self:Print(self:L("CRAFT_DEPTH_NONE", name))
+    end
+    local P = self.CraftPanel
+    if P then P.dirty, P.memo = true, nil end
+end
+
+function GC:CraftDepthBusy()
+    return Depth.queue ~= nil or Depth.waiting ~= nil
+end
+
+-- the rows of the item that was asked for have arrived
+function GC:CraftDepthSeen(itemID)
+    local id = Depth.waiting
+    if not id or not itemID or tonumber(itemID) ~= id then return false end
+    Depth.waiting = nil
+    self:CraftDepthReport(id)
+    C_Timer.After(DEPTH_CHECK_GAP, function() self:CraftDepthStep() end)
+    return true
+end
+
+function GC:CraftDepthStep()
+    local q = Depth.queue
+    if not q or Depth.waiting then return false end
+    local id = q[1]
+    if not id then
+        Depth.queue = nil
+        return false
+    end
+    if not DepthCanAsk() then
+        Depth.tries = Depth.tries + 1
+        if Depth.tries > DEPTH_CHECK_BUSY then
+            Depth.queue, Depth.tries = nil, 0
+            self:Print(self:L("CRAFT_DEPTH_BUSY"))
+            return false
+        end
+        C_Timer.After(DEPTH_CHECK_GAP, function() self:CraftDepthStep() end)
+        return false
+    end
+    table.remove(q, 1)
+    Depth.tries = 0
+    watch[id] = true -- only the items the panel prices are written into the book
+    local okKey, key = pcall(_G.C_AuctionHouse.MakeItemKey, id)
+    local sent = okKey and key and pcall(_G.C_AuctionHouse.SendSearchQuery, key, {}, false)
+    if not sent then
+        C_Timer.After(DEPTH_CHECK_GAP, function() self:CraftDepthStep() end)
+        return false
+    end
+    Depth.waiting = id
+    -- rows that never come (an item the house does not carry at all): say so and go on
+    C_Timer.After(DEPTH_CHECK_WAIT, function()
+        if Depth.waiting == id then
+            Depth.waiting = nil
+            self:CraftDepthReport(id)
+            self:CraftDepthStep()
+        end
+    end)
+    return true
+end
+
+-- ask the house for the offers of these items, one after the other. Returns how many are queued, or nil.
+function GC:CraftDepthCheck(ids)
+    if Depth.queue or Depth.waiting then return nil end
+    local list, seen = {}, {}
+    for _, raw in ipairs(ids or {}) do
+        local id = tonumber(raw)
+        if id and id > 0 and not seen[id] and #list < DEPTH_CHECK_MAX then
+            seen[id] = true
+            list[#list + 1] = id
+        end
+    end
+    if #list == 0 then return nil end
+    if not AuctionHouseOpen() then
+        self:Print(self:L("CRAFT_TT_SCAN_NOAH"))
+        return nil
+    end
+    if not DepthReadable() then
+        self:Print(self:L("CRAFT_DEPTH_NOAPI"))
+        return nil
+    end
+    OpenHouseBrowse()
+    local total = #list -- the queue is worked off, so its length says nothing afterwards
+    Depth.queue, Depth.tries = list, 0
+    self:Print(self:L("CRAFT_DEPTH_START", total))
+    self:CraftDepthStep()
+    return total
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -2440,6 +2569,8 @@ end
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_RECEIVED" then
         GC:CraftNoteListing(arg1)
+        -- a running offer check waits for exactly this item's rows
+        GC:CraftDepthSeen(arg1)
     elseif event == "AUCTION_HOUSE_SHOW" then
         -- once per visit: say so when the saved prices are old
         if GC.db and GC.db.craft ~= false and Present("AUCTIONATOR") then

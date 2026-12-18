@@ -98,10 +98,15 @@ A reagent that Auctionator knows a vendor for costs the vendor's buy price in ev
 - **Depth.** Auctionator's database holds only the single lowest price, and the search results of a shopping
   list only the lowest price and the total quantity, so one absurdly cheap offer would make a reagent look
   cheap. A buying price (Auctionator and Safe columns, reagents only) is therefore the **average of the
-  cheapest 10 pieces** whenever a listing of the item was looked at in the last 7 days. GoldClock only listens
-  to the game's own `COMMODITY_SEARCH_RESULTS_UPDATED/RECEIVED` and reads what the open listing shows
-  (`C_AuctionHouse.GetCommoditySearchResult*`); it never asks the auction house for it. Open an item's listing
-  (e.g. click it in Auctionator's results) and it is noted. Only items the panel has priced are written.
+  cheapest 10 pieces** whenever a listing of the item was looked at in the last 7 days. Two ways to get there:
+  the panel listens to the game's own `COMMODITY_SEARCH_RESULTS_UPDATED/RECEIVED` and reads what the open
+  listing shows (`C_AuctionHouse.GetCommoditySearchResult*`), and **"Search reagents" asks for it** — after its
+  Auctionator search it sends one plain commodity search per reagent (at most 8, one at a time, each behind
+  `CanSendAuctionQuery()`), reads the rows of each and prints the cheapest piece, how many pieces carry that
+  price and the average of the cheapest 10 (`GC:CraftDepthCheck`, `GC:CraftDepthStep`, `GC:CraftDepthSeen`).
+  A depth reading that is at least as new as the single price wins over it, even when it is **cheaper** —
+  Auctionator's number is the lowest price of its *last* scan and must not cap a listing that was read after it.
+  Only items the panel has priced are written.
 - Marks after the reagent cost: `?` only the lowest price is known (no listing seen), `!` fewer than 10 pieces
   on offer (thin market), `^` (Safe column) the lowest price was far below TSM's market value
   (< 60%), no listing was seen, so TSM's value is used instead. `~` (cost or time estimated) is as before.
@@ -141,7 +146,7 @@ the search starts when they arrived (retry every 0.5 s, up to 10 times). The cha
 It is a plain Auctionator search (the same as its own shopping lists), started by the player's click or
 slash command; it buys, posts and automates nothing.
 
-Unverified in game: whether the click in the best list opens the recipe in the profession window (`OpenRecipe` is used by other Forever addons, not tried from here), whether `COMMODITY_SEARCH_RESULTS_*` carries the listing on Forever the way it does in the Retail client (the depth check relies on it; Era's legacy listing is not read), whether the search refreshes Auctionator's price database on Forever (the legacy-AH
+Unverified in game: whether the click in the best list opens the recipe in the profession window (`OpenRecipe` is used by other Forever addons, not tried from here), whether `COMMODITY_SEARCH_RESULTS_*` carries the listing on Forever the way it does in the Retail client (the depth check relies on it, and so does the offer check of "Search reagents", which sends the item queries itself; Era's legacy listing is not read), whether the search refreshes Auctionator's price database on Forever (the legacy-AH
 path writes it; the modern-AH path was only found for full and incremental scans), whether a search that
 starts from the name-loading timer instead of the click is accepted, and the Retail frame names. The
 Auctionator column shows the age of its price so a stale price is visible.
