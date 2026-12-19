@@ -106,6 +106,9 @@ A reagent that Auctionator knows a vendor for costs the vendor's buy price in ev
   price and the average of the cheapest 10 (`GC:CraftDepthCheck`, `GC:CraftDepthStep`, `GC:CraftDepthSeen`).
   A depth reading that is at least as new as the single price wins over it, even when it is **cheaper** —
   Auctionator's number is the lowest price of its *last* scan and must not cap a listing that was read after it.
+  A listing only counts while the market has not moved away from it: once a later price shows another lowest
+  offer than the listing's cheapest piece, the listing is history and its average no longer sets the cost (nor
+  do the batch rows walk its ladder). Without a fitting listing the single price stands, marked `?`.
   Only items the panel has priced are written.
 - Marks after the reagent cost: `?` only the lowest price is known (no listing seen), `!` fewer than 10 pieces
   on offer (thin market), `^` (Safe column) the lowest price was far below TSM's market value
