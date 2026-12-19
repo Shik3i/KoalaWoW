@@ -448,22 +448,28 @@ local function AuctionatorPrice(id, fresh)
     return p, nil
 end
 
+-- is the listing the book holds still a picture of the offers out there? Only while the market has not moved away
+-- from it: a listing seen at or after the price the book holds, or one whose cheapest piece is still the price
+-- Auctionator reports. A listing from before a price move is history — its average of the ten cheapest would keep a
+-- dead price alive for up to DEPTH_DAYS and the panel would show a loss while the house sells for a profit.
+local function ListingFits(e, p)
+    if not (e and e[3] and e[5]) then return false end
+    if Epoch() - e[5] > DEPTH_DAYS * 86400 then return false end
+    if not p or not e[2] or e[5] >= e[2] then return true end
+    local ladder = e[6]
+    return type(ladder) == "table" and ladder[1] == p
+end
+
 -- what it costs to buy an item at the auction house: the average of the cheapest DEPTH_UNITS pieces when a listing of
--- it was looked at lately (the game gives an addon no other way to see how deep the cheap offers go), else the lowest
--- price alone. Returns price, units behind it (nil: not checked), the price was lifted by the guard.
--- `guard`: without a listing, a price far below TSM's market value is taken to be one cheap outlier and TSM's value
--- is used instead.
+-- it was looked at lately and still fits today's price (the game gives an addon no other way to see how deep the cheap
+-- offers go), else the lowest price Auctionator reports. Returns price, units behind it (nil: not checked), the price
+-- was lifted by the guard. `guard`: without a listing, a price far below TSM's market value is taken to be one cheap
+-- outlier and TSM's value is used instead.
 local function AuctionBuy(id, guard, p)
     p = p or AuctionatorPrice(id)
     local e = Entry(id)
-    local fresh = e and e[3] and e[5] and Epoch() - e[5] <= DEPTH_DAYS * 86400
-    -- a listing read after the single price is a look at the real offers: it wins, even when it is cheaper than the
-    -- price Auctionator still carries as its lowest (its database only knows one price per item, from its last scan)
-    if fresh and (not p or not e[2] or e[5] >= e[2]) then return e[3], e[4] or 0, false end
+    if e and ListingFits(e, p) then return e[3], e[4] or 0, false end
     if not p then return nil end
-    if fresh then
-        return math.max(p, e[3]), e[4] or 0, false
-    end
     if guard and _G.TSM_API then
         local m = TsmValue("DBMarket", id)
         if m and p < m * GUARD_FRACTION then return floor(m + 0.5), nil, true end
@@ -484,10 +490,13 @@ local function DepthOf(rows)
 end
 GC.CraftDepthOf = DepthOf
 
--- the unit prices of a recent listing, the cheapest piece first (one entry per piece, at most maxUnits); nil without one
-local function Ladder(id, maxUnits)
+-- the unit prices of a recent listing, the cheapest piece first (one entry per piece, at most maxUnits); nil without
+-- one, and nil when the market has moved away from the listing (a later price shows another lowest offer: the ladder
+-- of the old offers is no guide to what buying costs now)
+local function Ladder(id, maxUnits, price)
     local e = Entry(id)
-    if not (e and e[5] and type(e[6]) == "table" and Epoch() - e[5] <= DEPTH_DAYS * 86400) then return nil end
+    if not (e and type(e[6]) == "table") then return nil end
+    if not ListingFits(e, price or AuctionatorPrice(id)) then return nil end
     local out, l = {}, e[6]
     for i = 1, #l - 1, 2 do
         local p, q = l[i], l[i + 1]
@@ -977,7 +986,8 @@ local function Lists(r, memo, key)
     local lists, any = {}, false
     for i, rg in ipairs(r.reagents) do
         if buyKey == "AUCTIONATOR" and not Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end) then
-            lists[i] = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, BEST_MAX * rg.n) end)
+            local price = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
+            lists[i] = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, BEST_MAX * rg.n, price) end)
         end
         if lists[i] then any = true end
     end
@@ -1032,7 +1042,7 @@ function GC:CraftBatch(r, memo, key, qty, est)
             -- the ladder is the cheap way only where the house beats the vendor (or there is no vendor price at all);
             -- the same rule the single craft uses
             if base and (not vendorPrice or base < vendorPrice) then
-                ladder = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, math.max(qty, BEST_MAX) * rg.n) end)
+                ladder = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, math.max(qty, BEST_MAX) * rg.n, base) end)
             end
         end
         lists[i] = ladder

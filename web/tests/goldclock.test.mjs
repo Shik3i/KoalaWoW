@@ -1591,6 +1591,82 @@ gmatrix("GoldClock/46 (craft): a checked listing beats a stale price, and \"Sear
   noFails(env);
 });
 
+gmatrix("GoldClock/47 (craft): a listing from before a price move does not keep the old price alive", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    LIST = {}
+    C_AuctionHouse = {
+      GetNumCommoditySearchResults = function(id) return LIST[id] and #LIST[id] or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) local r = LIST[id][i] return { quantity = r[2], unitPrice = r[1] } end,
+    }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(2)
+    local P = GC.CraftPanel
+    -- the house dropped: 2 Copper Bars at 9s41 were on offer when the listing was looked at, the ten cheapest averaged
+    -- (941 * 2 + 1100 * 8) / 10 = 1068; the recipe makes a bar that sells for 19s after the cut
+    local recipe = { id = 1, name = "x", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = { { id = 2840, n = 2 } } }
+    AH[2589], AGES[2589] = 2000, 0
+    AH[2840], AGES[2840] = 941, 0
+    local e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("no listing yet: the lowest price", e.cost, 941 * 2)
+    LIST[2840] = { { 941, 2 }, { 1100, 50 } }
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("the listing counts while it is the newest word", e.cost, 1068 * 2)
+    CK("and it loses money at that average", e.profit, 1900 - 1068 * 2)
+    CK("the listing is checked", e.unchecked, nil)
+    -- an hour later the scan reports the reagent at 8s: the market moved away from the listing, which stays in the book
+    Advance(3600)
+    AH[2840], AGES[2840] = 800, 0
+    GC:CraftRemember({ 2840 }, true)
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("the new price is what counts, not the old average", e.cost, 800 * 2)
+    CK("now it makes money, as the house says", e.profit, 1900 - 800 * 2)
+    CK("and says the depth is unchecked", e.unchecked, true)
+    -- what the player reads on the panel: the per-craft row is green with a plus, the per-hour row too
+    RECIPES[1008] = { name = "Elixir", out = 2589, min = 1, max = 1, cast = 3000, reag = { { 2840, 2 } } }
+    SEL = 1008
+    P.memo = nil
+    P.dirty = true
+    P:Render()
+    CK("the profit row shows a plus", P.frame.rows[2].cells[1]:GetText():find("+", 1, true) ~= nil, true)
+    CK("the rate row shows a plus", P.frame.rows[1].cells[1]:GetText():find("+", 1, true) ~= nil, true)
+    CK("no minus anywhere in the per-craft row", P.frame.rows[2].cells[1]:GetText():find("-", 1, true), nil)
+    -- the batch rows do not walk the dead ladder either: 20 crafts at the single price, marked inexact
+    local b = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 20, GC:CraftEstimate(recipe, nil, "AUCTIONATOR"))
+    CK("batch cost at the fresh price", b.bCost, 800 * 2 * 20)
+    CK("and marked inexact", b.bExact, false)
+    -- the same price read again by a scan does not throw the listing away: it still describes the offers
+    AH[2840], AGES[2840] = 941, 0
+    GC:CraftRemember({ 2840 }, true)
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("unchanged price: the listing still fits", e.cost, 1068 * 2)
+    CK("checked again", e.unchecked, nil)
+    local b2 = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 2, e)
+    CK("the ladder carries the batch", b2.bCost, 941 * 2 + 1100 * 2)
+    CK("exact", b2.bExact, true)
+    -- a price above the listing means the cheap offers are gone: the new lowest price stands
+    AH[2840], AGES[2840] = 1200, 0
+    GC:CraftRemember({ 2840 }, true)
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("price up: the fresh price stands", e.cost, 1200 * 2)
+    -- Auctionator knowing nothing, the book answers with the price it last kept (not the dead listing)
+    AH[2840], AGES[2840] = nil, nil
+    P.memo = nil
+    e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
+    CK("book answers without Auctionator", e.cost, 1200 * 2)
+    CK("unchecked: no listing fits that price", e.unchecked, true)
+  `);
+  noFails(env);
+});
+
 gmatrix("GoldClock/33 (craft): after a search the book reads Auctionator as its results come in", (env) => {
   env.run(CRAFT_PRE);
   env.run(`
