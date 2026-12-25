@@ -19,12 +19,15 @@ unlock | craft | report | status]`
 |---|---|
 | `craft` | status of the profession panel: switch, auction cut, price sources, API, window, sale-rate limit and whether TSM has sale-rate data |
 | `craft on` / `craft off` | show / hide the panel (also a switch in the settings) |
+| `craft tsm [on \| off]` (or `/kg tsm`) | enable or disable TSM prices everywhere (default: off when Auctionator is installed) |
+| `craft depth` | check live AH offers (price tiers & exact quantities) for the selected product and non-vendor reagents |
 | `craft cut N` | auction house cut in percent (default 5) |
 | `craft rate X` | minimum TSM sale rate, `0` shows everything (default 0.25) |
 | `craft budget` / `craft mode rate` | the list under the table shows the best use of your gold / the best recipes per hour (also the mode button) |
 | `craft buffer N` | share of your gold that stays untouched in the budget mode (default 10) |
 | `craft scan` | update prices, same as the button (auction house open, Auctionator only) |
-| `craft prices` / `craft prices clear` | how many prices the book holds for this realm and how old they are / delete them |
+| `craft prices` / `craft prices clear` | print every price source & orderbook volume for the selected recipe / delete saved prices |
+| `craft book` | show how many items the realm orderbook holds and their age |
 
 ## How counting works (Core.lua)
 

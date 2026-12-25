@@ -196,13 +196,16 @@ gmatrix("GoldClock/4: soulbound items never get an auction price; items without 
     CK("quest item has no value", ItemOf(r, 5555).unit, nil)
     CK("one without value", r.noValue, 1)
     CK("total", r.total, 2000)
-    -- the auction sources in the order TSM (average sale price), Auctioneer, Auctionator: the first with a price counts
+    -- with Auctionator present, TSM defaults to OFF; turning it ON restores TSM > Auctioneer > Auctionator priority
     local asked
     TSM_API = { GetCustomPriceValue = function(src, s) asked = src if s == "i:7909" then return 7777 end end }
     AucAdvanced = { API = { GetMarketValue = function() return 99999 end } }
     GC:InvalidatePrices()
     Put(0, 3, 7909, 1)
-    CK("TSM before Auctioneer and Auctionator", ItemOf(R(), 7909).value, 7777)
+    CK("TSM off by default when Auctionator present", GC:TsmEnabled(), false)
+    CK("Auctioneer before Auctionator when TSM off", ItemOf(R(), 7909).value, 99999)
+    GC:SetTsmEnabled(true)
+    CK("TSM before Auctioneer and Auctionator when enabled", ItemOf(R(), 7909).value, 7777)
     CK("the average sale price", asked, "DBRegionSaleAvg")
     AucAdvanced = nil
     Auctionator = nil
@@ -1053,7 +1056,9 @@ gmatrix("GoldClock/23 (craft): profit per craft and per hour from the cast time,
     e = est(1003)
     CK("pieces on average", e.value, 285)
     CK("profit of the multi craft", e.profit, 185)
-    CK("1 s per craft", e.perHour, 185 * 3600)
+    -- 1 s cast time is floored to MIN_CRAFT_SEC (1.5 s GCD floor)
+    CK("1 s craft floored to 1.5 s GCD", e.sec, 1.5)
+    CK("1 s per craft", e.perHour, math.floor(185 * 3600 / 1.5))
     -- a reagent without any price: no rate
     e = est(1004)
     CK("unknown reagent: no rate", e.perHour, nil)
@@ -1180,6 +1185,7 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
       return TSMP[src] and TSMP[src][id]
     end }
     Enter()
+    GC:SetTsmEnabled(true)
     Fire("TRADE_SKILL_SHOW")
     Pass(1)
     local P = GC.CraftPanel
@@ -1197,7 +1203,7 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
     local bolts
     for _, e in ipairs(m.top) do if e.name == "Bolts" then bolts = e end end
     CK("bolts hidden at TSM", bolts.rates.TSM, nil)
-    CK("bolts stay at Auctionator", bolts.rates.AUCTIONATOR, 666000)
+    CK("bolts stay at Auctionator", bolts.rates.AUCTIONATOR, 444000)
     CK("the bar has a TSM rate for the bronze bar", (function() for _, e in ipairs(m.top) do if e.name == "Bronze Bar" then return e.rates.TSM end end end)(), 522000)
     -- the limit is a setting; 0 shows everything
     Slash("craft rate 0")
@@ -1208,14 +1214,11 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
     for _, e in ipairs(P.model.top) do if e.name == "Bolts" then bolts = e end end
     CK("bolts back at TSM", bolts.rates.TSM ~= nil, true)
     Slash("craft rate 0.25")
-    -- a recipe whose reagent has no auction price (only the vendor's sell price): the rate carries a tilde
+    -- a recipe whose reagent has no auction price (only vendorSell): NO vendorSell fallback! Must be marked missing
     RECIPES[1008] = { name = "Silky", out = 2841, min = 1, max = 1, cast = 3000, reag = { { 4306, 1 } } }
     C_TradeSkillUI.GetAllRecipeIDs = function() return { 1008 } end
     local approx = GC:CraftBest(GC:CraftAPI())
-    CK("approximate flag in the list", approx[1].approx.AUCTIONATOR, true)
-    P.topAt = nil
-    Pass(2)
-    CK("tilde in the cell", P.frame.best[1].cells[2]:GetText():sub(1, 1), "~")
+    CK("unpriced reagent does not enter best list", #approx, 0)
     -- the status says whether TSM has a sale rate for the selected result
     PRINTS = {}
     Slash("craft")
@@ -1229,6 +1232,7 @@ gmatrix("GoldClock/26 (craft): TSM and Auctionator side by side; TSM hides what 
     CK("slow at TSM", e.slow, 0.1)
     CK("slow: no rate", e.perHour, nil)
     -- reagents bought from a vendor cost the vendor price (Auctionator remembers the vendors)
+    Advance(31)
     VBUY = { [2840] = 30 }
     Auctionator.API.v1.GetVendorPriceByItemID = function(_, id) return VBUY[id] end
     e = GC:CraftEstimate({ id = 1, name = "Bar", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
@@ -1365,7 +1369,7 @@ gmatrix("GoldClock/29 (craft, audit): not for linked windows, off-screen placeme
     -- the switch in the settings
     Slash("settings")
     local b = GC.UI.setButtons
-    CK("six switches", #b, 6)
+    CK("seven switches", #b, 7)
     b[6]._s.OnClick(b[6])
     CK("panel off", GC.db.craft, false)
     Pass(1)
@@ -1389,6 +1393,7 @@ gmatrix("GoldClock/30 (craft): the safe column buys at Auctionator's price now a
     local real = Auctionator.API.v1.GetAuctionPriceByItemID
     Auctionator.API.v1.GetAuctionPriceByItemID = function(...) ASKED = ASKED + 1 return real(...) end
     Enter()
+    GC:SetTsmEnabled(true)
     Fire("TRADE_SKILL_SHOW")
     Pass(2)
     local P = GC.CraftPanel
@@ -1403,12 +1408,12 @@ gmatrix("GoldClock/30 (craft): the safe column buys at Auctionator's price now a
     CK("the header says how old the buying prices are", P.frame.head[3]:GetText():find(GC:L("CRAFT_SAFE"), 1, true) ~= nil, true)
     CK("the header explains itself when pointed at", P.frame.hit[3].tip, "CRAFT_TT_SAFE")
     CK("the safe cell is filled", P.frame.rows[1].cells[3]:GetText():find("/h", 1, true) ~= nil, true)
-    -- with no TSM average the realm's long-run value stands in
+    -- with no TSM average the realm's long-run value stands in (exact cut: gross - floor(gross * 5 / 100))
     local e = GC:CraftEstimate({ id = 1, name = "Linen", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "SAFE")
-    CK("average sale price first", e.value, 85)
+    CK("average sale price first", e.value, 86)
     TSMP.DBRegionSaleAvg[2589] = nil
     e = GC:CraftEstimate({ id = 1, name = "Linen", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "SAFE")
-    CK("historical value after that", e.value, 73)
+    CK("historical value after that", e.value, 74)
     -- a slow seller is not rated here either
     TSMP.DBRegionSaleRate[2589] = 0.05
     e = GC:CraftEstimate({ id = 1, name = "Linen", outId = 2589, outMin = 1, outMax = 1, castSec = 1, reagents = {} }, nil, "SAFE")
@@ -1493,37 +1498,38 @@ gmatrix("GoldClock/32 (craft): a buying price counts the cheapest 10 pieces, not
     local e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
     CK("without a listing: the lowest price, marked as unchecked", e.cost, 100)
     CK("unchecked", e.unchecked, true)
-    -- one piece at 100, then 20 at 500: the average of the cheapest 10 is (100 + 9 * 500) / 10 = 460
+    -- one piece at 100, then 20 at 500: unified exact x1 math prices 1 piece at 100 (NOT the 10-piece average!)
     LIST[2840] = { { 100, 1 }, { 500, 20 } }
     Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
     P.memo = nil
     e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
-    CK("depth price", e.cost, 460)
+    CK("depth price", e.cost, 100)
     CK("checked", e.unchecked, nil)
     CK("ten pieces were there", e.thin, nil)
-    -- only 3 pieces on offer in all: the price stands but is marked thin
+    -- only 3 pieces on offer in all: 1 piece costs 100, marked thin
     LIST[2840] = { { 100, 1 }, { 120, 2 } }
     Fire("COMMODITY_SEARCH_RESULTS_RECEIVED", 2840)
     e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
-    CK("average of the three", e.cost, 113)
+    CK("exact x1 price of first piece", e.cost, 100)
     CK("thin", e.thin, true)
-    -- an item the panel never priced is not written into the book
+    -- AH listings are now ALWAYS captured (no watch gate), even before opening a recipe using that item
     LIST[999] = { { 5, 50 } }
     Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 999)
-    CK("unknown item ignored", (GC:CraftBookInfo()), 1)
+    CK("listing captured without watch gate", (GC:CraftBookInfo()), 2)
     -- a listing that is too old is not trusted
     Advance(8 * 86400)
     P.memo = nil
     AGES[2840] = 0
     e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
     CK("old listing: unchecked again", e.unchecked, true)
-    -- the safe column: without a listing, a price far below TSM's market value is lifted to it
+    -- the safe column (when TSM is enabled): without a listing, a price far below TSM's market value is lifted to it
     TSM_API = { GetCustomPriceValue = function(src, key)
       local id = tonumber(key:match("i:(%d+)"))
       if src == "DBMarket" and id == 2840 then return 1000 end
       if src == "DBRegionSaleAvg" and id == 2589 then return 2000 end
       return nil
     end }
+    GC:SetTsmEnabled(true)
     AH[2840] = 300
     e = GC:CraftEstimate(recipe, nil, "SAFE")
     CK("lifted to TSM's value", e.cost, 1000)
@@ -1616,8 +1622,9 @@ gmatrix("GoldClock/47 (craft): a listing from before a price move does not keep 
     Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
     P.memo = nil
     e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
-    CK("the listing counts while it is the newest word", e.cost, 1068 * 2)
-    CK("and it loses money at that average", e.profit, 1900 - 1068 * 2)
+    -- unified exact x1 math: 2 pieces needed -> 2 * 941 = 1882 (matches batch ladder cost!)
+    CK("the listing counts while it is the newest word", e.cost, 941 * 2)
+    CK("exact profit from the 2 cheap pieces", e.profit, 1900 - 941 * 2)
     CK("the listing is checked", e.unchecked, nil)
     -- an hour later the scan reports the reagent at 8s: the market moved away from the listing, which stays in the book
     Advance(3600)
@@ -1646,7 +1653,7 @@ gmatrix("GoldClock/47 (craft): a listing from before a price move does not keep 
     GC:CraftRemember({ 2840 }, true)
     P.memo = nil
     e = GC:CraftEstimate(recipe, nil, "AUCTIONATOR")
-    CK("unchanged price: the listing still fits", e.cost, 1068 * 2)
+    CK("unchanged price: the listing still fits", e.cost, 941 * 2)
     CK("checked again", e.unchecked, nil)
     local b2 = GC:CraftBatch(recipe, nil, "AUCTIONATOR", 2, e)
     CK("the ladder carries the batch", b2.bCost, 941 * 2 + 1100 * 2)
@@ -1830,6 +1837,8 @@ gmatrix("GoldClock/36 (craft): the budget mode lists what the gold in the bags b
   env.run(CRAFT_PRE);
   env.run(`
     MONEY = 100000
+    -- give plenty of bag slots so this test checks the gold budget (bag limits have their own test 50)
+    C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 2000 or 0, 0 end
     Enter()
     Fire("TRADE_SKILL_SHOW")
     Pass(2)
@@ -1960,6 +1969,8 @@ gmatrix("GoldClock/38 (craft): a click on a heading sorts the list, MAX sets wha
   env.run(CRAFT_PRE);
   env.run(`
     MONEY = 1000000 -- 100 g: 3000 crafts of Bronze Bar at 300 copper each, buffer 10%
+    -- give plenty of bag slots so this test checks the gold budget (bag limits have their own test 50)
+    C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 5000 or 0, 0 end
     AGES = {}
     Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
     for _, id in ipairs({ 2840, 3576, 2841, 2589 }) do AGES[id] = 0 end
@@ -2009,7 +2020,7 @@ gmatrix("GoldClock/38 (craft): a click on a heading sorts the list, MAX sets wha
     end
     CK("it fits the gold", costOf(q) <= GC:CraftBudget(), true)
     CK("one more does not", costOf(q + 1) > GC:CraftBudget(), true)
-    CK("told what it costs", Printed("CRAFT_MAX_SET", q, GC:Money(costOf(q)), GC:Money(GC:CraftBudget() - costOf(q))), true)
+    CK("told what it costs", Printed("CRAFT_MAX_SET_CAP", q, GC:L("CRAFT_CAP_BUDGET"), GC:Money(costOf(q)), GC:Money(GC:CraftBudget() - costOf(q))), true)
 
     -- the AH button: a closed house says so and sends nothing
     C_AuctionHouse = nil
@@ -2350,6 +2361,8 @@ gmatrix("GoldClock/44: MAX is a switch, every recipe that becomes selected gets 
   env.run(CRAFT_PRE);
   env.run(`
     MONEY = 100000
+    -- give plenty of bag slots so this test checks the gold budget (bag limits have their own test 50)
+    C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 2000 or 0, 0 end
     Enter()
     Fire("TRADE_SKILL_SHOW")
     Pass(1)
@@ -2494,6 +2507,196 @@ gmatrix("GoldClock/43: the AH button really searches, a click really opens the r
     PRINTS = {}
     CK("no selection", P:OpenRecipe(1001, "Bronze Bar"), false)
     CK("and it says why", Printed("CRAFT_SEL_FAIL", "Bronze Bar"), true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/48: one-click TSM toggle hides TSM/SAFE everywhere and defaults off when Auctionator is installed", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    TSMP = { DBMarket = { [2841] = 99999, [2840] = 50, [3576] = 50 }, DBRegionSaleAvg = { [2841] = 88888 } }
+    TSM_API = { GetCustomPriceValue = function(src, key)
+      local id = tonumber(key:match("i:(%d+)"))
+      return TSMP[src] and TSMP[src][id]
+    end }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P, f = GC.CraftPanel, GC.CraftPanel.frame
+    -- smart default: Auctionator is present, so TSM is OFF by default
+    CK("TSM off by default", GC:TsmEnabled(), false)
+    CK("only Auctionator column shown", #P.model.sources, 1)
+    CK("source is Auctionator", P.model.sources[1].key, "AUCTIONATOR")
+    CK("TSM chip visible because installed", f.tsm:IsShown(), true)
+    CK("TSM chip off", f.tsm.on, false)
+    CK("MarketValue skips TSM when off", select(2, GC:MarketValue(2841)), "AUCTIONATOR")
+    -- toggle ON via the panel chip
+    f.tsm._s.OnClick(f.tsm)
+    CK("TSM enabled", GC:TsmEnabled(), true)
+    CK("TSM, Auctionator and SAFE shown", #P.model.sources, 3)
+    CK("TSM chip lit", f.tsm.on, true)
+    CK("MarketValue uses TSM when on", select(2, GC:MarketValue(2841)), "TSM")
+    -- toggle OFF via slash command
+    Slash("tsm off")
+    CK("slash disabled TSM", GC:TsmEnabled(), false)
+    Pass(1)
+    CK("back to 1 column", #P.model.sources, 1)
+    -- if Auctionator is removed and only TSM remains, default is ON
+    GoldClockDB.useTSM = nil
+    Auctionator = nil
+    CK("TSM-only defaults to ON", GC:TsmEnabled(), true)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/49: full-scan orderbook capture, item listings, bait protection and product+reagent depth check", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    local REPLICATES = {
+      { itemID = 2840, quantity = 3, unitPrice = 100 },
+      { itemID = 2840, quantity = 10, unitPrice = 250 },
+      -- product 2841: 1 bait piece at 100, then wall of 10 pieces at 600
+      { itemID = 2841, quantity = 1, unitPrice = 100 },
+      { itemID = 2841, quantity = 10, unitPrice = 600 },
+    }
+    ITEM_LIST = {
+      [4000] = { { quantity = 1, buyoutAmount = 5000 }, { quantity = 1, buyoutAmount = 7000 } },
+    }
+    READY = false
+    QUERIES = {}
+    C_AuctionHouse = {
+      GetNumReplicateItems = function() return #REPLICATES end,
+      GetReplicateItemInfo = function(i) return REPLICATES[i] end,
+      GetNumItemSearchResults = function(id) return ITEM_LIST[id] and #ITEM_LIST[id] or 0 end,
+      GetItemSearchResultInfo = function(id, i) return ITEM_LIST[id][i] end,
+      IsThrottledMessageSystemReady = function() return READY end,
+      MakeItemKey = function(id) return { itemID = id } end,
+      SendSearchQuery = function(k) QUERIES[#QUERIES + 1] = k.itemID end,
+      GetNumCommoditySearchResults = function() return 0 end,
+      GetCommoditySearchResultInfo = function() return nil end,
+    }
+    Enter()
+    -- capture full scan BEFORE profession window is ever opened
+    Fire("REPLICATE_ITEM_LIST_UPDATE")
+    Advance(1)
+    CK("orderbook captured 2 items from replicate scan", (GC:CraftBookInfo()), 2)
+    -- non-commodity item listing captured via ITEM_SEARCH_RESULTS_UPDATED
+    Fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 4000 })
+    CK("orderbook now holds 3 items including non-commodity", (GC:CraftBookInfo()), 3)
+    -- bait protection on product 2841: 1 piece @ 100 ignored when wall of 10 @ 600 sits above it
+    AH[2840], AGES[2840] = 100, 0
+    AH[2841], AGES[2841] = 100, 0
+    local r = { id = 1001, name = "Bronze Bar", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 2840, n = 4 } } }
+    local est = GC:CraftEstimate(r, {}, "AUCTIONATOR")
+    CK("bait ignored: sale price uses wall 600 -> 570 net", est.value, 570)
+    CK("bait info recorded", est.outBait ~= nil and est.outBait.threshold == 600, true)
+    CK("product volume recorded", est.outVolume, 11)
+    -- exact x1 ladder math: 3 @ 100 + 1 @ 250 = 550
+    CK("exact x1 ladder cost for 4 pieces", est.cost, 550)
+    CK("profit matches exact ladder cost", est.profit, 570 - 550)
+    -- Forever throttle: waits until AUCTION_HOUSE_THROTTLED_SYSTEM_READY fires
+    AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
+    AuctionHouseFrame:Show()
+    CK("depth check includes product + reagent", GC:CraftDepthCheckRecipe(r), 2)
+    CK("nothing sent while throttle busy", #QUERIES, 0)
+    READY = true
+    Fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    CK("resumes immediately when throttle ready", #QUERIES, 1)
+    CK("first queried item is product 2841", QUERIES[1], 2841)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/50: bag space & stack-size simulator caps MAX and budget mode (+ strict 1 free output slot)", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    MONEY = 10000000 -- 1000g: never limited by gold
+    PRICES[8001] = { "Test Bag", 2, 100 }
+    AH[8001] = 1000
+    -- non-stackable output (maxStack = 1), stackable reagent (maxStack = 20)
+    local origGet = C_Item.GetItemInfo
+    C_Item.GetItemInfo = function(id)
+      if id == 8001 then return "Test Bag", "item:8001", 2, 10, 1, "Container", "Bag", 1, "", 134400, 100 end
+      return origGet(id)
+    end
+    local rBag = { id = 9001, name = "Make Bag", outId = 8001, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 2840, n = 1 } } }
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    -- 0 free general slots (even with a soul/specialty bag having 10 free slots!) -> strictly 0 crafts
+    C_Container.GetContainerNumFreeSlots = function(b)
+      if b == 0 then return 0, 0 end
+      if b == 1 then return 10, 1 end -- quiver/ammo/soul family
+      return 0, 0
+    end
+    CK("0 free general slots -> bagMax 0", (GC:MaxBagCrafts(rBag)), 0)
+    -- 3 free general slots, 0 existing reagents (1 slot needed to buy reagents + 2 slots for non-stackable outputs) -> 2 crafts fit!
+    C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 3 or 0, 0 end
+    BAGS[0] = {} BAGS[1] = {}
+    local max2 = GC:MaxBagCrafts(rBag)
+    CK("3 free slots with 0 mats for maxStack=1 output -> 2 crafts", max2, 2)
+    -- Panel:MaxQty respects bag cap and reports "bags" as the limiting reason
+    local q, _, reason = GC.CraftPanel:MaxQty(rBag, "AUCTIONATOR")
+    CK("MaxQty capped at 2 by bags", q, 2)
+    CK("cap reason is bags", reason, "bags")
+    -- if player already holds 5 reagents in bags, 4 free slots still fit only 4 non-stackable outputs
+    BAGS[0] = { [1] = { 2840, 5 } }
+    C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 4 or 0, 0 end
+    CK("4 free slots for maxStack=1 output with mats in bags -> 4", (GC:MaxBagCrafts(rBag)), 4)
+    -- budget plan also caps by bag space and reports why = "bags"
+    local plan = GC:CraftBudgetPlan(rBag, {}, "AUCTIONATOR", 1000000, GC:BagCapacity(rBag))
+    CK("budget plan capped at 4", plan and plan.n, 4)
+    CK("budget plan why is bags", plan and plan.why, "bags")
+    -- partial stack test: stackable output (maxStack=20), 0 free general slots, 19 spare in existing stack -> STILL 0 (strict min 1 free output slot!)
+    BAGS[0] = { [1] = { 2841, 1 } }
+    C_Container.GetContainerNumFreeSlots = function(b) return 0, 0 end
+    local rBar = { id = 1001, name = "Bronze Bar", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 2840, n = 1 } } }
+    CK("0 free slots with partial output stack STILL requires 1 free slot", (GC:MaxBagCrafts(rBar)), 0)
+  `);
+  noFails(env);
+});
+
+gmatrix("GoldClock/51: no vendorSell fallback, built-in NPC vendor supplies, vendor cap in ladder, right-click resets x1", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    Enter()
+    -- 1) No vendorSell fallback: item 4306 has vendorSell=150 but NO AH price and NO NPC buy price
+    local rUnpriced = { id = 8888, name = "Silk Thing", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 4306, n = 2 } } }
+    local e = GC:CraftEstimate(rUnpriced, {}, "AUCTIONATOR")
+    CK("missing AH & NPC buy price -> est.missing true", e.missing, true)
+    CK("missing reagent -> no perHour rate", e.perHour, nil)
+    -- 2) Built-in VENDOR_SUPPLIES: Crystal Vial (8925) costs 500c even WITHOUT Auctionator.GetVendorPriceByItemID
+    PRICES[8925] = { "Crystal Vial", 1, 125 }
+    local rVial = { id = 8889, name = "Potion", outId = 2841, outMin = 1, outMax = 1, castSec = 3,
+      reagents = { { id = 8925, n = 1 } } }
+    AH[8925] = 99999 -- absurd AH price ignored because NPC sells Crystal Vial for 500c
+    e = GC:CraftEstimate(rVial, {}, "AUCTIONATOR")
+    CK("built-in vendor supply beats absurd AH price", e.cost, 500)
+    CK("marked vendorBuy", e.vendorBuy, true)
+    -- 3) Vendor cap inside AH ladder: 2 cheap pieces @ 100c in AH, then 20 expensive @ 900c -> pieces 3..4 cap at 500c NPC!
+    LIST = { [8925] = { { 100, 2 }, { 900, 20 } } }
+    C_AuctionHouse = {
+      GetNumCommoditySearchResults = function(id) return LIST[id] and #LIST[id] or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) local row = LIST[id][i] return { quantity = row[2], unitPrice = row[1] } end,
+    }
+    AH[8925] = 100
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 8925)
+    local b = GC:CraftBatch(rVial, {}, "AUCTIONATOR", 4)
+    CK("ladder caps at vendor price (2*100 + 2*500 = 1200)", b.bCost, 1200)
+    CK("never short when unlimited vendor exists", b.bShort, false)
+    -- 4) Right-click on xN button resets directly to x1
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local f = GC.CraftPanel.frame
+    GC:CraftQtySet(25)
+    f.qty._s.OnClick(f.qty, "RightButton")
+    CK("right-click resets qty to 1", GC:CraftQty(), 1)
   `);
   noFails(env);
 });

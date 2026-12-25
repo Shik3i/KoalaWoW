@@ -714,10 +714,39 @@ local function ItemInfo(id)
 end
 GC.ItemInfo = ItemInfo
 
--- the average sale price of TSM first (what the item really sold for), then Auctioneer's market value, then
--- Auctionator: a scan is a snapshot, a single cheap or dear auction moves it a lot
+local function AuctionatorPresent()
+    local api = _G.Auctionator
+    local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
+    return type(v1) == "table" and type(v1.GetAuctionPriceByItemID) == "function"
+end
+
+-- TSM is opt-out when Auctionator is present: smart default is pure Auctionator/live-AH.
+-- If only TSM is installed (no Auctionator), it stays enabled automatically so the addon still prices items.
+function GC:TsmEnabled()
+    if self.db and self.db.useTSM ~= nil then
+        return self.db.useTSM == true
+    end
+    if AuctionatorPresent() then
+        return false
+    end
+    return true
+end
+
+function GC:SetTsmEnabled(on)
+    if not self.db then return false end
+    self.db.useTSM = on and true or false
+    self:InvalidatePrices()
+    local P = self.CraftPanel
+    if P then
+        P.top, P.topAt, P.topBudget, P.memo, P.memoAt, P.dirty = nil, nil, nil, nil, nil, true
+    end
+    return self.db.useTSM
+end
+
+-- the average sale price of TSM first (when enabled), then Auctioneer's market value, then Auctionator
 local AUCTION_SOURCES = {
     function(id) -- TradeSkillMaster: average sale price
+        if not GC:TsmEnabled() then return nil end
         local api = _G.TSM_API
         if type(api) ~= "table" or type(api.GetCustomPriceValue) ~= "function" then return nil end
         local ok, p = pcall(api.GetCustomPriceValue, "DBRegionSaleAvg", "i:" .. id)
