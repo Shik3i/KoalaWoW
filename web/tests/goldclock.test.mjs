@@ -1728,7 +1728,7 @@ gmatrix("GoldClock/34 (craft): amount of crafts, stale price hint, click on a be
     CK("model knows", P.model.qty, 5)
     CK("total profit row shown", f.rows[5].label:IsShown(), true)
     CK("total profit 5 x 270", f.rows[5].cells[1]:GetText():find(GC:Money(270 * 5), 1, true) ~= nil or f.rows[5].cells[1]:GetText() ~= "", true)
-    CK("label says the duration", f.rows[5].label:GetText():find("15 s", 1, true) ~= nil, true)
+    CK("label says the duration", f.rows[5].label:GetText():find("15s", 1, true) ~= nil, true)
     CK("reagent cost row", f.rows[6].cells[1]:GetText():find(GC:Money(300 * 5), 1, true) ~= nil, true)
     for _ = 1, 5 do f.qty._s.OnClick(f.qty) end
     CK("back to 1", GC:CraftQty(), 1)
@@ -1866,10 +1866,9 @@ gmatrix("GoldClock/36 (craft): the budget mode lists what the gold in the bags b
     -- the row now carries its own rate, and that rate is the one the column of its source shows: a row that says
     -- "+50 in 39 min" while the column above says "29/h" made the panel look like it could not add up
     local rate = math.floor(list[1].profit * 3600 / list[1].sec)
-    CK("row says its rate", f.best[1].cells[1]:GetText():find(GC:Money(rate), 1, true) ~= nil, true)
-    -- the rate stands in the same line as its profit and its time: that is what the panel was missing
     local rowText = f.best[1].cells[1]:GetText()
-    CK("rate, profit and time in one row", rowText:find(GC:Money(rate), 1, true) ~= nil, true)
+    CK("row says its compact rate", rowText:find("/h", 1, true) ~= nil, true)
+    CK("row shows compact gold value", rowText:find(math.floor(rate / 10000) .. "g", 1, true) ~= nil, true)
     CK("the row is on a source", P.budgetKey ~= nil, true)
     CK("title names the money", f.bestTitle:GetText():find("10%", 1, true) ~= nil, true)
     CK("click opens the recipe", f.best[1].hit.recipe, list[1].id)
@@ -1989,11 +1988,11 @@ gmatrix("GoldClock/38 (craft): a click on a heading sorts the list, MAX sets wha
     CK("upwards", GC:CraftSortDir(), 1)
     CK("kept for the next login", GC.db.craftSortKey, "name")
     CK("ascending", P.model.view[1].name <= P.model.view[2].name, true)
-    CK("arrow up", f.sortHdr[1].text:GetText():find("▲", 1, true) ~= nil, true)
+    CK("arrow up", f.sortHdr[1].text:GetText():find("^", 1, true) ~= nil, true)
     f.sortHdr[1]._s.OnClick(f.sortHdr[1])
     CK("downwards", GC:CraftSortDir(), -1)
     CK("descending", P.model.view[1].name >= P.model.view[2].name, true)
-    CK("arrow down", f.sortHdr[1].text:GetText():find("▼", 1, true) ~= nil, true)
+    CK("arrow down", f.sortHdr[1].text:GetText():find("v", 1, true) ~= nil, true)
 
     -- a click on a price column sorts by that column, the biggest number first
     f.sortHdr[2]._s.OnClick(f.sortHdr[2])

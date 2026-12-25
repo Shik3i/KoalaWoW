@@ -413,14 +413,18 @@ function GC:TsmInstalled()
     return type(api) == "table" and type(api.GetCustomPriceValue) == "function"
 end
 
+function GC:AuctionatorInstalled()
+    local api = _G.Auctionator
+    local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
+    return type(v1) == "table" and type(v1.GetAuctionPriceByItemID) == "function"
+end
+
 local Present
 function Present(key)
     if key == "TSM" then
         return GC:TsmEnabled() and GC:TsmInstalled()
     elseif key == "AUCTIONATOR" then
-        local api = _G.Auctionator
-        local v1 = type(api) == "table" and type(api.API) == "table" and api.API.v1
-        return type(v1) == "table" and type(v1.GetAuctionPriceByItemID) == "function"
+        return GC:AuctionatorEnabled() and GC:AuctionatorInstalled()
     elseif key == "AUCTIONEER" then
         local auc = _G.AucAdvanced
         return type(auc) == "table" and type(auc.API) == "table" and type(auc.API.GetMarketValue) == "function"
@@ -2073,9 +2077,34 @@ end
 
 local function Duration(sec)
     sec = floor(sec + 0.5)
-    if sec >= 3600 then return format("%d h %d min", floor(sec / 3600), floor(sec % 3600 / 60)) end
-    if sec >= 60 then return format("%d min %d s", floor(sec / 60), sec % 60) end
-    return format("%d s", sec)
+    if sec >= 3600 then return format("%dh %dm", floor(sec / 3600), floor(sec % 3600 / 60)) end
+    if sec >= 60 then return format("%dm %ds", floor(sec / 60), sec % 60) end
+    return format("%ds", sec)
+end
+
+local function ShortMoney(copper)
+    copper = floor(tonumber(copper) or 0)
+    local neg = copper < 0
+    if neg then copper = -copper end
+    local g = floor(copper / 10000)
+    local s = floor((copper % 10000) / 100)
+    local c = copper % 100
+    local txt
+    if g >= 10 then
+        txt = format("%dg %02ds", g, s)
+    elseif g > 0 then
+        txt = format("%dg %02ds %02dc", g, s, c)
+    elseif s > 0 then
+        txt = format("%ds %02dc", s, c)
+    else
+        txt = format("%dc", c)
+    end
+    return neg and ("-" .. txt) or txt
+end
+
+local function ShortSigned(money)
+    if money < 0 then return RED .. "-" .. ShortMoney(-money) .. "|r" end
+    return GREEN .. "+" .. ShortMoney(money) .. "|r"
 end
 
 local function Hex(s)
@@ -2158,7 +2187,7 @@ function Panel:Build(parent)
         Panel.dirty = true
         Panel:Render()
     end, function() return GC:L("CRAFT_FOLD_TT") end)
-    f.scan = Button(f, GC:L("CRAFT_BTN_SCAN"), 150, function()
+    f.scan = Button(f, GC:L("CRAFT_BTN_SCAN_SHORT"), 64, function()
         GC:CraftScan(IsShiftKeyDown and IsShiftKeyDown() or false)
     end, function()
         local ok, why = GC:CanScan()
@@ -2170,7 +2199,7 @@ function Panel:Build(parent)
         end
         return GC:L("CRAFT_BTN_SCAN"), line2
     end)
-    f.qty = Button(f, "x1", 36, function(_, button)
+    f.qty = Button(f, "x1", 44, function(_, button)
         if button == "RightButton" then
             GC:CraftQtySet(1)
         else
@@ -2179,13 +2208,19 @@ function Panel:Build(parent)
         Panel:Render()
     end, function() return GC:L("CRAFT_QTY_TITLE"), GC:L("CRAFT_QTY_TT"), GC:L("CRAFT_QTY_RESET_HINT") end)
     if f.qty.RegisterForClicks then f.qty:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
-    -- one-click TSM toggle chip (only visible when TSM is installed)
-    f.tsm = Button(f, GC:L("CRAFT_BTN_TSM"), 36, function()
+    -- one-click source toggle chips in header row 1 (visible whenever the addon is installed)
+    f.tsm = Button(f, GC:L("CRAFT_BTN_TSM"), 38, function()
         local on = not GC:TsmEnabled()
         GC:SetTsmEnabled(on)
         GC:Print(GC:L(on and "CRAFT_TSM_ON" or "CRAFT_TSM_OFF"))
         Panel:Render()
     end, function() return GC:L("CRAFT_BTN_TSM"), GC:L("CRAFT_TT_TSM_SWITCH") end)
+    f.ator = Button(f, GC:L("CRAFT_BTN_ATOR"), 44, function()
+        local on = not GC:AuctionatorEnabled()
+        GC:SetAuctionatorEnabled(on)
+        GC:Print(GC:L(on and "CRAFT_ATOR_ON" or "CRAFT_ATOR_OFF"))
+        Panel:Render()
+    end, function() return GC:L("CRAFT_BTN_ATOR"), GC:L("CRAFT_TT_ATOR_SWITCH") end)
     -- one-click live offer check for the selected recipe (product + all non-vendor reagents), visible even at x1
     f.depth = Button(f, GC:L("CRAFT_BTN_DEPTH"), 68, function()
         local api = API()
@@ -2295,10 +2330,10 @@ function Panel:Build(parent)
         end)
         -- two buttons at the right of the row: a plain search at the house for what this recipe makes, and "what my
         -- gold buys" for this recipe
-        row.ah = Button(f, GC:L("CRAFT_BTN_AH"), 26, function(self)
+        row.ah = Button(f, GC:L("CRAFT_BTN_AH"), 28, function(self)
             Panel:SearchAH(self.product)
         end, function() return GC:L("CRAFT_BTN_AH"), GC:L("CRAFT_TT_AH") end)
-        row.max = Button(f, GC:L("CRAFT_BTN_MAX"), 34, function(self)
+        row.max = Button(f, GC:L("CRAFT_BTN_MAX"), 38, function(self)
             Panel:ApplyMax(self.preset, self.key, self.recipe)
         end, function() return GC:L("CRAFT_BTN_MAX"), GC:L("CRAFT_TT_MAX") end)
         for c = 1, MAX_COLS do
@@ -2456,16 +2491,13 @@ function Panel:Render()
     local fold = GC.db.craftFold and true or false
     local pw = f.parentFrame and f.parentFrame:GetWidth() or 0
     if type(pw) ~= "number" or pw <= 0 then pw = 9999 end
-    local width = math.min(pw, PAD * 2 + LABEL_W + COL_W * n)
-    -- below one full column the numbers would be drawn outside the panel, over whatever is behind the window:
-    -- keep the card at its minimum width instead (and clip what is longer than the frame)
-    local minWidth = PAD * 2 + LABEL_W + math.max(COL_W, 310)
-    if width < minWidth then width = minWidth end
+    -- comfortable minimum width so compact budget rows (xN, K, G, %, /h, time, AH, MAX) never clip
+    local minWidth = 680
+    local wantWidth = PAD * 2 + LABEL_W + COL_W * n
+    local width = math.max(minWidth, math.min(pw, wantWidth))
     f:SetWidth(width)
     if f.SetClipsChildren then f:SetClipsChildren(true) end
-    local colW = math.max(60, floor((width - PAD * 2 - LABEL_W) / n))
-    -- the name and its line keep room left of the buttons even in a narrow window
-    local headW = math.max(120, width - 2 * PAD - 28 - 300 - 40)
+    local colW = math.max(80, floor((width - PAD * 2 - LABEL_W) / n))
     local colX = function(c) return PAD + LABEL_W + (c - 1) * colW end
 
     -- the selected recipe at every source
@@ -2484,78 +2516,99 @@ function Panel:Render()
     local model = { sources = sources, ests = ests, selected = r and r.name or nil, qty = qty }
     self.model = model
 
-    -- head
+    -- two-row header: NEVER overlaps regardless of recipe name length or window width
+    -- Row 1: [Icon] Recipe Name   ...   [★] [A'tor] [TSM] [-/+]
+    -- Row 2: 3.0 s · 5% cut       ...   [Angebote] [MAX] [AH] [xN] [Preise]
+    local tsmInstalled = GC:TsmInstalled()
+    local atorInstalled = GC:AuctionatorInstalled()
+    local haveFav = GC:CraftFavs()
+    local chipsW = 30 + (tsmInstalled and 42 or 0) + (atorInstalled and 48 or 0) + ((r and haveFav) and 26 or 0)
+    local headW = math.max(140, width - 2 * PAD - 28 - chipsW - 12)
     f.icon:SetTexture(base and base.icon or nil)
     f.icon:SetShown(base and base.icon and true or false)
     f.name:SetText(r and (r.name or "?") or (ACCENT .. GC:L("CRAFT_TITLE") .. "|r"))
-    Place(f.name, f, PAD + 28, 9, headW)
-    local sub
-    if not r then sub = GC:L("CRAFT_PICK")
-    elseif base and base.sec then
-        sub = GC:L("CRAFT_SUB", (base.approxTime and "~" or "") .. Seconds(base.sec), GC:CraftCut())
-    end
-    f.sub:SetText(sub or "")
-    Place(f.sub, f, PAD + 28, 24, headW)
+    Place(f.name, f, PAD + 28, 10, headW)
     f.fold:ClearAllPoints()
-    f.fold:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -9)
+    f.fold:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -8)
     f.fold.text:SetText(fold and "+" or "-")
-    f.scan:ClearAllPoints()
-    f.scan:SetPoint("RIGHT", f.fold, "LEFT", -4, 0)
-    f.qty:ClearAllPoints()
-    f.qty:SetPoint("RIGHT", f.scan, "LEFT", -4, 0)
-    f.qty.text:SetText("x" .. qty)
-    -- to the left of the amount: "what my gold buys", and a plain search at the house for what this recipe makes
-    f.ah:ClearAllPoints()
-    f.ah:SetPoint("RIGHT", f.qty, "LEFT", -4, 0)
-    f.max:ClearAllPoints()
-    f.max:SetPoint("RIGHT", f.ah, "LEFT", -4, 0)
-    local ahOpen = AuctionHouseOpen()
-    f.ah:SetAlpha(ahOpen and 1 or 0.4)
-    f.max:SetAlpha((GC:CraftBudget() > 0) and 1 or 0.4)
-    -- live offer check button (visible even at x1!)
-    f.depth:ClearAllPoints()
-    f.depth:SetPoint("RIGHT", f.max, "LEFT", -4, 0)
-    f.depth:SetAlpha(ahOpen and 1 or 0.4)
-    if r then f.depth:Show() else f.depth:Hide() end
-    -- one-click TSM toggle chip (only when TSM is installed)
-    local tsmInstalled = GC:TsmInstalled()
+    local chipAnchor = f.fold
     f.tsm:ClearAllPoints()
-    f.tsm:SetPoint("RIGHT", r and f.depth or f.max, "LEFT", -4, 0)
+    f.tsm:SetPoint("RIGHT", chipAnchor, "LEFT", -4, 0)
     if tsmInstalled then
         local tsmOn = GC:TsmEnabled()
         f.tsm:SetOn(tsmOn)
         f.tsm:SetAlpha(tsmOn and 1 or 0.55)
         f.tsm:Show()
+        chipAnchor = f.tsm
     else
         f.tsm:Hide()
     end
-    -- the star: only where the client knows stars, and it shows whether it is on
-    local haveFav = GC:CraftFavs()
-    local favAnchor = tsmInstalled and f.tsm or (r and f.depth or f.max)
+    f.ator:ClearAllPoints()
+    f.ator:SetPoint("RIGHT", chipAnchor, "LEFT", -4, 0)
+    if atorInstalled then
+        local atorOn = GC:AuctionatorEnabled()
+        f.ator:SetOn(atorOn)
+        f.ator:SetAlpha(atorOn and 1 or 0.55)
+        f.ator:Show()
+        chipAnchor = f.ator
+    else
+        f.ator:Hide()
+    end
     f.fav:ClearAllPoints()
-    f.fav:SetPoint("RIGHT", favAnchor, "LEFT", -4, 0)
+    f.fav:SetPoint("RIGHT", chipAnchor, "LEFT", -4, 0)
     local favOn = GC:CraftFavOnly()
-    f.fav.text:SetText(haveFav and (favOn and "|cffffd24d★|r" or "☆") or "")
+    f.fav.text:SetText(haveFav and (favOn and "|cffffd24d*|r" or "o") or "")
     f.fav:SetAlpha(favOn and 1 or 0.55)
     if r and haveFav then f.fav:Show() else f.fav:Hide() end
-    -- MAX is a switch, so it is reachable with and without a selection; the qty and AH buttons belong to a recipe
-    f.max:SetOn(GC:CraftMaxMode())
-    f.max:Show()
+
+    -- Row 2: subtitle left, action buttons right
+    local sub
+    if not r then sub = GC:L("CRAFT_PICK")
+    elseif base and base.sec then
+        sub = GC:L("CRAFT_SUB", (base.approxTime and "~" or "") .. Seconds(base.sec), GC:CraftCut())
+    end
+    local actionsW = 68 + (r and (48 + 34 + 72) or 0) + 42
+    local subW = math.max(120, width - 2 * PAD - 28 - actionsW - 8)
+    f.sub:SetText(sub or "")
+    Place(f.sub, f, PAD + 28, 34, subW)
+
+    f.scan:ClearAllPoints()
+    f.scan:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -30)
+    local actAnchor = f.scan
+    f.qty:ClearAllPoints()
+    f.qty:SetPoint("RIGHT", actAnchor, "LEFT", -4, 0)
+    f.qty.text:SetText("x" .. qty)
+    local ahOpen = AuctionHouseOpen()
     if r then
         f.qty:Show()
+        f.ah:ClearAllPoints()
+        f.ah:SetPoint("RIGHT", f.qty, "LEFT", -4, 0)
+        f.ah:SetAlpha(ahOpen and 1 or 0.4)
         f.ah:Show()
+        f.max:ClearAllPoints()
+        f.max:SetPoint("RIGHT", f.ah, "LEFT", -4, 0)
+        f.depth:ClearAllPoints()
+        f.depth:SetPoint("RIGHT", f.max, "LEFT", -4, 0)
+        f.depth:SetAlpha(ahOpen and 1 or 0.4)
+        f.depth:Show()
     else
         f.qty:Hide()
         f.ah:Hide()
+        f.depth:Hide()
+        f.max:ClearAllPoints()
+        f.max:SetPoint("RIGHT", actAnchor, "LEFT", -4, 0)
     end
+    f.max:SetAlpha((GC:CraftBudget() > 0) and 1 or 0.4)
+    f.max:SetOn(GC:CraftMaxMode())
+    f.max:Show()
     local canScan = GC:CanScan()
     f.scan:SetAlpha(canScan and 1 or 0.4)
     -- amber when the prices of this recipe are old (or there are none)
     local stale = r and Present("AUCTIONATOR") and self:StaleDays(r, self:Memo()) or nil
     self.stale = stale
-    f.scan.text:SetText((stale and stale >= STALE_DAYS and ORANGE or "") .. GC:L("CRAFT_BTN_SCAN"))
+    f.scan.text:SetText((stale and stale >= STALE_DAYS and ORANGE or "") .. GC:L("CRAFT_BTN_SCAN_SHORT"))
 
-    local y = 42
+    local y = 56
     for c = 1, MAX_COLS do f.head[c]:Hide() f.hit[c]:Hide() end
     for _, row in ipairs(f.rows) do
         row.label:Hide()
@@ -2705,7 +2758,7 @@ function Panel:Render()
     end
     for c = 1, MAX_COLS do f.sortHdr[c]:Hide() end
     -- the two row buttons hold their width out of the columns, so the numbers keep their room
-    local actW = 64
+    local actW = 70
     local listW = math.max(LABEL_W + 60, width - 2 * PAD - actW)
     local lcolW = math.max(60, floor((listW - LABEL_W) / n))
     local lcolX = function(c) return PAD + LABEL_W + (c - 1) * lcolW end
@@ -2722,22 +2775,22 @@ function Panel:Render()
         if budgetMode then
             local srcLabel = ""
             for _, s in ipairs(sources) do if s.key == self.budgetKey then srcLabel = Label(s) end end
-            f.bestTitle:SetText(GC:L("CRAFT_BUDGET_TITLE", GC:Money(self.budgetGold or GC:CraftBudget()), GC:CraftBuffer(), srcLabel))
+            f.bestTitle:SetText(GC:L("CRAFT_BUDGET_TITLE", ShortMoney(self.budgetGold or GC:CraftBudget()), GC:CraftBuffer(), srcLabel))
         else
             f.bestTitle:SetText(GC:L("CRAFT_BEST"))
         end
-        Place(f.bestTitle, f, PAD, y, math.max(40, width - 2 * PAD - 124), "LEFT")
+        Place(f.bestTitle, f, PAD, y, math.max(80, width - 2 * PAD - 92), "LEFT")
         f.bestTitle:Show()
+        f.mode:SetWidth(84)
         f.mode.text:SetText(GC:L(budgetMode and "CRAFT_MODE_BUDGET" or "CRAFT_MODE_RATE"))
         f.mode:ClearAllPoints()
         f.mode:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(y - 3))
         f.mode:Show()
         y = y + ROW + 4
-        -- the sortable headings, on the columns of the rows below; the "my gold" list has one that walks through its
-        -- numbers instead of five columns, because its rows are a single line
+        -- the sortable headings, on the columns of the rows below; ASCII-safe ^ / v so no WoW font shows missing glyph boxes
         local active = sortKey
         if budgetMode and active == "default" then active = "profit" end
-        local caret = sortDir == 1 and " ▲" or " ▼"
+        local caret = sortDir == 1 and " ^" or " v"
         local function sortHead(idx, text, key, cycle, x, w, justify)
             local b = f.sortHdr[idx]
             b.key, b.cycle, b.title = key, cycle, text
@@ -2796,24 +2849,22 @@ function Panel:Render()
             row.ah.product = prodId
             row.ah:ClearAllPoints()
             row.ah:SetPoint("TOPLEFT", f, "TOPLEFT", bx, -(y - 1))
-            row.ah:SetSize(26, ROW + 1)
+            row.ah:SetSize(28, ROW + 1)
             row.ah:SetAlpha(ahOpen and 1 or 0.4)
             if e.id then row.ah:Show() else row.ah:Hide() end
             row.max.recipe = e.id
             row.max.preset = budgetMode and e.n or nil
             row.max.key = budgetMode and self.budgetKey or nil
             row.max:ClearAllPoints()
-            row.max:SetPoint("TOPLEFT", f, "TOPLEFT", bx + 28, -(y - 1))
-            row.max:SetSize(34, ROW + 1)
+            row.max:SetPoint("TOPLEFT", f, "TOPLEFT", bx + 30, -(y - 1))
+            row.max:SetSize(38, ROW + 1)
             if e.id then row.max:Show() else row.max:Hide() end
             if budgetMode then
                 local why = e.why and GREY .. " " .. GC:L("CRAFT_WHY_" .. string.upper(e.why)) .. "|r" or ""
-                -- the row's own rate: the same arithmetic the column above uses (profit per hour of crafting), so a
-                -- row can be compared with the per-hour columns instead of being read as a contradiction
                 local perHour = (e.sec and e.sec > 0) and floor(e.profit * 3600 / e.sec) or 0
-                row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, GC:Money(e.cost), Signed(e.profit), e.roi,
-                    GC:Money(perHour), Duration(e.sec)) .. why)
-                Place(row.cells[1], f, PAD + LABEL_W, y, math.max(60, listW - LABEL_W), "LEFT")
+                row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, ShortMoney(e.cost), ShortSigned(e.profit), e.roi,
+                    ShortMoney(perHour), Duration(e.sec)) .. why)
+                Place(row.cells[1], f, PAD + LABEL_W, y, math.max(120, listW - LABEL_W), "LEFT")
                 row.cells[1]:Show()
             else
                 for c, s in ipairs(sources) do
@@ -3191,6 +3242,13 @@ function GC:CraftCommand(arg)
         local want = low == "tsm" and not self:TsmEnabled() or (low == "tsm on")
         self:SetTsmEnabled(want)
         self:Print(self:L(want and "CRAFT_TSM_ON" or "CRAFT_TSM_OFF"))
+        return
+    end
+    if low == "ator" or low == "ator on" or low == "ator off" or low == "auctionator" or low == "auctionator on" or low == "auctionator off" then
+        local isToggle = (low == "ator" or low == "auctionator")
+        local want = isToggle and not self:AuctionatorEnabled() or (low:find(" on$") ~= nil)
+        self:SetAuctionatorEnabled(want)
+        self:Print(self:L(want and "CRAFT_ATOR_ON" or "CRAFT_ATOR_OFF"))
         return
     end
     if low == "depth" or low == "offers" or low == "angebote" then

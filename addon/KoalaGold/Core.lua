@@ -743,6 +743,24 @@ function GC:SetTsmEnabled(on)
     return self.db.useTSM
 end
 
+function GC:AuctionatorEnabled()
+    if self.db and self.db.useAuctionator ~= nil then
+        return self.db.useAuctionator == true
+    end
+    return true
+end
+
+function GC:SetAuctionatorEnabled(on)
+    if not self.db then return false end
+    self.db.useAuctionator = on and true or false
+    self:InvalidatePrices()
+    local P = self.CraftPanel
+    if P then
+        P.top, P.topAt, P.topBudget, P.memo, P.memoAt, P.dirty = nil, nil, nil, nil, nil, true
+    end
+    return self.db.useAuctionator
+end
+
 -- the average sale price of TSM first (when enabled), then Auctioneer's market value, then Auctionator
 local AUCTION_SOURCES = {
     function(id) -- TradeSkillMaster: average sale price
