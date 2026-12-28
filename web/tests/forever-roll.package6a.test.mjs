@@ -505,7 +505,7 @@ matrix("6a/7: own balance: the old player-counter option is gone, the new one si
     CK("and back", Cfg().showOwnBalance, true)
     CK("tooltip default raid on", Cfg().raidTooltip, true)
     CK("tooltip default party off", Cfg().partyTooltip, false)
-    for _, k in ipairs({ "CFG_SHOW_OWN_BALANCE", "CFG_RAID_TOOLTIP", "CFG_PARTY_TOOLTIP", "OWN_TT_TITLE", "OWN_NO_ROLLS", "OWN_TT_CLICK", "OWN_TT_DRAG", "RAID_TT_LINE",
+    for _, k in ipairs({ "CFG_SHOW_OWN_BALANCE", "CFG_RAID_TOOLTIP", "CFG_PARTY_TOOLTIP", "OWN_TT_TITLE", "OWN_NO_ROLLS", "OWN_TT_CLICK", "OWN_TT_DRAG", "RAID_TT_LINE", "RAID_TT_NEED",
       "STAGE_MOVE_ON", "STAGE_MOVE_OFF", "STAGE_MOVE_LOCKED", "BTN_DONE", "BTN_MOVE_STAGE", "HELP_MOVE", "HELP_OWNER", "OWNER_STATUS", "FLARE_BACK_HINT",
       "OWNER_SET_FOREVER", "OWNER_SET_FLARE", "OWNER_FLARE_INACTIVE", "OWNER_ASK_NONE" }) do
       for _, loc in ipairs({ "enUS", "deDE" }) do
@@ -845,10 +845,31 @@ matrix("6a/9: raid tooltip: one line with the session counter for raid members t
     CK("own unit without a counter", Hover("player", PNAME):find("ForeverRoll", 1, true), nil)
     Win(PNAME)
     CK("own unit with a counter", Hover("player", PNAME):find("ForeverRoll", 1, true) ~= nil, true)
-    -- another style
+    -- the Need percentage appears only in the unit tooltip, never on the badge itself
+    local badgeText = ADDON.PartyTracker:BadgeLabel(ADDON.PartyTracker.members["mira wald"], Cfg().badgeStyle)
+    CK("tooltip includes need percentage", text:find(ADDON:L("RAID_TT_NEED", 100), 1, true) ~= nil, true)
+    CK("badge itself omits need percentage", badgeText:find(ADDON:L("RAID_TT_NEED", 100), 1, true), nil)
+    -- another style: still includes Need%, except PERCENT which already shows it
     Cfg().badgeStyle = "WINS"
     local t2 = Hover("raid2", "Mira Wald")
     CK("style follows badgeStyle", t2:find(ADDON:L("BADGE_ROLLS", 1), 1, true), nil)
+    CK("WINS tooltip still includes need percentage", t2:find(ADDON:L("RAID_TT_NEED", 100), 1, true) ~= nil, true)
+    Cfg().badgeStyle = "PERCENT"
+    local t3 = Hover("raid2", "Mira Wald")
+    CK("PERCENT tooltip does not duplicate need percentage", t3:find(ADDON:L("RAID_TT_NEED", 100), 1, true), nil)
+    -- mixed choices below 5 rolls still show rounded Need%; zero choices omit it
+    Cfg().badgeStyle = "WINS_ROLLS_SHORT"
+    ADDON.PartyTracker.members["mira wald"].need = 2
+    ADDON.PartyTracker.members["mira wald"].greed = 1
+    ADDON.PartyTracker.members["mira wald"].totalChoices = 3
+    local t4 = Hover("raid2", "Mira Wald")
+    CK("mixed choices show rounded need percentage", t4:find(ADDON:L("RAID_TT_NEED", 67), 1, true) ~= nil, true)
+    ADDON.PartyTracker.members["mira wald"].totalChoices = 0
+    local t5 = Hover("raid2", "Mira Wald")
+    CK("zero choices omit need percentage", t5:find(ADDON:L("RAID_TT_NEED", 0), 1, true), nil)
+    ADDON.PartyTracker.members["mira wald"].need = 1
+    ADDON.PartyTracker.members["mira wald"].greed = 0
+    ADDON.PartyTracker.members["mira wald"].totalChoices = 1
     Cfg().badgeStyle = "WINS_ROLLS"
     -- a stranger outside the group with the same name: not a member
     PARTY.mouseover = "Mira Wald" MOUSE_IN_RAID = false

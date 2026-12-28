@@ -709,7 +709,12 @@ function PartyTracker:AddUnitTooltipLine(tooltip)
     if not name then return end
     local stats = self.members[Addon:NormalizePlayerKey(name)]
     if not stats or (stats.totalChoices == 0 and stats.wins == 0) then return end
-    tooltip:AddLine(Addon:L("RAID_TT_LINE", self:BadgeLabel(stats, cfg.badgeStyle)), 0.92, 0.94, 0.98)
+    local label = self:BadgeLabel(stats, cfg.badgeStyle)
+    -- show Need% directly in the unit hover tooltip while keeping the badge itself compact
+    if stats.totalChoices > 0 and cfg.badgeStyle ~= "PERCENT" then
+        label = label .. format(" |cff94a3b8·|r |cff38bdf8%s|r", Addon:L("RAID_TT_NEED", Pct(stats.need, stats.totalChoices)))
+    end
+    tooltip:AddLine(Addon:L("RAID_TT_LINE", label), 0.92, 0.94, 0.98)
 end
 
 local function OnUnitTooltip(tooltip)
