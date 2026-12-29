@@ -2699,3 +2699,171 @@ gmatrix("GoldClock/51: no vendorSell fallback, built-in NPC vendor supplies, ven
   `);
   noFails(env);
 });
+
+gmatrix("GoldClock/52 (reality audit): 10@9s + 100@99s MAX math, stale age=0 guard, straddle tiers, duplicate reagents, unchecked flag, split bait wall", (env) => {
+  env.run(CRAFT_PRE);
+  env.run(`
+    AGES = {}
+    Auctionator.API.v1.GetAuctionAgeByItemID = function(_, id) return AGES[id] end
+    LIST = {}
+    C_AuctionHouse = {
+      MakeItemKey = function(id) return { itemID = id } end,
+      SendSearchQuery = function() end,
+      GetNumCommoditySearchResults = function(id) return LIST[id] and #LIST[id] or 0 end,
+      GetCommoditySearchResultInfo = function(id, i) local r = LIST[id][i] return { quantity = r[2], unitPrice = r[1] } end,
+    }
+    -- plenty of bag space so tests focus on orderbook & gold math
+    C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 5000 or 0, 0 end
+    Enter()
+    Fire("TRADE_SKILL_SHOW")
+    Pass(1)
+    local P = GC.CraftPanel
+
+    -- 1) Exact user scenario: 10 pieces of reagent 2840 @ 9s (900c), then 100 @ 99s (9900c)
+    -- Product 2841 sells for 50s net (gross 5263 -> 5% cut = 5000c)
+    AH[2841], AGES[2841] = 5263, 0
+    AH[2840], AGES[2840] = 900, 0
+    LIST[2840] = { { 900, 10 }, { 9900, 100 } }
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+
+    -- 1a) Stale same-day Auctionator DB (age=0, fresh=false) MUST NOT clobber the live orderbook!
+    Advance(5)
+    AH[2840], AGES[2840] = 800, 0
+    P.memo = nil
+    local r1 = { id = 9101, name = "Test Craft", outId = 2841, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 2840, n = 1 } } }
+    local est1 = GC:CraftEstimate(r1, {}, "AUCTIONATOR")
+    CK("stale age=0 DB does not clobber live 9s orderbook", est1.cost, 900)
+    CK("orderbook still verified", est1.unchecked, nil)
+    CK("price jump detected after 10 crafts", est1.priceJump and est1.priceJump.after, 10)
+
+    -- 1b) With 100g gold, MAX stops at 10 (price jump) and NOT 1000+ at 9s!
+    MONEY = 1000000
+    local q, cost, reason, unchk = P:MaxQty(r1, "AUCTIONATOR")
+    CK("MAX stops at 10 cheap pieces before 99s jump", q, 10)
+    CK("cost of 10 cheap pieces is 90s", cost, 9000)
+    CK("limit reason is price", reason, "price")
+    CK("not flagged unchecked", unchk, false)
+
+    -- 1c) If product sells for 120s net (gross 12632 -> 12000c) and budget is 10g (100000c):
+    -- 10 @ 9s (9000c) + 9 @ 99s (89100c) = 98100c -> 19 crafts!
+    AH[2841], AGES[2841] = 12632, 0
+    MONEY = 111112 -- 10% buffer -> 100000c spendable (10g)
+    P.memo = nil
+    local q2, cost2, reason2 = P:MaxQty(r1, "AUCTIONATOR")
+    CK("higher sale price buys 10@9s + 9@99s = 19", q2, 19)
+    CK("exact stepped cost 98100c", cost2, 10 * 900 + 9 * 9900)
+    CK("limit reason is budget", reason2, "budget")
+
+    -- 1d) CraftBatch(20) computes exact stepped cost and flags missing units separately when stock ends
+    local b = GC:CraftBatch(r1, {}, "AUCTIONATOR", 20)
+    CK("batch 20 exact cost (10*900 + 10*9900)", b.bCost, 10 * 900 + 10 * 9900)
+    CK("batch tier jump recorded", b.bTiers[2840] and b.bTiers[2840].jump and b.bTiers[2840].jump.after, 10)
+
+    -- 2) Straddling tier boundary (rg.n = 3, 10 @ 9s, 100 @ 99s)
+    -- Product net = 25000c (gross 26316): craft 5 costs 3*9900 = 29700c (> 25000c), so stops at 4 with "price"!
+    AH[2841], AGES[2841] = 26316, 0
+    MONEY = 44445 -- 10% buffer -> 40000c spendable
+    P.memo = nil
+    local rStraddle = { id = 9102, name = "Straddle", outId = 2841, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 2840, n = 3 } } }
+    local qs, cs, rs = P:MaxQty(rStraddle, "AUCTIONATOR")
+    CK("straddle crafts exact", qs, 4)
+    CK("straddle cost exact (28800c)", cs, 28800)
+    CK("straddle reason price when craft 5 loses money", rs, "price")
+    -- With product net = 35000c (gross 36842 -> 35000c), craft 5 is profitable but exceeds 40000c budget -> "budget"!
+    AH[2841], AGES[2841] = 36842, 0
+    P.memo = nil
+    local qsb, csb, rsb = P:MaxQty(rStraddle, "AUCTIONATOR")
+    CK("straddle budget crafts exact", qsb, 4)
+    CK("straddle budget cost exact (28800c)", csb, 28800)
+    CK("straddle reason budget when craft 5 is profitable", rsb, "budget")
+
+    -- 3) Duplicate reagent IDs in a single recipe do NOT double-buy cheap tier
+    local rDup = { id = 9103, name = "DupReag", outId = 2841, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 2840, n = 1 }, { id = 2840, n = 2 } } }
+    local qd, cd = P:MaxQty(rDup, "AUCTIONATOR")
+    CK("duplicate reagent IDs match merged rg.n=3 qty", qd, 4)
+    CK("duplicate reagent IDs match merged rg.n=3 cost", cd, 28800)
+
+    -- 4) Unchecked reagent (no ladder) flags MAX warning, budget plan and limits bar
+    AH[3576], AGES[3576] = 500, 0
+    local rUnchk = { id = 9104, name = "Unchecked", outId = 2841, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 3576, n = 1 } } }
+    PRINTS = {}
+    MONEY = 10000
+    P.memo = nil
+    local qu, _, _, unchkFlag = P:MaxQty(rUnchk, "AUCTIONATOR")
+    CK("unchecked reagent qty from single price", qu, 18)
+    CK("unchecked flag returned true", unchkFlag, true)
+    local plan = GC:CraftBudgetPlan(rUnchk, {}, "AUCTIONATOR", 9000)
+    CK("budget plan carries unchecked flag", plan and plan.unchecked, true)
+    local origRecipe = C_TradeSkillUI.GetRecipeInfo
+    local origSch = C_TradeSkillUI.GetRecipeSchematic
+    RECIPES[9104] = { name = "Unchecked", out = 2841, min = 1, max = 1, cast = 2000, reag = { { 3576, 1 } } }
+    P:ApplyMax(nil, "AUCTIONATOR", 9104)
+    CK("ApplyMax warns about unchecked offers", Printed("CRAFT_CAP_UNCHECKED_HINT"), true)
+
+    -- 5) Split wall bait protection on product: 1 @ 100, 3 @ 600, 5 @ 605 -> ignores 100 bait, uses 600 wall
+    LIST[2841] = { { 100, 1 }, { 600, 3 }, { 605, 5 } }
+    AH[2841], AGES[2841] = 100, 0
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2841)
+    local eBait = GC:CraftEstimate(rUnchk, {}, "AUCTIONATOR")
+    CK("split wall bait ignored -> 600 gross -> 570 net", eBait.value, 570)
+    CK("split wall bait threshold 600", eBait.outBait and eBait.outBait.threshold, 600)
+
+    -- 6) Depth check with 0 live results reports CRAFT_DEPTH_NONE instead of old cached listing
+    AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
+    AuctionHouseFrame:Show()
+    LIST[2840] = {} -- empty AH now
+    GC:CraftDepthCheck({ 2840 })
+    PRINTS = {}
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2840)
+    CK("empty depth result reports none instead of stale listing", Printed("CRAFT_DEPTH_NONE", "Copper Bar"), true)
+
+    -- 7) Same item as reagent and output does not double-count partial stack spare slots
+    local rSelf = { id = 9105, name = "SelfUpgrade", outId = 2840, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 2840, n = 1 } } }
+    BAGS[0] = { [1] = { 2840, 5 } }
+    local cap = GC:BagCapacity(rSelf)
+    CK("self-reagent does not double-count spare slots", cap.spare[2840], 0)
+    CK("output keeps its spare space", cap.spareOut > 0, true)
+
+    -- 8) Missing units in CraftBatch are tracked separately from real seen tiers
+    LIST[3576] = { { 500, 5 } }
+    AH[3576], AGES[3576] = 500, 0
+    Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 3576)
+    local bShort = GC:CraftBatch(rUnchk, {}, "AUCTIONATOR", 12)
+    CK("short batch flags bShort", bShort.bShort, true)
+    CK("seenUnits is 5", bShort.bTiers[3576].seenUnits, 5)
+    CK("missingUnits is 7", bShort.bTiers[3576].missingUnits, 7)
+    CK("seen tier only holds 5 pieces", bShort.bTiers[3576].tiers[1][2], 5)
+
+    -- 9) FitsInBags exact plateau check: outMS=1, n=5 checks k=1 without skipping (reag consumes 2 slots at k=0 -> 1 at k=1 -> 0 at k=2, output 1,2,3,4,5)
+    local rTight = { id = 9106, name = "TightBag", outId = 8001, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 2840, n = 10 } } } -- maxStack 20
+    local capTight = { generalFree = 5, specFree = {}, have = {}, spare = {}, maxStack = { [2840] = 20 }, outMaxStack = 1, spareOut = 0 }
+    -- At k=0: 50 reag -> 3 slots + 1 out = 4 <= 5
+    -- At k=1: 40 reag -> 2 slots + 2 out = 4 <= 5
+    -- At k=2: 30 reag -> 2 slots + 3 out = 5 <= 5
+    -- At k=3: 20 reag -> 1 slot  + 4 out = 5 <= 5
+    -- At k=4: 10 reag -> 1 slot  + 5 out = 6 > 5 -> MUST return false!
+    CK("tight bag sequence rejects peak overflow", GC:FitsInBags(rTight, 5, capTight), false)
+    -- With outMax=2, outMS=1, generalFree=5, n=3: k=0 (30->2 + 2 = 4), k=1 (20->1 + 4 = 5), k=2 (10->1 + 6 = 7 -> false)
+    -- With generalFree=4, outMax=1, outMS=1, n=4, reag n=10: k=0 (40->2+1=3), k=1 (30->2+2=4), k=2 (20->1+3=4), k=3 (10->1+4=5>4)
+    local capTight2 = { generalFree = 4, specFree = {}, have = {}, spare = {}, maxStack = { [2840] = 20 }, outMaxStack = 1, spareOut = 0 }
+    -- n=3 with generalFree=4: k=0 (30->2+1=3), k=1 (20->1+2=3), k=2 (10->1+3=4<=4) -> true!
+    CK("tight bag sequence allows exact fit", GC:FitsInBags(rTight, 3, capTight2), true)
+    -- Genuine interior spike strictly at k=1 (both k=0 and k=2 fit 5 slots, ONLY k=1 overflows to 6!):
+    -- Two reagents each n=11 (maxStack 20), output maxStack=1, n=3, generalFree=5:
+    --   k=0: 33+33 -> 2+2=4 reag + 1 out = 5 <= 5 (fits)
+    --   k=1: 22+22 -> 2+2=4 reag + 2 out = 6 >  5 (OVERFLOW - must NOT be skipped!)
+    --   k=2: 11+11 -> 1+1=2 reag + 3 out = 5 <= 5 (fits)
+    local rSpike = { id = 9107, name = "Spike", outId = 8001, outMin = 1, outMax = 1, castSec = 2,
+      reagents = { { id = 2840, n = 11 }, { id = 3576, n = 11 } } }
+    local capSpike = { generalFree = 5, specFree = {}, have = {}, spare = {},
+      maxStack = { [2840] = 20, [3576] = 20 }, outMaxStack = 1, spareOut = 0 }
+    CK("k=1 spike never skipped (k=0 and k=2 fit, only k=1 overflows)", GC:FitsInBags(rSpike, 3, capSpike), false)
+  `);
+  noFails(env);
+});

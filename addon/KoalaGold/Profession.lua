@@ -530,7 +530,10 @@ local function AuctionatorPrice(id, fresh)
         if not e then
             if book then book[id] = { p, seen } end
         elseif p ~= e[1] then
-            if seen >= e[2] then e[1], e[2] = p, seen end
+            -- Auctionator's age has 1-day resolution: an age=0 reading from an earlier scan today must not clobber
+            -- a live AH orderbook listing captured within the last 24h unless the player just ran an explicit scan.
+            local liveToday = (not fresh) and age == 0 and e[5] and e[5] <= now and (now - e[5]) < 86400
+            if not liveToday and seen >= e[2] then e[1], e[2] = p, seen end
         elseif (fresh and age == 0) or seen - e[2] > 86400 then
             e[2] = math.max(e[2], seen)
         end
@@ -630,8 +633,8 @@ local function WriteLadderEntry(itemID, rows, now, totalVol)
         local count, oldestId, oldestAt = 0, nil, math.huge
         for id, x in pairs(book) do
             count = count + 1
-            local at = type(x) == "table" and tonumber(x[2]) or nil
-            if x ~= e and at and at < oldestAt then oldestId, oldestAt = id, at end
+            local at = type(x) == "table" and math.max(tonumber(x[2]) or 0, tonumber(x[5]) or 0) or nil
+            if x ~= e and at and at > 0 and at < oldestAt then oldestId, oldestAt = id, at end
         end
         if count > BOOK_ITEMS and oldestId then book[oldestId] = nil end
     end
@@ -922,6 +925,7 @@ end
 
 -- product sale price with bait protection when an orderbook ladder exists:
 -- skips 1..BAIT_MAX_UNITS cheap outlier pieces that sit below BAIT_FRACTION of a real wall (>= BAIT_WALL_UNITS)
+-- (counts consecutive tiers above the bait threshold so split walls like 3x @ 600 + 5x @ 605 are recognized)
 local function ProductPrice(id, key, basePrice)
     if key ~= "AUCTIONATOR" then return basePrice, nil, nil end
     local ladder, vol = RawLadder(id, basePrice)
@@ -930,8 +934,15 @@ local function ProductPrice(id, key, basePrice)
     local cheapUnits = 0
     for i = 1, #ladder - 1, 2 do
         local p, q = ladder[i], ladder[i + 1]
-        if cheapUnits > 0 and cheapUnits <= BAIT_MAX_UNITS and q >= BAIT_WALL_UNITS and lowPrice < p * BAIT_FRACTION then
-            return p, vol, { threshold = p, units = cheapUnits }
+        if cheapUnits > 0 and cheapUnits <= BAIT_MAX_UNITS and lowPrice < p * BAIT_FRACTION then
+            local wall = q
+            for j = i + 2, #ladder - 1, 2 do
+                if wall >= BAIT_WALL_UNITS then break end
+                wall = wall + (tonumber(ladder[j + 1]) or 0)
+            end
+            if wall >= BAIT_WALL_UNITS then
+                return p, vol, { threshold = p, units = cheapUnits }
+            end
         end
         cheapUnits = cheapUnits + q
         if cheapUnits > BAIT_MAX_UNITS then break end
@@ -1122,6 +1133,66 @@ local function Memo(memo, key, id, fn)
     return hit or nil
 end
 
+-- primary source key used by MAX, limits line and My Gold mode: SAFE > AUCTIONATOR > first installed
+local function PrimarySourceKey(sources)
+    local key = sources and sources[1] and sources[1].key
+    for _, s in ipairs(sources or {}) do if s.key == "SAFE" then return "SAFE" end end
+    for _, s in ipairs(sources or {}) do if s.key == "AUCTIONATOR" then return "AUCTIONATOR" end end
+    return key
+end
+
+-- combine duplicate reagent IDs inside a single recipe so ladders are never double-bought
+local function MergeReagents(r)
+    local src = r and r.reagents
+    if not src or #src == 0 then return {} end
+    if #src == 1 then return src end
+    local byId, dup = {}, false
+    for i = 1, #src do
+        local id = src[i].id
+        if byId[id] then dup = true break end
+        byId[id] = true
+    end
+    if not dup then return src end
+    local out, idx = {}, {}
+    for i = 1, #src do
+        local rg = src[i]
+        local pos = idx[rg.id]
+        if pos then
+            out[pos].n = out[pos].n + rg.n
+        else
+            out[#out + 1] = { id = rg.id, n = rg.n }
+            idx[rg.id] = #out
+        end
+    end
+    return out
+end
+
+-- total seen units in a compressed ladder { p1, q1, p2, q2, ... }
+local function LadderStock(raw)
+    if type(raw) ~= "table" then return 0 end
+    local sum = 0
+    for i = 2, #raw, 2 do
+        local q = raw[i]
+        if type(q) ~= "number" or q <= 0 then break end
+        sum = sum + q
+    end
+    return sum
+end
+
+-- detect a significant price jump right behind the first tier (e.g. 10 @ 9s -> 99s)
+local function LadderJump(raw, vendorPrice)
+    if type(raw) ~= "table" or #raw < 4 then return nil end
+    local p1, q1 = raw[1], raw[2]
+    local p2 = raw[3]
+    if type(p1) ~= "number" or type(q1) ~= "number" or type(p2) ~= "number" or q1 <= 0 then return nil end
+    local eff1 = (vendorPrice and vendorPrice < p1) and vendorPrice or p1
+    local eff2 = (vendorPrice and vendorPrice < p2) and vendorPrice or p2
+    if eff2 > eff1 * 1.25 then
+        return { after = q1, firstPrice = eff1, nextPrice = eff2 }
+    end
+    return nil
+end
+
 -- cost of the reagents, value of what is made, profit per craft and per hour; fields stay nil where unknown.
 -- Uses unified orderbook math: for x1 it sums the exact first rg.n pieces from the ladder (capped by unlimited vendor),
 -- with NO vendorSell fallback when a reagent has no AH or NPC buy price.
@@ -1157,9 +1228,10 @@ function GC:CraftEstimate(r, memo, key)
     local cost = 0
     est.unit = {}
     est.reagInfo = {}
-    for _, rg in ipairs(r.reagents) do
+    local reagents = MergeReagents(r)
+    for _, rg in ipairs(reagents) do
         local vendorPrice = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
-        local auctionPrice, baseAuction, ladder, vol
+        local auctionPrice, baseAuction, ladder, vol, wasGuarded
         if buyKey == "AUCTIONATOR" then
             baseAuction = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
             if baseAuction then
@@ -1188,22 +1260,29 @@ function GC:CraftEstimate(r, memo, key)
                     elseif vol and vol < DEPTH_UNITS and not vendorPrice then
                         est.thin = true
                     end
+                    local jump = LadderJump(ladder, vendorPrice)
+                    if jump then
+                        local craftJump = floor(jump.after / rg.n)
+                        if not est.priceJump or craftJump < est.priceJump.after then
+                            est.priceJump = { after = craftJump, id = rg.id, firstPrice = jump.firstPrice, nextPrice = jump.nextPrice }
+                        end
+                    end
                     auctionPrice = floor(sum / rg.n + 0.5)
-                    est.reagInfo[rg.id] = { vol = vol, vendor = vendorPrice, hasLadder = true, x1Cost = sum }
+                    est.reagInfo[rg.id] = { vol = vol, vendor = vendorPrice, hasLadder = true, x1Cost = sum, jump = jump }
                 else
                     -- no valid ladder: single Auctionator price (or TSM guard in Safe column)
                     if def and def.guard and _G.TSM_API and Present("TSM") then
                         local m = TsmValue("DBMarket", rg.id)
                         if m and baseAuction < m * GUARD_FRACTION then
                             auctionPrice = floor(m + 0.5)
-                            est.guarded = true
+                            wasGuarded = true
                         else
                             auctionPrice = baseAuction
-                            est.unchecked = true
+                            if not vendorPrice or baseAuction < vendorPrice then est.unchecked = true end
                         end
                     else
                         auctionPrice = baseAuction
-                        est.unchecked = true
+                        if not vendorPrice or baseAuction < vendorPrice then est.unchecked = true end
                     end
                     est.reagInfo[rg.id] = { vol = nil, vendor = vendorPrice, hasLadder = false }
                 end
@@ -1215,10 +1294,12 @@ function GC:CraftEstimate(r, memo, key)
         local p = auctionPrice
         if vendorPrice and (not auctionPrice or vendorPrice < auctionPrice) then
             p = vendorPrice
+            wasGuarded = false
             if auctionPrice then est.vendorBuy = true end
             if not est.reagInfo[rg.id] then est.reagInfo[rg.id] = { vendor = vendorPrice } end
             est.reagInfo[rg.id].usedVendor = true
         end
+        if wasGuarded then est.guarded = true end
         if p then
             local lineCost = (est.reagInfo[rg.id] and est.reagInfo[rg.id].x1Cost and not est.reagInfo[rg.id].usedVendor)
                 and est.reagInfo[rg.id].x1Cost or (p * rg.n)
@@ -1248,42 +1329,20 @@ function GC:CraftEstimate(r, memo, key)
     return est
 end
 
--- inventory capacity and stack-size analysis for a recipe:
--- reads free slots (excluding soul/quiver/ammo specialty bags; profession/reagent bags match via ItemFamily),
--- maxStackSize of every reagent and the output, existing reagent counts, and spare space in partial stacks.
-function GC:BagCapacity(r)
-    local cap = {
-        generalFree = 0,
-        specFree = {},
-        have = {},
-        spare = {},
-        maxStack = {},
-        outMaxStack = 1,
-        spareOut = 0,
-    }
-    if not r then return cap end
-    local needIds = {}
-    for _, rg in ipairs(r.reagents or {}) do
-        needIds[rg.id] = true
-        if not cap.maxStack[rg.id] then cap.maxStack[rg.id] = ItemMaxStack(rg.id) end
-    end
-    local outId = r.outId
-    if outId then
-        cap.outMaxStack = ItemMaxStack(outId)
-        needIds[outId] = true
-    end
+-- scan the player's bags once so CraftBestJob can evaluate every recipe without repeating hundreds of API calls
+function GC:BagSnapshot()
+    local snap = { generalFree = 0, specFree = {}, counts = {}, stacks = {} }
     local C = _G.C_Container
     local numSlotsFn = (C and C.GetContainerNumSlots) or _G.GetContainerNumSlots
     local freeSlotsFn = C and C.GetContainerNumFreeSlots
     local itemInfoFn = C and C.GetContainerItemInfo
     local legacyInfoFn = _G.GetContainerItemInfo
     local last = (tonumber(_G.NUM_BAG_SLOTS) or 4) + (tonumber(_G.NUM_REAGENTBAG_SLOTS) or 0)
-    if not numSlotsFn then return cap end
+    if not numSlotsFn then return snap end
     for bag = 0, last do
         local okN, nSlots = pcall(numSlotsFn, bag)
         nSlots = okN and tonumber(Safe(nSlots)) or 0
         if nSlots and nSlots > 0 then
-            local bagFam = 0
             local countedFree = false
             if freeSlotsFn then
                 local okF, free, fam = pcall(freeSlotsFn, bag)
@@ -1291,11 +1350,11 @@ function GC:BagCapacity(r)
                 fam = okF and tonumber(Safe(fam)) or 0
                 if free and free >= 0 then
                     countedFree = true
-                    bagFam = fam or 0
-                    if bagFam == 0 then
-                        cap.generalFree = cap.generalFree + free
-                    elseif bagFam > 0 then
-                        cap.specFree[bagFam] = (cap.specFree[bagFam] or 0) + free
+                    fam = fam or 0
+                    if fam == 0 then
+                        snap.generalFree = snap.generalFree + free
+                    elseif fam > 0 then
+                        snap.specFree[fam] = (snap.specFree[fam] or 0) + free
                     end
                 end
             end
@@ -1312,21 +1371,60 @@ function GC:BagCapacity(r)
                     if okI then id, count = tonumber(Safe(i)), tonumber(Safe(c)) end
                 end
                 if id and count and count > 0 then
-                    if needIds[id] then
-                        if id == outId then
-                            local sp = math.max(0, cap.outMaxStack - count)
-                            cap.spareOut = cap.spareOut + sp
-                        end
-                        cap.have[id] = (cap.have[id] or 0) + count
-                        local ms = cap.maxStack[id] or cap.outMaxStack or 1
-                        if ms > count then
-                            cap.spare[id] = (cap.spare[id] or 0) + (ms - count)
-                        end
-                    end
+                    snap.counts[id] = (snap.counts[id] or 0) + count
+                    local st = snap.stacks[id]
+                    if not st then st = {} snap.stacks[id] = st end
+                    st[#st + 1] = count
                 elseif not countedFree then
-                    cap.generalFree = cap.generalFree + 1
+                    snap.generalFree = snap.generalFree + 1
                 end
             end
+        end
+    end
+    return snap
+end
+
+-- inventory capacity and stack-size analysis for a recipe:
+-- reads free slots (excluding soul/quiver/ammo specialty bags; profession/reagent bags match via ItemFamily),
+-- maxStackSize of every reagent and the output, existing reagent counts, and spare space in partial stacks.
+function GC:BagCapacity(r, snap)
+    snap = snap or self:BagSnapshot()
+    local cap = {
+        generalFree = snap.generalFree,
+        specFree = snap.specFree,
+        have = {},
+        spare = {},
+        maxStack = {},
+        outMaxStack = 1,
+        spareOut = 0,
+    }
+    if not r then return cap end
+    local reagents = MergeReagents(r)
+    for _, rg in ipairs(reagents) do
+        local ms = ItemMaxStack(rg.id)
+        cap.maxStack[rg.id] = ms
+        local have = snap.counts[rg.id] or 0
+        if have > 0 then
+            cap.have[rg.id] = have
+            local sp = 0
+            for _, cnt in ipairs(snap.stacks[rg.id] or {}) do
+                if ms > cnt then sp = sp + (ms - cnt) end
+            end
+            if sp > 0 then cap.spare[rg.id] = sp end
+        end
+    end
+    local outId = r.outId
+    if outId then
+        local outMS = ItemMaxStack(outId)
+        cap.outMaxStack = outMS
+        local sp = 0
+        for _, cnt in ipairs(snap.stacks[outId] or {}) do
+            if outMS > cnt then sp = sp + (outMS - cnt) end
+        end
+        cap.spareOut = sp
+        if cap.have[outId] then
+            -- output and reagent share the same partial stacks: do not double-count the same spare space
+            cap.spare[outId] = 0
         end
     end
     return cap
@@ -1334,16 +1432,21 @@ end
 
 -- checks whether n crafts can be bought (for missing reagents) AND crafted sequentially without running out of bag space.
 -- Strict rule: requires at least 1 free general bag slot reserved for the crafted output.
+-- Mathematical property: reagSlots(k) is non-increasing and outSlots(k) is non-decreasing, so their sum can only peak
+-- at k = 0, k = n - 1, or the first k of each outSlots(k) plateau (exact, zero missed peaks).
 function GC:FitsInBags(r, n, cap)
     if not r or n <= 0 then return true end
     cap = cap or self:BagCapacity(r)
     if (cap.generalFree or 0) < 1 then return false end
-    local outMax = r.outMax or r.outMin or 1
+    local outMax = math.max(1, r.outMax or r.outMin or 1)
     local outMS = math.max(1, cap.outMaxStack or 1)
     local spareOut = cap.spareOut or 0
     local bitBand = bit and bit.band
-    -- check every step k = 0..n-1 (before craft k+1: remaining reagents to hold + output slots produced so far)
-    -- fast check: sample k=0 and k=n-1 first, then full sweep only if needed
+    local reagents = MergeReagents(r)
+    local function outSlotsAt(k)
+        local outNew = math.max(0, (k + 1) * outMax - spareOut)
+        return math.max(1, math.ceil(outNew / outMS))
+    end
     local function okAt(k)
         local rem = n - k
         local specLeft
@@ -1352,7 +1455,7 @@ function GC:FitsInBags(r, n, cap)
             for fam, cnt in pairs(cap.specFree) do specLeft[fam] = cnt end
         end
         local reagSlots = 0
-        for _, rg in ipairs(r.reagents or {}) do
+        for _, rg in ipairs(reagents) do
             local buyNeed = math.max(0, rem * rg.n - (cap.have[rg.id] or 0))
             local needNew = math.max(0, buyNeed - (cap.spare[rg.id] or 0))
             if needNew > 0 then
@@ -1374,16 +1477,22 @@ function GC:FitsInBags(r, n, cap)
                 reagSlots = reagSlots + sl
             end
         end
-        local outUnits = (k + 1) * outMax
-        local outNew = math.max(0, outUnits - spareOut)
-        local outSlots = math.max(1, math.ceil(outNew / outMS))
-        return (reagSlots + outSlots) <= cap.generalFree
+        return (reagSlots + outSlotsAt(k)) <= cap.generalFree
     end
     if not okAt(0) or not okAt(n - 1) then return false end
-    -- intermediate step check for recipes with large reagent stacks and small output stacks
-    local step = n > 200 and math.max(1, floor(n / 100)) or 1
-    for k = step, n - 2, step do
-        if not okAt(k) then return false end
+    local maxOutSlots = outSlotsAt(n - 1)
+    if maxOutSlots <= outSlotsAt(0) then return true end
+    -- step directly to the first k of each new outSlots plateau (start at k=0 so k=1 is never skipped when outMS=1)
+    local curOut = outSlotsAt(0)
+    local k = 0
+    while k < n - 1 do
+        local neededUnits = spareOut + curOut * outMS + 1
+        local nextK = math.ceil(neededUnits / outMax) - 1
+        if nextK <= k then nextK = k + 1 end
+        if nextK >= n - 1 then break end
+        if not okAt(nextK) then return false end
+        curOut = outSlotsAt(nextK)
+        k = nextK
     end
     return true
 end
@@ -1400,71 +1509,160 @@ function GC:MaxBagCrafts(r, cap)
     return lo, cap
 end
 
--- craft after craft through the offers: the k-th craft costs the next n pieces of every reagent (the ladder of its last
--- listing capped at vendorPrice, else its single price). Stops where one more craft would lose money ("price"),
--- where the offers seen end ("stock"), where the money would not reach ("budget", only with a budget),
--- where bags would overflow ("bags", only when bagCap is given) or at BEST_MAX ("cap").
--- Returns crafts, their profit, their cost, why it stopped.
-local function Walk(r, est, lists, budget, vendors, bagCap)
-    local k, total, spent, why = 0, 0, 0, "cap"
-    local maxK = BEST_MAX
-    if bagCap then
-        local bm = GC:MaxBagCrafts(r, bagCap)
-        if bm < maxK then maxK = bm end
-        if maxK < 1 then return 0, 0, 0, "bags" end
-    end
-    while k < maxK do
-        local nextCost, outOfStock = 0, false
-        for i, rg in ipairs(r.reagents) do
-            local ladder = lists[i]
-            local vprice = vendors and vendors[i] or nil
-            for j = k * rg.n + 1, (k + 1) * rg.n do
-                local p
-                if ladder then
-                    p = ladder[j]
-                    if not p then
-                        if vprice then
-                            p = vprice
-                        else
-                            outOfStock = true
-                        end
-                    elseif vprice and vprice < p then
-                        p = vprice
-                    end
-                else
-                    p = est.unit[rg.id] or vprice or 0
-                end
-                nextCost = nextCost + (p or 0)
-            end
-        end
-        if outOfStock then why = "stock" break end
-        local gain = est.value - nextCost
-        if gain <= 0 then why = "price" break end
-        if budget and spent + nextCost > budget then why = "budget" break end
-        total, spent, k = total + gain, spent + nextCost, k + 1
-    end
-    if why == "cap" and bagCap and k == maxK and maxK < BEST_MAX then why = "bags" end
-    return k, total, spent, why
-end
-
--- the ladders (and optional vendor caps) of the reagents of a recipe at a price source.
--- Fixed bug: a vendor price only disables the AH ladder when it is cheaper than (or equal to) the AH base price!
-local function Lists(r, memo, key)
+-- the compressed raw ladders (and optional vendor caps / flat fallback unit prices) of a recipe's merged reagents.
+-- Zero table expansion and no memo key collision across different craft counts.
+local function RawLists(reagents, est, memo, key)
     local def = BY_KEY[key]
     local buyKey = def and def.buy or key
-    local lists, vendors, any = {}, {}, false
-    for i, rg in ipairs(r.reagents) do
+    local raws, vendors, units, any = {}, {}, {}, false
+    for i, rg in ipairs(reagents) do
         local vprice = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
         vendors[i] = vprice
+        units[i] = est and est.unit and est.unit[rg.id] or vprice or 0
         if buyKey == "AUCTIONATOR" then
             local price = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
             if price and (not vprice or price < vprice) then
-                lists[i] = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, BEST_MAX * rg.n, price) end)
+                local raw = RawLadder(rg.id, price)
+                if raw then
+                    raws[i] = raw
+                    any = true
+                end
             end
         end
-        if lists[i] then any = true end
     end
-    return lists, any, vendors
+    return raws, any, vendors, units
+end
+
+-- craft after craft through the compressed orderbook ladders:
+-- the k-th craft costs the next n pieces of every reagent (capped at vendorPrice, else flat unit price).
+-- Uses segment-jumping over constant-price tiers so 1..CRAFT_MAX_QTY runs in O(tiers) with exact integer copper math.
+-- Stops where one more craft would lose money ("price"), where seen offers end ("stock"),
+-- where gold runs out ("budget"), where bags fill ("bags") or at hardCap ("cap").
+local function Walk(reagents, value, raws, vendors, units, budget, maxK, bagCap, r)
+    local hardCap = maxK or BEST_MAX
+    local bagLimited = false
+    if bagCap then
+        local bm = GC:MaxBagCrafts(r, bagCap)
+        if bm < hardCap then
+            hardCap = bm
+            bagLimited = true
+        end
+        if hardCap < 1 then return 0, 0, 0, "bags" end
+    end
+    local nReag = #reagents
+    local curs = {}
+    for i = 1, nReag do
+        local raw = raws[i]
+        if raw then
+            curs[i] = { raw = raw, idx = 1, rem = raw[2] or 0, p = raw[1] }
+        end
+    end
+    local function advance(c)
+        local raw = c.raw
+        while c.rem <= 0 do
+            c.idx = c.idx + 2
+            local p, q = raw[c.idx], raw[c.idx + 1]
+            if type(p) ~= "number" or type(q) ~= "number" or q <= 0 then
+                c.p, c.rem = nil, 0
+                return false
+            end
+            c.p, c.rem = p, q
+        end
+        return true
+    end
+    local function takePieces(i, count)
+        local c = curs[i]
+        local v = vendors[i]
+        if not c then
+            return (units[i] or v or 0) * count, false
+        end
+        local need, sum = count, 0
+        while need > 0 do
+            if not advance(c) then
+                if v then
+                    sum = sum + v * need
+                    return sum, false
+                end
+                return sum, true
+            end
+            if v and v <= c.p then
+                sum = sum + v * need
+                return sum, false
+            end
+            local take = math.min(c.rem, need)
+            sum = sum + c.p * take
+            c.rem = c.rem - take
+            need = need - take
+        end
+        return sum, false
+    end
+    local k, total, spent, why = 0, 0, 0, "cap"
+    while k < hardCap do
+        local cost1, minFull, straddle, outOfStock = 0, hardCap - k, false, false
+        for i = 1, nReag do
+            local n = reagents[i].n
+            local c = curs[i]
+            local v = vendors[i]
+            if not c then
+                cost1 = cost1 + (units[i] or v or 0) * n
+            elseif not advance(c) then
+                if v then
+                    cost1 = cost1 + v * n
+                else
+                    outOfStock = true
+                    break
+                end
+            elseif v and v <= c.p then
+                cost1 = cost1 + v * n
+            else
+                local full = floor(c.rem / n)
+                if full == 0 then
+                    straddle = true
+                    break
+                end
+                cost1 = cost1 + c.p * n
+                if full < minFull then minFull = full end
+            end
+        end
+        if outOfStock then why = "stock" break end
+        if not straddle then
+            local gain1 = value - cost1
+            if gain1 <= 0 then why = "price" break end
+            local take = minFull
+            if budget and cost1 > 0 then
+                local afford = floor((budget - spent) / cost1)
+                if afford < 1 then why = "budget" break end
+                if afford < take then take = afford end
+            end
+            for i = 1, nReag do
+                local c = curs[i]
+                local v = vendors[i]
+                if c and c.p and not (v and v <= c.p) then
+                    c.rem = c.rem - take * reagents[i].n
+                end
+            end
+            k = k + take
+            total = total + gain1 * take
+            spent = spent + cost1 * take
+            if budget and take < minFull then why = "budget" break end
+        else
+            local nextCost = 0
+            for i = 1, nReag do
+                local part, short = takePieces(i, reagents[i].n)
+                if short then outOfStock = true break end
+                nextCost = nextCost + part
+            end
+            if outOfStock then why = "stock" break end
+            local gain = value - nextCost
+            if gain <= 0 then why = "price" break end
+            if budget and spent + nextCost > budget then why = "budget" break end
+            k = k + 1
+            total = total + gain
+            spent = spent + nextCost
+        end
+    end
+    if why == "cap" and bagLimited and k == hardCap then why = "bags" end
+    return k, total, spent, why
 end
 
 -- what to make with `budget` copper: how many crafts of the recipe it buys (respecting AH stock, price jumps,
@@ -1473,10 +1671,12 @@ function GC:CraftBudgetPlan(r, memo, key, budget, bagCap)
     local est = self:CraftEstimate(r, memo, key)
     -- a value that rests on the vendor price alone is no value to plan with (same rule as the per-hour list)
     if not est.perHour or not est.value or est.noAuction then return nil end
-    local lists, _, vendors = Lists(r, memo, key)
-    local k, profit, cost, why = Walk(r, est, lists, budget, vendors, bagCap)
+    local reagents = MergeReagents(r)
+    local raws, _, vendors, units = RawLists(reagents, est, memo, key)
+    local k, profit, cost, why = Walk(reagents, est.value, raws, vendors, units, budget, BEST_MAX, bagCap, r)
     if k < 1 or profit <= 0 then return nil end
     return { id = r.id, name = r.name, n = k, profit = profit, cost = cost, sec = est.sec * k, why = why,
+        unchecked = est.unchecked and true or false,
         roi = cost > 0 and floor(profit * 100 / cost + 0.5) or 0 }
 end
 
@@ -1504,31 +1704,22 @@ function GC:CraftBatch(r, memo, key, qty, est)
     if est.noValue or est.missing or not est.value then return est end
     local def = BY_KEY[key]
     local buyKey = def and def.buy or key
-    local lists, vendors, anyLadder = {}, {}, false
+    local reagents = MergeReagents(r)
+    local raws, anyLadder, vendors, units = RawLists(reagents, est, memo, key)
     local stockMax = math.huge
-    for i, rg in ipairs(r.reagents) do
-        local ladder = nil
-        local vendorPrice = Memo(memo, "VBUY", rg.id, function(_, id) return VendorBuy(id) end)
-        vendors[i] = vendorPrice
-        if buyKey == "AUCTIONATOR" then
-            local base = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
-            if base and (not vendorPrice or base < vendorPrice) then
-                ladder = Memo(memo, "LADDER", rg.id, function(_, id) return Ladder(id, math.max(qty, BEST_MAX) * rg.n, base) end)
-                if ladder and not vendorPrice then
-                    stockMax = math.min(stockMax, floor(#ladder / rg.n))
-                end
-            end
+    for i, rg in ipairs(reagents) do
+        local raw = raws[i]
+        if raw and not vendors[i] then
+            stockMax = math.min(stockMax, floor(LadderStock(raw) / rg.n))
         end
-        lists[i] = ladder
-        if ladder then anyLadder = true end
     end
     local cost, exact, short = 0, true, false
     local tiers = {}
-    for i, rg in ipairs(r.reagents) do
+    for i, rg in ipairs(reagents) do
         local need = rg.n * qty
-        local ladder = lists[i]
+        local raw = raws[i]
         local vprice = vendors[i]
-        local rSum, rTiers, lastP, lastQ = 0, {}, nil, 0
+        local rSum, rTiers, lastP, lastQ, seenUnits, missingUnits, lastSeenP = 0, {}, nil, 0, 0, 0, nil
         local function addTier(p, q)
             if lastP == p then lastQ = lastQ + q
             else
@@ -1536,41 +1727,66 @@ function GC:CraftBatch(r, memo, key, qty, est)
                 lastP, lastQ = p, q
             end
         end
-        if ladder then
-            for k = 1, need do
-                local p = ladder[k]
-                if not p then
-                    if vprice then
-                        p = vprice
-                    else
-                        short = true
-                        p = ladder[#ladder]
-                    end
-                elseif vprice and vprice < p then
-                    p = vprice
+        if raw then
+            local remNeed, prevP = need, raw[1]
+            for j = 1, #raw - 1, 2 do
+                if remNeed <= 0 then break end
+                local lp, lq = raw[j], raw[j + 1]
+                if type(lp) ~= "number" or type(lq) ~= "number" or lq <= 0 then break end
+                prevP = lp
+                local take = math.min(lq, remNeed)
+                if vprice and vprice <= lp then
+                    rSum = rSum + vprice * remNeed
+                    addTier(vprice, remNeed)
+                    seenUnits = seenUnits + remNeed
+                    remNeed = 0
+                    break
                 end
-                rSum = rSum + p
-                addTier(p, 1)
+                rSum = rSum + lp * take
+                addTier(lp, take)
+                seenUnits = seenUnits + take
+                remNeed = remNeed - take
+            end
+            if remNeed > 0 then
+                if vprice then
+                    rSum = rSum + vprice * remNeed
+                    addTier(vprice, remNeed)
+                    seenUnits = seenUnits + remNeed
+                else
+                    short = true
+                    missingUnits = remNeed
+                    lastSeenP = prevP
+                    rSum = rSum + prevP * remNeed
+                end
             end
             if lastP ~= nil then rTiers[#rTiers + 1] = { lastP, lastQ } end
         else
-            local unitP = est.unit[rg.id] or vprice or 0
+            local unitP = units[i] or vprice or 0
             rSum = unitP * need
-            addTier(unitP, need)
-            rTiers[#rTiers + 1] = { lastP, lastQ }
+            rTiers[1] = { unitP, need }
+            seenUnits = need
             if buyKey == "AUCTIONATOR" then
                 local base = Memo(memo, "AUCTIONATOR", rg.id, SourcePrice)
                 if base and (not vprice or base < vprice) then exact = false end
             end
         end
         cost = cost + rSum
-        tiers[rg.id] = { sum = rSum, tiers = rTiers, vendor = vprice, usedVendor = (vprice and not ladder and (not est.unit[rg.id] or est.unit[rg.id] == vprice)) }
+        tiers[rg.id] = {
+            sum = rSum,
+            tiers = rTiers,
+            vendor = vprice,
+            seenUnits = seenUnits,
+            missingUnits = missingUnits,
+            estPrice = lastSeenP,
+            jump = raw and LadderJump(raw, vprice) or nil,
+            usedVendor = (vprice and not raw and (not est.unit[rg.id] or est.unit[rg.id] == vprice)) or false,
+        }
     end
     est.bCost, est.bProfit, est.bExact, est.bShort = cost, est.value * qty - cost, exact, short
     est.bTiers = tiers
     if stockMax < math.huge then est.bStockMax = stockMax end
     if anyLadder then
-        local k, total, _, why = Walk(r, est, lists, nil, vendors)
+        local k, total, _, why = Walk(reagents, est.value, raws, vendors, units, nil, BEST_MAX)
         est.bestN, est.bestProfit, est.bestWhy = k, total, why
     end
     return est
@@ -1581,12 +1797,9 @@ end
 function GC:CraftBestJob(api, sources, memo, budget)
     sources = sources or self:CraftSources()
     local job = { ids = api.All(), i = 0, rated = 0, seen = 0, list = {}, memo = memo or {}, budget = budget, budgetList = {},
-        favOnly = self:CraftFavOnly() }
-    -- the budget plan prefers Auctionator when TSM is disabled (or SAFE when both are enabled)
-    local bkey = sources[1] and sources[1].key
-    for _, s in ipairs(sources) do if s.key == "SAFE" then bkey = "SAFE" end end
-    if bkey ~= "SAFE" then for _, s in ipairs(sources) do if s.key == "AUCTIONATOR" then bkey = "AUCTIONATOR" end end end
-    job.budgetKey = bkey
+        favOnly = self:CraftFavOnly(), bagSnap = (budget and budget > 0) and self:BagSnapshot() or nil }
+    -- the budget plan prefers SAFE when both are enabled, else Auctionator, else first source
+    job.budgetKey = PrimarySourceKey(sources)
     function job.Step(j, count)
         for _ = 1, count do
             j.i = j.i + 1
@@ -1599,17 +1812,18 @@ function GC:CraftBestJob(api, sources, memo, budget)
                 if j.rated >= MAX_RECIPES then j.truncated = true return true end
                 j.rated = j.rated + 1
                 local entry, sum, n = { id = r.id, name = r.name, outId = r.outId, rates = {}, approx = {}, stockMax = nil }, 0, 0
+                local reagents = MergeReagents(r)
                 for _, s in ipairs(sources) do
                     local est = GC:CraftEstimate(r, j.memo, s.key)
                     if est.perHour and est.perHour > 0 and not est.noAuction then
                         entry.rates[s.key] = est.perHour
-                        entry.approx[s.key] = (est.approxCost or est.approxTime or est.thin or est.guarded) and true or false
+                        entry.approx[s.key] = (est.approxCost or est.approxTime or est.thin or est.guarded or est.unchecked) and true or false
                         if s.key == "AUCTIONATOR" or s.key == "SAFE" then
-                            local lists, _, vendors = Lists(r, j.memo, s.key)
+                            local raws, _, vendors = RawLists(reagents, est, j.memo, s.key)
                             local sm = math.huge
-                            for idx, rg in ipairs(r.reagents or {}) do
-                                if lists[idx] and not vendors[idx] then
-                                    sm = math.min(sm, floor(#lists[idx] / rg.n))
+                            for idx, rg in ipairs(reagents) do
+                                if raws[idx] and not vendors[idx] then
+                                    sm = math.min(sm, floor(LadderStock(raws[idx]) / rg.n))
                                 end
                             end
                             if sm < math.huge then entry.stockMax = sm end
@@ -1622,7 +1836,7 @@ function GC:CraftBestJob(api, sources, memo, budget)
                     j.list[#j.list + 1] = entry
                 end
                 if j.budget and j.budgetKey and j.budget > 0 then
-                    local bagCap = GC:BagCapacity(r)
+                    local bagCap = GC:BagCapacity(r, j.bagSnap)
                     local plan = GC:CraftBudgetPlan(r, j.memo, j.budgetKey, j.budget, bagCap)
                     if plan then j.budgetList[#j.budgetList + 1] = plan end
                 end
@@ -1957,11 +2171,17 @@ function GC:CraftDepthBusy()
 end
 
 -- the rows of the item that was asked for have arrived
-function GC:CraftDepthSeen(itemID)
+function GC:CraftDepthSeen(itemID, gotListing)
     local id = Depth.waiting
     if not id or not itemID or tonumber(itemID) ~= id then return false end
     Depth.waiting = nil
-    self:CraftDepthReport(id)
+    if gotListing == false then
+        self:Print(self:L("CRAFT_DEPTH_NONE", ItemName(id) or tostring(id)))
+        local P = self.CraftPanel
+        if P then P.dirty, P.memo = true, nil end
+    else
+        self:CraftDepthReport(id)
+    end
     C_Timer.After(DEPTH_CHECK_GAP, function() self:CraftDepthStep() end)
     return true
 end
@@ -2453,6 +2673,12 @@ local function SourceNote(est, s, r, qty)
                         out[#out + 1] = GREY .. GC:L("CRAFT_TT_REAG_TIER", pair[2], GC:Money(pair[1])) .. "|r"
                     end
                 end
+                if t.missingUnits and t.missingUnits > 0 and t.estPrice then
+                    out[#out + 1] = RED .. GC:L("CRAFT_TT_REAG_MISSING", t.missingUnits, GC:Money(t.estPrice)) .. "|r"
+                end
+                if t.jump then
+                    out[#out + 1] = ORANGE .. GC:L("CRAFT_TT_REAG_JUMP", t.jump.after, GC:Money(t.jump.firstPrice), GC:Money(t.jump.nextPrice)) .. "|r"
+                end
             end
         end
     end
@@ -2689,9 +2915,7 @@ function Panel:Render()
             end
         end
         -- compact Smart Limits & Bag Space line right under the table
-        local primaryKey = sources[1] and sources[1].key
-        for _, s in ipairs(sources) do if s.key == "SAFE" then primaryKey = "SAFE" end end
-        if primaryKey ~= "SAFE" then for _, s in ipairs(sources) do if s.key == "AUCTIONATOR" then primaryKey = "AUCTIONATOR" end end end
+        local primaryKey = PrimarySourceKey(sources)
         local bagMax, bagCap = GC:MaxBagCrafts(r)
         local freeSlots = bagCap and bagCap.generalFree or 0
         local primaryEst
@@ -2708,8 +2932,15 @@ function Panel:Render()
         if primaryEst and primaryEst.bestN then
             local capKey = primaryEst.bestWhy == "stock" and "CRAFT_CAP_STOCK"
                 or primaryEst.bestWhy == "price" and "CRAFT_CAP_PRICE"
+                or primaryEst.bestWhy == "cap" and "CRAFT_CAP_LIMIT"
                 or "CRAFT_CAP_BUDGET"
             parts[#parts + 1] = GC:L("CRAFT_LIMITS_WORTH", primaryEst.bestN, GC:L(capKey))
+        end
+        if primaryEst and primaryEst.priceJump and primaryEst.priceJump.after > 0 then
+            parts[#parts + 1] = ORANGE .. GC:L("CRAFT_LIMITS_JUMP", primaryEst.priceJump.after) .. "|r"
+        end
+        if primaryEst and primaryEst.unchecked then
+            parts[#parts + 1] = ORANGE .. GC:L("CRAFT_CAP_UNKNOWN") .. "|r"
         end
         if #parts > 0 then
             f.limits:SetText(GREY .. table.concat(parts, "  ·  ") .. "|r")
@@ -2861,9 +3092,10 @@ function Panel:Render()
             if e.id then row.max:Show() else row.max:Hide() end
             if budgetMode then
                 local why = e.why and GREY .. " " .. GC:L("CRAFT_WHY_" .. string.upper(e.why)) .. "|r" or ""
+                local unchk = e.unchecked and (ORANGE .. " ?|r") or ""
                 local perHour = (e.sec and e.sec > 0) and floor(e.profit * 3600 / e.sec) or 0
                 row.cells[1]:SetText(GC:L("CRAFT_BUDGET_ROW", e.n, ShortMoney(e.cost), ShortSigned(e.profit), e.roi,
-                    ShortMoney(perHour), Duration(e.sec)) .. why)
+                    ShortMoney(perHour), Duration(e.sec)) .. unchk .. why)
                 Place(row.cells[1], f, PAD + LABEL_W, y, math.max(120, listW - LABEL_W), "LEFT")
                 row.cells[1]:Show()
             else
@@ -2964,14 +3196,16 @@ end
 -- 2) free bag space + stack sizes + partial stacks (+ strict min 1 free output slot)
 -- 3) actual AH stock in the orderbook (no phantom crafts beyond seen listings)
 -- 4) profitability (stops before a price jump makes the next craft lose money)
+-- Returns qty, totalCost, limitReason, unchecked.
 function Panel:MaxQty(r, key)
     local budget = GC:CraftBudget()
-    if not r or not key or not budget or budget <= 0 then return nil, nil, "budget" end
+    if not r or not key or not budget or budget <= 0 then return nil, nil, "budget", false end
     local memo = self:Memo()
     local base = GC:CraftEstimate(r, memo, key)
-    if not base or base.noOutput or base.missing or not base.cost or base.cost <= 0 then return nil, nil, nil end
+    if not base or base.noOutput or base.missing or not base.cost or base.cost <= 0 then return nil, nil, nil, false end
+    local unchecked = base.unchecked and true or false
     local bagMax = GC:MaxBagCrafts(r)
-    if bagMax <= 0 then return 0, 0, "bags" end
+    if bagMax <= 0 then return 0, 0, "bags", unchecked end
     local function costAt(n)
         if n <= 1 then return base.cost end
         local est = {}
@@ -2980,31 +3214,38 @@ function Panel:MaxQty(r, key)
         return est.bCost or base.cost * n
     end
     local one = costAt(1)
-    if not one then return nil, nil, nil end
-    if one > budget then return 0, one, "budget" end
-    local lo, hi = 1, math.min(CRAFT_MAX_QTY, bagMax)
-    local limitReason = (bagMax < CRAFT_MAX_QTY) and "bags" or "budget"
-    -- cap by AH stock & price jump when a fresh orderbook ladder exists
-    local lists, anyLadder, vendors = Lists(r, memo, key)
+    if not one then return nil, nil, nil, unchecked end
+    if one > budget then return 0, one, "budget", unchecked end
+    local reagents = MergeReagents(r)
+    local raws, anyLadder, vendors, units = RawLists(reagents, base, memo, key)
+    local hardCap = math.min(CRAFT_MAX_QTY, bagMax)
     if anyLadder then
-        local k, _, _, why = Walk(r, base, lists, budget, vendors)
-        if k <= 0 then return 0, 0, why end
-        if k <= hi then
-            hi = k
-            limitReason = why
+        -- Single source of truth: compressed segment-jumping Walk handles stock, price jumps, vendor caps, budget & bags
+        local k, _, spent, why = Walk(reagents, base.value, raws, vendors, units, budget, hardCap)
+        if k <= 0 then return 0, 0, why, unchecked end
+        if why == "cap" then
+            if bagMax < CRAFT_MAX_QTY then why = "bags"
+            elseif k >= CRAFT_MAX_QTY then why = "cap" end
         end
+        return k, spent, why, unchecked
     end
+    local lo, hi = 1, hardCap
     while lo < hi do
         local mid = floor((lo + hi + 1) / 2)
         local c = costAt(mid)
         if c and c <= budget then lo = mid else hi = mid - 1 end
     end
-    if not anyLadder and lo == bagMax and costAt(math.min(CRAFT_MAX_QTY, bagMax + 1)) <= budget then
+    local limitReason
+    if lo < hardCap then
+        limitReason = "budget"
+    elseif bagMax < CRAFT_MAX_QTY and costAt(bagMax + 1) <= budget then
         limitReason = "bags"
-    elseif not anyLadder and lo < bagMax then
+    elseif lo >= CRAFT_MAX_QTY then
+        limitReason = "cap"
+    else
         limitReason = "budget"
     end
-    return lo, costAt(lo), limitReason
+    return lo, costAt(lo), limitReason, unchecked
 end
 
 -- sets the amount to what the gold buys and says what it costs; nothing is bought. preset = the crafts of a "my gold"
@@ -3042,15 +3283,17 @@ function Panel:ApplyMax(preset, key, id, silent)
         return nil
     end
     if not key then
-        local sources = GC:CraftSources()
-        key = sources[1] and sources[1].key
-        for _, s in ipairs(sources) do if s.key == "SAFE" then key = "SAFE" end end
+        key = PrimarySourceKey(GC:CraftSources())
     end
-    local n, cost, capReason = self:MaxQty(r, key)
+    local n, cost, capReason, unchecked = self:MaxQty(r, key)
     if not n or n <= 0 then
         if not silent then
             if capReason == "bags" then
                 GC:Print(GC:L("CRAFT_MAX_BAGS_FULL"))
+            elseif capReason == "price" then
+                GC:Print(GC:L("CRAFT_MAX_PRICE"))
+            elseif capReason == "stock" then
+                GC:Print(GC:L("CRAFT_MAX_STOCK"))
             else
                 GC:Print(GC:L("CRAFT_MAX_NONE"))
             end
@@ -3063,8 +3306,13 @@ function Panel:ApplyMax(preset, key, id, silent)
         local capKey = capReason == "bags" and "CRAFT_CAP_BAGS"
             or capReason == "stock" and "CRAFT_CAP_STOCK"
             or capReason == "price" and "CRAFT_CAP_PRICE"
+            or capReason == "cap" and "CRAFT_CAP_LIMIT"
             or "CRAFT_CAP_BUDGET"
-        GC:Print(GC:L("CRAFT_MAX_SET_CAP", n, GC:L(capKey), GC:Money(cost or 0), GC:Money(left > 0 and left or 0)))
+        local msg = GC:L("CRAFT_MAX_SET_CAP", n, GC:L(capKey), GC:Money(cost or 0), GC:Money(left > 0 and left or 0))
+        if unchecked then
+            msg = msg .. " (" .. GC:L("CRAFT_CAP_UNCHECKED_HINT") .. ")"
+        end
+        GC:Print(msg)
     end
     self.dirty = true
     if not silent then self:Render() end
@@ -3331,11 +3579,11 @@ for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_
 end
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_RECEIVED" then
-        GC:CraftNoteListing(arg1)
-        GC:CraftDepthSeen(arg1)
+        local ok = GC:CraftNoteListing(arg1)
+        GC:CraftDepthSeen(arg1, ok)
     elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
-        GC:CraftNoteItemListing(arg1)
-        GC:CraftDepthSeen(type(arg1) == "table" and arg1.itemID or arg1)
+        local ok = GC:CraftNoteItemListing(arg1)
+        GC:CraftDepthSeen(type(arg1) == "table" and arg1.itemID or arg1, ok)
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         GC:CraftNoteFullScan("replicate")
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
