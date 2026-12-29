@@ -526,21 +526,25 @@ local BADGE_ICON = "|TInterface\\AddOns\\ForeverRoll\\Textures\\d100_body.tga:12
 
 -- compact by default: "[d100] 3 · 12 rolls"; percentages only on request (and in the tooltip from 5 rolls on)
 function PartyTracker:BadgeLabel(stats, style)
-    if not stats or (stats.totalChoices == 0 and stats.wins == 0) then
+    local wins = stats and tonumber(stats.wins) or 0
+    local tot = stats and tonumber(stats.totalChoices) or 0
+    if not stats or (tot == 0 and wins == 0) then
         return BADGE_ICON .. " |cff34d3990|r |cff94a3b8-|r"
     end
     if style == "PERCENT" then
-        local tot = stats.totalChoices
-        return format("|cff34d399%d|r | |cff38bdf8%s:%d%%|r |cfffbbf24%s:%d%%|r |cff94a3b8%s:%d%%|r", stats.wins,
-            Addon:L("BADGE_LETTER_NEED"), Pct(stats.need, tot), Addon:L("BADGE_LETTER_GREED"), Pct(stats.greed, tot),
-            Addon:L("BADGE_LETTER_PASS"), Pct(stats.pass, tot))
+        local need = tonumber(stats.need) or 0
+        local greed = tonumber(stats.greed) or 0
+        local pass = tonumber(stats.pass) or 0
+        return format("|cff34d399%d|r | |cff38bdf8%s:%d%%|r |cfffbbf24%s:%d%%|r |cff94a3b8%s:%d%%|r", wins,
+            Addon:L("BADGE_LETTER_NEED"), Pct(need, tot), Addon:L("BADGE_LETTER_GREED"), Pct(greed, tot),
+            Addon:L("BADGE_LETTER_PASS"), Pct(pass, tot))
     elseif style == "WINS" then
-        return format("%s |cff34d399%d|r", BADGE_ICON, stats.wins)
+        return format("%s |cff34d399%d|r", BADGE_ICON, wins)
     elseif style == "WINS_ROLLS_SHORT" then
         -- the same numbers without the word: a narrower badge
-        return format("%s |cff34d399%d|r |cff94a3b8·|r %d", BADGE_ICON, stats.wins, stats.totalChoices)
+        return format("%s |cff34d399%d|r |cff94a3b8·|r %d", BADGE_ICON, wins, tot)
     end
-    return format("%s |cff34d399%d|r |cff94a3b8·|r %s", BADGE_ICON, stats.wins, Addon:L("BADGE_ROLLS", stats.totalChoices))
+    return format("%s |cff34d399%d|r |cff94a3b8·|r %s", BADGE_ICON, wins, Addon:L("BADGE_ROLLS", tot))
 end
 
 -- size, colours and text of a badge
@@ -692,33 +696,74 @@ end
 
 -- "ForeverRoll: <counter>" in the unit tooltip of a group member (the plaques do not exist in a raid). Only with a
 -- counter, only for members of the own group, raid and party by their own option.
-function PartyTracker:AddUnitTooltipLine(tooltip)
-    if tooltip ~= GameTooltip or not tooltip.GetUnit or not tooltip.AddLine then return end
+local function FindGroupUnitByGUID(guid)
+    if type(guid) ~= "string" or guid == "" or not UnitGUID then return nil end
+    local okSelf, selfGuid = pcall(UnitGUID, "player")
+    if okSelf and SafeRead(selfGuid) == guid then return "player" end
+    local num = GetNumGroupMembers and tonumber(SafeRead(GetNumGroupMembers())) or 0
+    if num <= 0 then return nil end
+    local prefix = (IsInRaid and SafeRead(IsInRaid())) and "raid" or "party"
+    local limit = prefix == "party" and 4 or num
+    for i = 1, limit do
+        local u = prefix .. i
+        local ok, g = pcall(UnitGUID, u)
+        if ok and SafeRead(g) == guid then return u end
+    end
+    return nil
+end
+
+local function ResolveTooltipUnit(tooltip, data)
+    if tooltip and tooltip.GetUnit then
+        local okU, _, unit = pcall(tooltip.GetUnit, tooltip)
+        unit = okU and SafeRead(unit) or nil
+        if type(unit) == "string" and unit ~= "" then return unit end
+    end
+    if type(data) == "table" then
+        local unit = SafeRead(data.unit)
+        if type(unit) == "string" and unit ~= "" then return unit end
+        local guid = SafeRead(data.guid)
+        if type(guid) == "string" and guid ~= "" then
+            if UnitTokenFromGUID then
+                local okT, tok = pcall(UnitTokenFromGUID, guid)
+                tok = okT and SafeRead(tok) or nil
+                if type(tok) == "string" and tok ~= "" then return tok end
+            end
+            return FindGroupUnitByGUID(guid)
+        end
+    end
+    return nil
+end
+
+function PartyTracker:AddUnitTooltipLine(tooltip, data)
+    if tooltip ~= GameTooltip or not tooltip.AddLine then return end
     local cfg = Addon:GetConfig()
     if not cfg.enabled then return end
-    local numMembers = GetNumGroupMembers and GetNumGroupMembers() or 0
+    local numMembers = GetNumGroupMembers and tonumber(SafeRead(GetNumGroupMembers())) or 0
     if numMembers <= 0 then return end
-    local inRaid = IsInRaid and IsInRaid() or false
+    local inRaid = IsInRaid and SafeRead(IsInRaid()) and true or false
     if inRaid and not cfg.raidTooltip then return end
     if not inRaid and not cfg.partyTooltip then return end
 
-    local okU, _, unit = pcall(tooltip.GetUnit, tooltip)
-    unit = okU and SafeRead(unit) or nil
+    local unit = ResolveTooltipUnit(tooltip, data)
     if not InMyGroup(unit) then return end
     local name = Addon:GetUnitNameSafe(unit)
     if not name then return end
     local stats = self.members[Addon:NormalizePlayerKey(name)]
-    if not stats or (stats.totalChoices == 0 and stats.wins == 0) then return end
+    if not stats then return end
+    local wins = tonumber(stats.wins) or 0
+    local tot = tonumber(stats.totalChoices) or 0
+    if tot == 0 and wins == 0 then return end
     local label = self:BadgeLabel(stats, cfg.badgeStyle)
     -- show Need% directly in the unit hover tooltip while keeping the badge itself compact
-    if stats.totalChoices > 0 and cfg.badgeStyle ~= "PERCENT" then
-        label = label .. format(" |cff94a3b8·|r |cff38bdf8%s|r", Addon:L("RAID_TT_NEED", Pct(stats.need, stats.totalChoices)))
+    if tot > 0 and cfg.badgeStyle ~= "PERCENT" then
+        local need = tonumber(stats.need) or 0
+        label = label .. format(" |cff94a3b8·|r |cff38bdf8%s|r", Addon:L("RAID_TT_NEED", Pct(need, tot)))
     end
     tooltip:AddLine(Addon:L("RAID_TT_LINE", label), 0.92, 0.94, 0.98)
 end
 
-local function OnUnitTooltip(tooltip)
-    pcall(PartyTracker.AddUnitTooltipLine, PartyTracker, tooltip)
+local function OnUnitTooltip(tooltip, data)
+    pcall(PartyTracker.AddUnitTooltipLine, PartyTracker, tooltip, data)
 end
 
 -- one hook for the lifetime of the addon. Both clients ship TooltipDataProcessor (Blizzard_SharedXMLGame/Tooltip/

@@ -870,6 +870,25 @@ matrix("6a/9: raid tooltip: one line with the session counter for raid members t
     ADDON.PartyTracker.members["mira wald"].need = 1
     ADDON.PartyTracker.members["mira wald"].greed = 0
     ADDON.PartyTracker.members["mira wald"].totalChoices = 1
+    -- partial/legacy stats missing .need must not crash silently inside pcall
+    ADDON.PartyTracker.members["mira wald"].need = nil
+    local tNil = Hover("raid2", "Mira Wald")
+    CK("missing need field still renders tooltip line", tNil:find("ForeverRoll:", 1, true) ~= nil, true)
+    CK("missing need field defaults to 0%", tNil:find(ADDON:L("RAID_TT_NEED", 0), 1, true) ~= nil, true)
+    ADDON.PartyTracker.members["mira wald"].need = 1
+    -- TooltipDataProcessor data.guid fallback when tooltip:GetUnit() returns nil
+    local origGetUnit = GameTooltip.GetUnit
+    local origUnitGUID = UnitGUID
+    GameTooltip.GetUnit = function() return nil, nil end
+    UnitGUID = function(u) return u == "raid2" and "Player-1-0002" or nil end
+    GameTooltip:SetOwner(UIParent, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Mira Wald")
+    for _, c in ipairs(TDP_CALLS) do if c[1] == Enum.TooltipDataType.Unit then c[2](GameTooltip, { guid = "Player-1-0002" }) end end
+    local tGuid = table.concat(TIP_LINES, "\\n")
+    CK("guid fallback resolves raid member when GetUnit is nil", tGuid:find("ForeverRoll:", 1, true) ~= nil, true)
+    CK("guid fallback includes need percentage", tGuid:find(ADDON:L("RAID_TT_NEED", 100), 1, true) ~= nil, true)
+    GameTooltip.GetUnit = origGetUnit
+    UnitGUID = origUnitGUID
     Cfg().badgeStyle = "WINS_ROLLS"
     -- a stranger outside the group with the same name: not a member
     PARTY.mouseover = "Mira Wald" MOUSE_IN_RAID = false
